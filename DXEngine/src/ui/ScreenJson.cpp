@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ScreenJson.h"
+#include "input/InputKeys.h"
 #include <algorithm>
 #include <cmath>
 

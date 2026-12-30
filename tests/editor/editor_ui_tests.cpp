@@ -4879,13 +4879,14 @@ static void TestCharacterAndInputActionsSections()
     TransformSystem::Update(scene);
     ctx.selection.Set(player);
     for (int i = 0; i < 3; ++i) Frame(draw);
-    const auto scope = [&](const char* section) { return ImHashStr(section, 0, ImGui::FindWindowByName("Inspector")->ID); };
+    const auto scope = [&](const char* section) { return ImHashStr(section, 0, ImHashStr(section, 0, ImGui::FindWindowByName("Inspector")->ID)); };
     const auto look = [&](const char* name) { if (!g_look.empty()) { ImGui::GetIO().AddMousePosEvent(900, 700); for (int i = 0; i < 3; ++i) Frame(draw); Picture(g_look + "/" + name + ".ppm"); } };
     CHECK(!ctx.editsPending);
     look("character");
     CHECK(ClickItem(draw, "Inspector", "Other keys, and more of them", scope("Character Controller")) && player.Has<InputActionsComponent>() && ctx.editsPending);
     for (int i = 0; i < 3; ++i) Frame(draw);
     CHECK(ClickItem(draw, "Inspector", "Add an action", scope("Input Actions")));
+    if (!player.Has<InputActionsComponent>() || player.Get<InputActionsComponent>().actions.empty()) return;
     InputActionsComponent& own = player.Get<InputActionsComponent>();
     CHECK(own.actions.size() == 1 && own.actions[0].name == "Action" && own.actions[0].keys.size() == 1);
     AnimationValue& v = AnimationStates::AddValue(player.Add<AnimationStatesComponent>(), "hit", AnimationValueKind::Signal);

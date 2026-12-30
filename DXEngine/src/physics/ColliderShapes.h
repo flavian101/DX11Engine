@@ -40,6 +40,7 @@ namespace DXEngine
         {
             std::shared_ptr<const MeshResource> mesh;
             DirectX::XMFLOAT4X4 to;              // from the mesh's space
+            Entity entity;                       // whose mesh it is
         };
         // The meshes that count for a Collider on 'entity', moved into the entity's space.
         std::vector<Piece> PiecesOf(Scene& scene, Entity entity);
@@ -65,7 +66,7 @@ namespace DXEngine
         Sized SizedOf(const ColliderComponent& collider, const DirectX::XMFLOAT4X4& toBody);
 
         // Puts a box, sphere or capsule round the entity's meshes, a capsule upright as it stands now, whichever way the model was made
-        // (or along it, when it is clearly longer another way: a log). False (nothing changed) when it has none.
+        // (or along it, when it is clearly longer another way: a log). A model with bones is measured standing at rest. False (nothing changed) when it has none.
         bool Fit(Scene& scene, Entity entity, ColliderComponent& collider);
 
         // ---- terrain: one shape per tile of the height grid (Heightfield::kTile squares along each side). A tile with holes is made of the

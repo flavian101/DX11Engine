@@ -328,7 +328,7 @@ static void TheList()
     b.ctx.editsPending = false;
     if (!g_look.empty()) { b.Mouse(ImVec2(5, 5)); Picture(g_look + "/events_list.ppm"); }
     ImGuiWindow* list = nullptr;
-    for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (w->Active && std::strstr(w->Name, "##events")) list = w;
+    for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (w->Active && w->ParentWindow == ImGui::FindWindowByName("Bench")) list = w;
     CHECK(list);
     if (!list) return;
     const float line = ImGui::GetTextLineHeightWithSpacing();

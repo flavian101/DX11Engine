@@ -6,6 +6,9 @@
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshBvh.h"
 #include "resources/mesh/MeshResource.h"
+#include "resources/mesh/SkinnedMeshBounds.h"
+#include "scene/AnimationSystem.h"
+#include "scene/animation/AnimationPose.h"
 #include "scene/rock/RockComponent.h"
 #include "scene/terrain/CliffsComponent.h"
 #include "scene/terrain/Heightfield.h"
@@ -28,7 +31,7 @@ namespace DXEngine
                 const TransformComponent* t = e.TryGet<TransformComponent>();
                 if (t && HasSolidMesh(e))
                 {
-                    Piece piece{ e.Get<MeshRendererComponent>().mesh->GetResource(), {} };
+                    Piece piece{ e.Get<MeshRendererComponent>().mesh->GetResource(), {}, e };
                     XMStoreFloat4x4(&piece.to, XMMatrixMultiply(t->World(), fromWorld));
                     pieces.push_back(std::move(piece));
                 }
@@ -56,6 +59,30 @@ namespace DXEngine
                     }
                 }
                 return corners;
+            }
+
+            // The corners of the box round a mesh that is drawn with bones, standing at rest: its vertices alone can be of any size
+            // and in any place (see SkinnedBounds). False when it is drawn as it is.
+            bool AtRest(Scene& scene, const Piece& piece, const XMMATRIX& fromWorld, std::vector<XMFLOAT3>& corners)
+            {
+                if (!piece.entity.Has<SkinnedMeshComponent>()) return false;
+                Entity owner = scene.Wrap(AnimationSystem::FindAnimatorEntity(scene, piece.entity.Id()));
+                const AnimatorComponent* animator = owner.IsValid() ? owner.TryGet<AnimatorComponent>() : nullptr;
+                const TransformComponent* t = owner.IsValid() ? owner.TryGet<TransformComponent>() : nullptr;
+                if (!animator || !animator->skeleton || !t) return false;
+                DXEngine::Pose rest;
+                std::vector<std::vector<XMFLOAT4X4>> poses(1);
+                AnimationPose::BindPose(*animator->skeleton, rest);
+                AnimationPose::ToSkinMatrices(*animator->skeleton, rest, poses[0]);
+                const SkinnedBounds::Box box = SkinnedBounds::Of(*piece.mesh, poses, 0.0f);
+                if (!box.valid()) return false;
+                const XMMATRIX to = XMMatrixMultiply(t->World(), fromWorld);
+                for (int i = 0; i < 8; ++i)
+                {
+                    const XMFLOAT3 corner{ i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z };
+                    XMStoreFloat3(&corners.emplace_back(), XMVector3TransformCoord(XMLoadFloat3(&corner), to));
+                }
+                return true;
             }
 
             bool BoxAround(const std::vector<XMFLOAT3>& points, XMFLOAT3& lowest, XMFLOAT3& highest)
@@ -228,7 +255,14 @@ namespace DXEngine
         bool Fit(Scene& scene, Entity entity, ColliderComponent& collider)
         {
             XMFLOAT3 lowest, highest;
-            if (!BoxAround(CornersOf(PiecesOf(scene, entity)), lowest, highest)) return false;
+            const std::vector<Piece> pieces = PiecesOf(scene, entity);
+            if (pieces.empty()) return false;
+            const XMMATRIX fromWorld = XMMatrixInverse(nullptr, entity.Get<TransformComponent>().World());
+            std::vector<XMFLOAT3> corners;
+            for (const Piece& piece : pieces)
+                if (!AtRest(scene, piece, fromWorld, corners))
+                    for (const XMFLOAT3& corner : CornersOf({ piece })) corners.push_back(corner);
+            if (!BoxAround(corners, lowest, highest)) return false;
             collider.offset = { (highest.x + lowest.x) * 0.5f, (highest.y + lowest.y) * 0.5f, (highest.z + lowest.z) * 0.5f };
             collider.size = { highest.x - lowest.x, highest.y - lowest.y, highest.z - lowest.z };
             const XMMATRIX world = entity.Get<TransformComponent>().World();

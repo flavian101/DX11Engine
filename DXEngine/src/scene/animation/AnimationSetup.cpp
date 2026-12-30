@@ -338,8 +338,24 @@ namespace DXEngine
 
             const AnimationState* start = AnimationStates::StartOf(states);
             const std::string back = start ? start->name : std::string();
-            const XMFLOAT2 beside = start ? XMFLOAT2{ start->place.x + 260.0f, start->place.y } : XMFLOAT2{ 0.0f, 0.0f };
-            AnimationState& made = AnimationStates::AddState(states, Readable(clip), beside);
+            // their boxes have a row of their own under all the others, with room above it for where they are entered from (Any)
+            const auto onKey = [&](const AnimationState& s)
+            {
+                return std::any_of(states.transitions.begin(), states.transitions.end(), [&](const AnimationTransition& t)
+                {
+                    const AnimationValue* v = t.from.empty() && t.to == s.name && t.conditions.size() == 1 ? AnimationStates::FindValue(states, t.conditions[0].value) : nullptr;
+                    return v && v->source == AnimationSource::Key;
+                });
+            };
+            XMFLOAT2 place{ 0.0f, 0.0f };
+            if (start)
+            {
+                place = { start->place.x, start->place.y };
+                for (const AnimationState& s : states.states) if (!onKey(s)) place.y = (std::max)(place.y, s.place.y);
+                place.y += 140.0f;
+                while (std::any_of(states.states.begin(), states.states.end(), [&](const AnimationState& s) { return std::fabs(s.place.x - place.x) < 170.0f && std::fabs(s.place.y - place.y) < 60.0f; })) place.x += 190.0f;
+            }
+            AnimationState& made = AnimationStates::AddState(states, Readable(clip), place);
             made.clips.push_back({ clip });
             made.loop = held;
             const std::string name = made.name;

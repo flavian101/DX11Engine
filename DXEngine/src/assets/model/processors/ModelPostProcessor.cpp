@@ -4,7 +4,7 @@
 #include "core/LoadProgress.h"
 #include "assets/model/ModelAsset.h"
 #include "scene/animation/AnimationEvaluator.h"
-#include "resources/mesh/SkinnedBounds.h"
+#include "resources/mesh/SkinnedMeshBounds.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "resources/material/Material.h"
@@ -137,21 +137,7 @@ namespace DXEngine {
             if (!entry.skinned || !entry.mesh || !entry.mesh->GetResource() || !entry.mesh->GetResource()->GetVertexData())
                 continue;
             auto& resource = *entry.mesh->GetResource();
-            const VertexData& vertices = *resource.GetVertexData();
-
-            std::vector<DirectX::XMFLOAT3> positions;
-            std::vector<DirectX::XMINT4>   indices;
-            std::vector<DirectX::XMFLOAT4> weights;
-            const size_t count = vertices.GetVertexCount();
-            positions.reserve(count); indices.reserve(count); weights.reserve(count);
-            for (size_t v = 0; v < count; ++v)
-            {
-                positions.push_back(vertices.GetAttribute<DirectX::XMFLOAT3>(v, RHI::VertexAttributeType::Position));
-                indices.push_back(vertices.GetAttribute<DirectX::XMINT4>(v, RHI::VertexAttributeType::BlendIndices));
-                weights.push_back(vertices.GetAttribute<DirectX::XMFLOAT4>(v, RHI::VertexAttributeType::BlendWeights));
-            }
-
-            const SkinnedBounds::Box box = SkinnedBounds::Compute(positions, indices, weights, poses);
+            const SkinnedBounds::Box box = SkinnedBounds::Of(resource, poses);
             if (!box.valid())
             {
                 asset->warnings.push_back("Mesh '" + entry.name + "': the bounding box of the skinned mesh could not be computed; the raw vertex box is used");

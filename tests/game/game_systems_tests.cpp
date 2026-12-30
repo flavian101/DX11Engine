@@ -688,6 +688,42 @@ static void TestABodyThatFitsItsModel()
     CHECK(GameSystems::FitCharacter(scene, who) && Near(c.height, 1.0f, 0.01f) && Near(c.radius, 0.25f, 0.01f));
 }
 
+// A model with bones: its vertices are a hundredth of what is seen (the size is in the skeleton, as files from Blender have it).
+static void TestABodyThatFitsAModelWithBones()
+{
+    std::unique_ptr<MeshResource> plain(MeshResource::CreateCube("plain", 0.01f));
+    const VertexData& from = *plain->GetVertexData();
+    auto to = std::make_unique<VertexData>(VertexLayout::CreateSkinned());
+    to->Resize(from.GetVertexCount());
+    for (size_t i = 0; i < from.GetVertexCount(); ++i)
+    {
+        to->SetAttribute(i, RHI::VertexAttributeType::Position, from.GetAttribute<XMFLOAT3>(i, RHI::VertexAttributeType::Position));
+        to->SetAttribute(i, RHI::VertexAttributeType::BlendIndices, XMINT4(0, 0, 0, 0));
+        to->SetAttribute(i, RHI::VertexAttributeType::BlendWeights, XMFLOAT4(1, 0, 0, 0));
+    }
+    auto resource = std::make_shared<MeshResource>("character");
+    resource->SetVertexData(std::move(to));
+    resource->SetIndexData(std::make_unique<IndexData>(*plain->GetIndexData()));
+
+    Scene scene;
+    Entity who = scene.CreateEntity("who");
+    Entity model = scene.CreateEntity("model", who), mesh = scene.CreateEntity("mesh", model);
+    auto skeleton = std::make_shared<Skeleton>();
+    Bone root; root.Name = "root";
+    XMStoreFloat4x4(&root.LocalTransform, XMMatrixScaling(160.0f, 200.0f, 60.0f) * XMMatrixTranslation(0.0f, 1.0f, 0.0f));
+    skeleton->AddBone(root);
+    model.Add<AnimatorComponent>().skeleton = skeleton;
+    mesh.Add<MeshRendererComponent>().mesh = std::make_shared<Mesh>(resource, nullptr);
+    mesh.Add<SkinnedMeshComponent>();
+    CharacterControllerComponent& c = who.Add<CharacterControllerComponent>();
+    c.height = 5.0f;
+    TransformSystem::Update(scene);
+    CHECK(GameSystems::FitCharacter(scene, who) && Near(c.height, 2.0f, 0.01f) && Near(c.radius, 0.3f, 0.01f));
+    model.Get<TransformComponent>().scale = { 0.5f, 0.5f, 0.5f };
+    TransformSystem::Update(scene);
+    CHECK(GameSystems::FitCharacter(scene, who) && Near(c.height, 1.0f, 0.01f));
+}
+
 // ------------------------------------------------------------------------------------------------ game.json
 static void TestGameProject()
 {
@@ -705,9 +741,9 @@ static void TestGameProject()
 
     CHECK(back.antiAliasing == p.antiAliasing && back.waterMirrorSteps == 8);
     CHECK(back.width == 1600 && back.height == 900 && back.fullScreen && back.loadingPicture == "assets/a.png" && back.sound == p.sound);
-    GameProject small;                                      // a window as it was before it could be chosen; one that makes no sense
-    CHECK(GameProject::FromJson("{ \"startScene\": \"a\" }", small).ok && small.width == 1280 && small.height == 720 && !small.fullScreen && small.loadingPicture.empty() && small.sound == SoundMix());
-    CHECK(GameProject::FromJson("{ \"startScene\": \"a\", \"width\": 3, \"height\": 1e9 }", small).ok && small.width == GameProject::kLeastWidth && small.height == GameProject::kMostSize);
+    GameProject odder;                                      // a window as it was before it could be chosen; one that makes no sense
+    CHECK(GameProject::FromJson("{ \"startScene\": \"a\" }", odder).ok && odder.width == 1280 && odder.height == 720 && !odder.fullScreen && odder.loadingPicture.empty() && odder.sound == SoundMix());
+    CHECK(GameProject::FromJson("{ \"startScene\": \"a\", \"width\": 3, \"height\": 1e9 }", odder).ok && odder.width == GameProject::kLeastWidth && odder.height == GameProject::kMostSize);
     GameProject older;                                       // a game built before there was a choice; a name nobody knows; too sharp
     CHECK(GameProject::FromJson("{ \"startScene\": \"a\" }", older).warnings.empty() && older.antiAliasing == AntiAliasingSettings() && older.waterMirrorSteps == 0);
     const GameProject::ParseResult odd = GameProject::FromJson("{ \"startScene\": \"a\", \"antiAliasing\": \"msaa\", \"sharpness\": 9, \"renderScale\": 0.1, \"waterMirrorSteps\": 500 }", older);
@@ -910,6 +946,7 @@ int main()
         { "input actions: names, keys, whose",             TestInputActions },
         { "input actions: walking, animations, nobody's",  TestKeysDriveTheGame },
         { "character: a body that fits its model",         TestABodyThatFitsItsModel },
+        { "character: a body that fits one with bones",    TestABodyThatFitsAModelWithBones },
         { "game.json",                                     TestGameProject },
     };
     for (const Test& t : tests)
