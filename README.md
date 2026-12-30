@@ -80,7 +80,10 @@ From the editor, in **Tools > Code**:
   **Console**: a double click on it opens the file at that line, in Visual Studio when there is one.
 * **Restart now**, offered after a build, asks about unsaved changes and opens the project again in its own editor. The undo history does not come along.
 
-This needs the build folder the editor came from, the engine's source and the compiler. Where one of them is missing, the menu says which.
+**When the game's code crashes**, the editor goes with it. What was not saved does not: **Play** first puts a copy of a scene with unsaved changes into the project's `.editor`
+folder, and the next start offers to open it. Nothing of the project is changed by that until you save. An endless loop is the same: end the editor in the Task Manager and start it again.
+
+Building needs the build folder the editor came from, the engine's source and the compiler. Where one of them is missing, the menu says which.
 
 The same by hand: tell the build folder about the project once, then build it.
 

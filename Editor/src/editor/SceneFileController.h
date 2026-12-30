@@ -54,6 +54,11 @@ namespace DXEngine
         // Like Open, but the file is already chosen (a scene double-clicked in the Content Browser): asks about unsaved changes first,
         // then opens 'path' instead of showing the file dialog.
         void OpenPath(EditorContext& ctx, const std::string& path);
+        // Opens a copy of a scene that is kept elsewhere (SceneCopy) as the scene of the file 'path' ("" = it has none yet). It counts as not saved: the
+        // file still has what was saved last. Asks about unsaved changes first, as OpenPath; 'opened' is called when it is open.
+        void OpenCopy(EditorContext& ctx, const std::string& folder, const std::string& path, std::function<void()> opened = {});
+        // Writes such a copy. The scene's file, and whether the scene counts as saved, stay as they are.
+        bool SaveCopy(EditorContext& ctx, const std::string& folder, std::string& why);
         // Closing the editor (Escape, the window's X, File > Exit): asks first when the scene has unsaved changes, then calls Hooks::quit.
         void Quit(EditorContext& ctx);
         // No file yet: Save As. False when it did not save (cancelled, failed, or the name is being asked for: see IsAskingForName).
@@ -86,7 +91,8 @@ namespace DXEngine
 
         void Proceed(EditorContext& ctx, Action action);
         bool WriteTo(EditorContext& ctx, const std::string& path);
-        bool ReadFrom(EditorContext& ctx, const std::string& path);
+        // 'copy': the folder of a SceneCopy to read instead of the file
+        bool ReadFrom(EditorContext& ctx, const std::string& path, const std::string& copy = {});
         void RememberBaseline(EditorContext& ctx);
         void PathChanged() const { if (m_Hooks.pathChanged) m_Hooks.pathChanged(m_Path); }
         void Replaced() const { if (m_Hooks.sceneReplaced) m_Hooks.sceneReplaced(); }
@@ -96,15 +102,22 @@ namespace DXEngine
 
         Hooks m_Hooks;
         std::string m_Path;
-        std::string m_RequestedPath;         // OpenPath: the file to open once the question about unsaved changes is answered
+        struct Request
+        {
+            std::string path, copy;
+            std::function<void()> opened;
+            bool Any() const { return !path.empty() || !copy.empty(); }
+        };
+        Request m_Requested;                 // OpenPath, OpenCopy: what to open once the question about unsaved changes is answered
         uint64_t m_BaselineVersion = 0;      // changes with m_Baseline
         uint64_t m_CheckedScene = ~0ull, m_CheckedBaseline = ~0ull;      // what the cached answer was worked out for
         bool m_CheckedModified = false;
         std::string m_Baseline;              // the text of the last save / load; empty = never
         bool m_HasBaseline = false;
         // The file was opened with problems (something in it was dropped or repaired, so the next save of that file would write it
-        // without; not what is only missing, which the scene keeps): the first save over it keeps the original next to it as "<file>.bak".
-        bool m_OpenedWithProblems = false;
+        // without; not what is only missing, which the scene keeps), or a copy was opened in its place that is older than the file: the first save over it
+        // keeps the original next to it as "<file>.bak". Why it is kept; "" = it is not.
+        std::string m_KeepOriginal;
         Action m_Pending = Action::None;
         bool m_OpenPopup = false;
         bool m_AskingName = false;           // askSavePath was called and has not answered yet

@@ -5,6 +5,7 @@
 #include "PlayMode.h"
 #include "CodeTools.h"
 #include "OfferBar.h"
+#include "PlayBackup.h"
 #include "ProjectPrograms.h"
 #include "SoundVolumes.h"
 #include "game/GameLoop.h"
@@ -89,6 +90,8 @@ namespace DXEngine
         // Says so when the project has code that this editor does not have, or not as it is now (ProjectPrograms::Look). Once at the start; Play asks again.
         // Not 'aloud': only the sign beside the project's name.
         void CheckProjectCode(bool aloud = true);
+        // Offers what was not saved when an editor ended in the middle of Play (PlayBackup). As the editor starts, with a scene open.
+        void OfferUnsaved() { m_Backup.Look(); }
         // The game asked for another scene, as if through a Scene door. Only while playing.
         void GoTo(const SceneChanger::Request& to) { if (IsPlaying()) m_Loop.GoTo(to); }
 
@@ -236,6 +239,7 @@ namespace DXEngine
         ProjectPrograms::State m_Code;              // the project's code in this editor, at the last look
         OfferBar       m_Offers;                    // what the editor offers to do: a restart with new code
         CodeTools      m_CodeTools{ m_Offers };     // Tools > Code
+        PlayBackup     m_Backup{ m_Offers };        // what is not saved, while the game runs
         EditorPrefs    m_Prefs;
         EditorViews    m_Views;
         std::string    m_ViewScene;                        // the scene (stored path) the camera is in; "" = none saved yet

@@ -201,6 +201,7 @@ dx_add_test(editor/editor_camera_tests EDITOR)  # the editor camera (fly, orbit,
 dx_add_test(editor/hierarchy_tests EDITOR)      # scene order (roots, MoveSibling, saved), drops, duplicate, lock / hidden in editor, inspector copy / paste / reset
 dx_add_test(editor/undo_history_tests EDITOR)   # undo / redo: scene states, selection by id, limits, refusing what cannot be written back
 dx_add_test(editor/play_mode_tests EDITOR)      # play mode: scene snapshot + restore, the game runtime, PlayMode (Start / Stop, selection, camera)
+dx_add_test(editor/play_backup_tests EDITOR)    # what is not saved survives a game that crashes: the copy of a scene, opening it, when it is made, offered and removed
 dx_add_test(editor/console_tests EDITOR)        # the engine Log (levels, categories, the file) and the Console's filters, counts and collapsing
 dx_add_test(editor/project_startup_tests EDITOR) # which project the editor opens (command line, recent list, default) and carrying its state over
 dx_add_test(editor/project_scenes_tests EDITOR) # the project's scene files: listing, folders, names, duplicate

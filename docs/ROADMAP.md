@@ -303,6 +303,10 @@ the local transform, so the editor reparents through `SceneEditing::Reparent`.
   and a line; the Console opens them through `FileLink`. After a failed or stopped build the old programs are put back. While it builds the editor draws at most 30 frames a second: at full
   speed a file took twice as long to compile. The restart starts the new editor with `--after <process>`, and it waits until the old one has written its settings. `code_build_tests` stands in for CMake
   itself, so it needs no compiler; `starter_code_tests` compiles and runs what "Add code" writes (`cmake/templates/GameCode.cpp`).
+  *When it crashes:* the code runs in the editor's own process, so nothing can be saved afterwards. `PlayBackup` (`editor/PlayBackup.h`) has a copy made before Play when there are unsaved
+  changes, removes it after Stop, and offers what it finds at the next start. A copy (`SceneCopy`) is a folder with the scene's text and its sculpted grounds: the project has one file for
+  each ground, so a copy may not write there. Opened, the grounds get new version numbers: numbers are counted on from what was saved, so after a crash the same one can mean two different
+  grounds, and a save would take the wrong one for written. An editor holds its copy open while it plays; that is how a second one knows it from one that was left. `play_backup_tests`.
 * *Add a component:* the struct, and its description where it is registered (`scene/BuiltinComponents.cpp`; a game's own in its `RegisterGameCode`): a line for each
   setting with its key in the scene file, its name for people and its limits (`Describe`, `scene/ComponentFields.h`). It is then saved, loaded and copied, and
   its linked copies share all but what is `OwnPerCopy`. `component_fields_tests` finds a setting that was not described, and holds every scene file text

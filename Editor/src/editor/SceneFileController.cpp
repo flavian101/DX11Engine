@@ -4,6 +4,7 @@
 #include "assets/FileOps.h"
 #include "assets/FileUsers.h"
 #include "assets/RenamedFiles.h"
+#include "SceneCopy.h"
 #include "SceneIO.h"
 #include "core/LoadProgress.h"
 #include "scene/terrain/TerrainData.h"
@@ -61,7 +62,7 @@ namespace DXEngine
     void SceneFileController::New(EditorContext& ctx)
     {
         if (!ctx.scene) return;
-        m_RequestedPath.clear();
+        m_Requested = {};
         if (IsModified(ctx)) { m_Pending = Action::New; m_OpenPopup = true; return; }
         Proceed(ctx, Action::New);
     }
@@ -69,7 +70,7 @@ namespace DXEngine
     void SceneFileController::Open(EditorContext& ctx)
     {
         if (!ctx.scene) return;
-        m_RequestedPath.clear();
+        m_Requested = {};
         if (IsModified(ctx)) { m_Pending = Action::Open; m_OpenPopup = true; return; }
         Proceed(ctx, Action::Open);
     }
@@ -77,10 +78,26 @@ namespace DXEngine
     void SceneFileController::OpenPath(EditorContext& ctx, const std::string& path)
     {
         if (!ctx.scene || path.empty()) return;
-        m_RequestedPath = path;
+        m_Requested = { .path = path };
         const LoadProgress::Scope loading("opening " + Called(path));
         if (IsModified(ctx)) { m_Pending = Action::Open; m_OpenPopup = true; return; }
         Proceed(ctx, Action::Open);
+    }
+
+    void SceneFileController::OpenCopy(EditorContext& ctx, const std::string& folder, const std::string& path, std::function<void()> opened)
+    {
+        if (!ctx.scene || folder.empty()) return;
+        m_Requested = { path, folder, std::move(opened) };
+        if (IsModified(ctx)) { m_Pending = Action::Open; m_OpenPopup = true; return; }
+        Proceed(ctx, Action::Open);
+    }
+
+    bool SceneFileController::SaveCopy(EditorContext& ctx, const std::string& folder, std::string& why)
+    {
+        auto bridge = ctx.scene && m_Hooks.makeBridge ? m_Hooks.makeBridge() : nullptr;
+        if (!bridge) { why = "there is no scene"; return false; }
+        const KeyframePreview::AtRest rest(ctx);
+        return SceneCopy::Write(*ctx.scene, *bridge, folder, why);
     }
 
     bool SceneFileController::OpenFile(EditorContext& ctx, const std::string& path)
@@ -92,7 +109,7 @@ namespace DXEngine
 
     void SceneFileController::Quit(EditorContext& ctx)
     {
-        m_RequestedPath.clear();
+        m_Requested = {};
         const LoadProgress::Scope loading("closing");
         if (ctx.scene && IsModified(ctx)) { m_Pending = Action::Quit; m_OpenPopup = true; return; }
         Proceed(ctx, Action::Quit);
@@ -132,7 +149,7 @@ namespace DXEngine
             if (after != Action::None) Proceed(ctx, after);  // the New / Open / Quit that asked for the save
             return;
         }
-        m_RequestedPath.clear();                            // cancelled or failed: stay where we are
+        m_Requested = {};                                   // cancelled or failed: stay where we are
     }
 
     void SceneFileController::Renamed(const RenamedFiles& renamed, const std::vector<std::string>* written)
@@ -166,7 +183,7 @@ namespace DXEngine
             ctx.hand.Clear();
             ctx.measure.Clear();                                // (they were places in the old scene)
             m_Path.clear();
-            m_OpenedWithProblems = false;
+            m_KeepOriginal.clear();
             if (m_Hooks.newScene) m_Hooks.newScene(*ctx.scene);
             else                  ctx.scene->SetEnvironment(SceneEnvironment());     // not the last scene's sky
             TransformSystem::Update(*ctx.scene);
@@ -181,14 +198,13 @@ namespace DXEngine
         }
         else if (action == Action::Open)
         {
-            std::string chosen = std::move(m_RequestedPath);          // chosen already (OpenPath) or asked for now
-            m_RequestedPath.clear();
-            if (chosen.empty())
+            Request chosen = std::exchange(m_Requested, {});          // chosen already (OpenPath, OpenCopy) or asked for now
+            if (!chosen.Any())
             {
                 if (!m_Hooks.pickOpenPath) return;
-                chosen = m_Hooks.pickOpenPath();
+                chosen.path = m_Hooks.pickOpenPath();
             }
-            if (!chosen.empty()) ReadFrom(ctx, chosen);
+            if (chosen.Any() && ReadFrom(ctx, chosen.path, chosen.copy) && chosen.opened) chosen.opened();
         }
     }
 
@@ -212,13 +228,13 @@ namespace DXEngine
         // A file that opened with problems is about to be replaced by what the scene holds NOW, which lacks whatever was dropped or repaired
         // (a value that made no sense, a component of a newer version). Keep the original once, so that nothing is lost for good. What is only
         // missing (a model whose file moved) is still in the scene: no copy for that.
-        if (m_OpenedWithProblems && path == m_Path)
+        if (!m_KeepOriginal.empty() && path == m_Path)
         {
             const SceneIO::BackupResult backup = SceneIO::BackupFile(path);
             if (!backup.ok) { Report("save failed: " + backup.error + " (the file was not replaced)", true); return false; }
             if (!backup.backup.empty())
-                Report("save: the file had problems when it was opened, the original is kept as '" + backup.backup + "'", true);
-            m_OpenedWithProblems = false;
+                Report("save: " + m_KeepOriginal + ", the original is kept as '" + backup.backup + "'", true);
+            m_KeepOriginal.clear();
         }
 
         const SceneIO::IoResult io = SceneIO::WriteTextFile(path, saved.text);
@@ -233,23 +249,30 @@ namespace DXEngine
         return true;
     }
 
-    bool SceneFileController::ReadFrom(EditorContext& ctx, const std::string& path)
+    bool SceneFileController::ReadFrom(EditorContext& ctx, const std::string& path, const std::string& copy)
     {
         if (!m_Hooks.makeBridge) return false;
         const auto started = std::chrono::steady_clock::now();
-        const LoadProgress::Scope loading("opening " + Called(path));
+        const std::string label = path.empty() ? std::string("opening the scene") : "opening " + Called(path);
+        const LoadProgress::Scope loading(label);
         std::string text;
-        const SceneIO::IoResult io = SceneIO::ReadTextFile(path, text);
+        const SceneIO::IoResult io = copy.empty() ? SceneIO::ReadTextFile(path, text) : SceneIO::IoResult{ true, {} };
         if (!io.ok) { Report("open failed: " + io.error, true); return false; }
 
         auto bridge = m_Hooks.makeBridge();
         if (!bridge) return false;
-        const SceneSerializer::LoadResult r = SceneSerializer::Load(text, *ctx.scene, *bridge, { .label = "opening " + Called(path) });
+        const SceneSerializer::LoadResult r = copy.empty() ? SceneSerializer::Load(text, *ctx.scene, *bridge, { .label = label }) : SceneCopy::Load(copy, *ctx.scene, *bridge, label);
         if (!r.ok) { Report("open failed: " + r.error, true); return false; }            // the scene is untouched
 
         for (const std::string& w : r.warnings) Report("open: " + w, true);
         for (const std::string& w : r.missing) Report("open: " + w, true);
-        m_OpenedWithProblems = !r.warnings.empty();
+        m_KeepOriginal = r.warnings.empty() ? "" : "the file had problems when it was opened";
+        if (!copy.empty() && !path.empty())
+        {
+            std::error_code none, gone;
+            const auto saved = std::filesystem::last_write_time(path, none), copied = std::filesystem::last_write_time(SceneCopy::FileIn(copy), gone);
+            if (!none && !gone && saved > copied) m_KeepOriginal = "the file was saved after the copy that was opened";
+        }
         {
             // only what the opened scene names can be asked for again (undo history starts over): the rest of the sculpted grounds go
             std::set<uint64_t> named;
@@ -263,14 +286,15 @@ namespace DXEngine
         TransformSystem::Update(*ctx.scene);                                            // world matrices are not saved
         m_Path = path;
         RememberBaseline(ctx);                                                          // what a save would write now
+        if (!copy.empty()) m_HasBaseline = false;                                       // (its file has something else)
         char took[32];
         std::snprintf(took, sizeof(took), " in %.1f s", std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
-        Report("opened '" + path + "': " + std::to_string(r.entities) + " entities" + took +
+        Report((copy.empty() ? "opened '" + path + "': " : "opened what was not saved" + (path.empty() ? std::string() : " of '" + path + "'") + ": ") + std::to_string(r.entities) + " entities" + took +
                (r.warnings.empty() ? std::string() : ", " + std::to_string(r.warnings.size()) + " warning" + (r.warnings.size() == 1 ? "" : "s")) +
                (r.missing.empty() ? std::string() : ", " + std::to_string(r.missing.size()) + (r.missing.size() == 1 ? " thing" : " things") + " not loaded (kept)"), false);
         Replaced();
         PathChanged();
-        LoadProgress::HoldUntilDrawn("opening " + Called(path));      // its shaders, plants and ground are made when it is first drawn
+        LoadProgress::HoldUntilDrawn(label);      // its shaders, plants and ground are made when it is first drawn
         return true;
     }
 
@@ -329,6 +353,6 @@ namespace DXEngine
             break;
         }
         if (m_Pending == Action::None && m_AfterSave == Action::None)
-            m_RequestedPath.clear();                       // an answer that did not go on: a requested file is forgotten
+            m_Requested = {};                              // an answer that did not go on: a requested file is forgotten
     }
 }

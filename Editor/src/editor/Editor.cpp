@@ -92,6 +92,7 @@ namespace DXEngine
         hooks.log = [this](const std::string& line, bool warning) { LogLine("scene: " + line, warning); };
         hooks.pathChanged = [this](const std::string& path)
         {
+            if (m_Backup.HasOpened() && !m_SceneFile->IsModified(m_Ctx)) m_Backup.Settle();       // it is saved, or another scene was opened instead
             SwitchView(path);
             RememberScene(path);
             m_SceneBrowser.Refresh();
@@ -114,10 +115,20 @@ namespace DXEngine
                     return;
                 }
             }
+            m_Backup.Settle();                        // saved or not wanted: that was asked
             m_QuitApproved = true;
             Application::Get().GetWindow().RequestClose();
         };
         m_SceneFile = std::make_unique<SceneFileController>(std::move(hooks));
+        PlayBackup::Hooks backup;
+        backup.open = [this](const PlayBackup::Left& left, std::function<void()> opened)
+        {
+            if (IsPlaying()) Stop();
+            m_SceneFile->OpenCopy(m_Ctx, left.folder, left.scene.empty() ? std::string() : AssetNames::FromStoredPath(left.scene, ProjectRoot()), std::move(opened));
+        };
+        backup.fileOf = [this](const std::string& scene) { return AssetNames::FromStoredPath(scene, ProjectRoot()); };
+        backup.log = [this](const std::string& line, bool warning) { LogLine("play: " + line, warning); };
+        m_Backup.SetHooks(std::move(backup));
         m_Assets.OpenMemory(BrowserMemory::kFile);                     // favourites, recent files, how it was left
         AssetPicker::SetSource(&m_Assets);                             // every asset field lists what the Content Browser has
 
@@ -645,10 +656,20 @@ namespace DXEngine
         keep.push_back(m_StressTest);
         for (Entity e : m_Hierarchy.Model().ExpandedEntities(*m_Ctx.scene)) keep.push_back(e);
 
+        // The game's own code runs in this program: a bad pointer in it ends the editor. What is not saved goes to the disk first.
+        if (m_SceneFile->IsModified(m_Ctx, m_History.Version()))
+        {
+            const std::string scene = m_SceneFile->Path().empty() ? std::string() : AssetNames::ToStoredPath(m_SceneFile->Path(), ProjectRoot());
+            std::string why;
+            if (!m_Backup.Begin(scene, [this](const std::string& folder, std::string& error) { return m_SceneFile->SaveCopy(m_Ctx, folder, error); }, why))
+                LogLine("play: no copy could be made of what is not saved, a crash of the game would lose it: " + why, true);
+        }
+
         const PlayMode::Outcome r = m_Play.Start(m_Ctx, m_Game, MakeBridge(), keep);
         for (const std::string& w : r.warnings) LogLine("play: " + w, true);
         if (!r.ok)
         {
+            m_Backup.End();
             LogLine("play: " + r.error, true);
             std::string text = "Cannot play: " + (r.warnings.empty() ? r.error : r.warnings.front());
             if (r.warnings.size() > 1) text += "  (+" + std::to_string(r.warnings.size() - 1) + " more in the Content Browser's log)";
@@ -733,9 +754,11 @@ namespace DXEngine
         {
             LogLine("play: the scene could not be put back: " + r.error, true);
             Notify("The scene could not be put back (" + r.error + "): it keeps what the game made of it");
+            m_Backup.OfferOwn();
         }
         else if (!r.warnings.empty())
             Notify("Scene put back with " + std::to_string(r.warnings.size()) + (r.warnings.size() == 1 ? " warning" : " warnings") + " (see the import log in the Content Browser)");
+        if (r.ok) m_Backup.End();
         if (Renderer::HasInstance()) Renderer::Get().RequestReflectionProbes();      // they may have been taken while it was played: doors open, crates fallen
 
         SetUiEnabled(true);
@@ -986,6 +1009,7 @@ namespace DXEngine
         { DX_CPU_SCOPE("Shader watch"); WatchShaders(); }
         m_BuildGame.Update();
         m_CodeTools.Update();
+        m_Backup.Update(Seconds());
         if (m_CodeTools.IsBuilding() && !IsPlaying())
         {
             // Hundreds of pictures a second take from the compiler what it needs: a build beside them took twice as long
