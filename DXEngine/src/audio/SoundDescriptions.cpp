@@ -31,8 +31,8 @@ namespace DXEngine
         using S = SoundComponent;
         Describe<S>(registry, "Sound", "sound")
             .Own("files", "Files", SaveFiles, LoadFiles).Hint("A .wav, .mp3, .flac or .ogg file. Several: another one each time, never the same twice in a row.")
-            .Number("volume", &S::volume, "Volume", 0.0, S::kLoudest).Usual(0.0, S::kLoudest).Hint("1: as it is in the file")
-            .Number("pitch", &S::pitch, "Pitch", S::kLowest, S::kHighest).Usual(S::kLowest, S::kHighest).Hint("2: an octave higher, and twice as quick")
+            .Number("volume", &S::volume, "Volume", 0.0, S::kLoudest).Usual(0.0, S::kLoudest).Hint("1: as it is in the file").Keyed("sound.volume", "Sound: volume")
+            .Number("pitch", &S::pitch, "Pitch", S::kLowest, S::kHighest).Usual(S::kLowest, S::kHighest).Hint("2: an octave higher, and twice as quick").Keyed("sound.pitch", "Sound: pitch")
             .Number("nearest", &S::nearest, "Loudest within", 0.0, S::kFarthest).Step(0.05).Unit("%.2f m").Hint("The inner circle in the viewport")
             .Number("farthest", &S::farthest, "Heard up to", 0.0, S::kFarthest).Step(0.1).Unit("%.1f m").Hint("The outer circle in the viewport")
             .Choice("group", &S::group, "Belongs to", { { SoundGroup::Effects, "effects", "Effects" }, { SoundGroup::Ambience, "ambience", "Ambience" }, { SoundGroup::Voices, "voices", "Voices" },
@@ -43,6 +43,7 @@ namespace DXEngine
             .Entity("trigger", &S::trigger, "Waits for", LinkTo::Trigger).OrItsOwn().InUseIf([](const S& s) { return s.plays == SoundPlays::InTrigger; }).OwnPerCopy()
                 .Hint("It is heard while somebody is in this Trigger. Nothing: its own.")
             .YesNo("on", &S::on, "On").IfChanged().Hint("Keyframes can turn it on and off")
+                .Keyed("sound.on", "Sound: on", "Turned on, it is heard from its start: one moment on a Timeline.")
             .YesNo("once", &S::once, "Only once").IfChanged().Hint("Only the first time somebody goes in")
             .YesNo("repeats", &S::repeats, "Again and again").IfChanged().Hint("Else it is played one time")
             .YesNo("walls", &S::walls, "Walls").IfChanged().Hint("Something solid between it and who listens makes it dull and less loud")

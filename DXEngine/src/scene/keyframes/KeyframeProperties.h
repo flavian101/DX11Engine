@@ -1,8 +1,13 @@
 #pragma once
 // ============================================================================
 // KeyframeProperties: which values of an entity can have keyframes, each described once: what it is called, what kind of number it is, how it is
-// read and written. The Timeline lists them, recording watches them and the game writes them, all through this list. A game adds its own before a
-// scene is loaded:
+// read and written. The Timeline lists them, recording watches them and the game writes them, all through this list.
+//
+// A setting of a component that is described says it there (ComponentFields.h), a game's own too:
+//
+//     .Number("open", &GateComponent::open, "Open", 0.0, 1.0).Keyed("gate.open", "Gate: open")
+//
+// What is no such setting (a place, a material, an effect that has to be told) has a row in KeyframeProperties.cpp, or is added before a scene is loaded:
 //
 //     KeyframeProperties::Register({ "door.open", "Door: open", KeyframeKind::Number, has, get, set });
 //
@@ -10,6 +15,7 @@
 // ============================================================================
 #include "scene/Scene.h"
 #include <DirectXMath.h>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -24,9 +30,9 @@ namespace DXEngine
         std::string  name;                 // for people
         KeyframeKind kind = KeyframeKind::Number;
         // 'slot': which one, where there are several (0 otherwise)
-        bool (*has)(Entity entity, int slot) = nullptr;
-        DirectX::XMFLOAT4 (*get)(Entity entity, int slot) = nullptr;           // only when it has it
-        void (*set)(Entity entity, int slot, const DirectX::XMFLOAT4& value) = nullptr;
+        std::function<bool(Entity entity, int slot)> has;
+        std::function<DirectX::XMFLOAT4(Entity entity, int slot)> get;         // only when it has it
+        std::function<void(Entity entity, int slot, const DirectX::XMFLOAT4& value)> set;
         // Before it gets its first key: makes it this entity's own (a material others draw with, too), with the value it has. What it was drawn
         // from until now gets 'before' back. Null: it always is its own.
         void (*own)(Entity entity, int slot, const DirectX::XMFLOAT4& before) = nullptr;

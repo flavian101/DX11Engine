@@ -1,0 +1,46 @@
+transform.position | Position | vector 0..0
+    (0 0 0 0), then (-1e+09 -2e+09 -3e+09 0) (1e+09 2e+09 3e+09 0) (-3 -2 0.25 0) (0.5 0.75 0.125 0) (12.6 13 14 0)
+transform.rotation | Rotation | rotation 0..0
+    (0 0 0 1), then (-1e+09 -2e+09 -3e+09 -4e+09) (1e+09 2e+09 3e+09 4e+09) (-3 -2 0.25 0) (0.5 0.75 0.125 0) (12.6 13 14 0)
+transform.scale | Scale | vector 0..0
+    (1 1 1 0), then (-1e+09 -2e+09 -3e+09 0) (1e+09 2e+09 3e+09 0) (-3 -2 0.25 0) (0.5 0.75 0.125 0) (12.6 13 14 0)
+light.color | Light: colour | colour 0..0
+    (1 1 1 0), then (-1e+09 -2e+09 -3e+09 0) (1e+09 2e+09 3e+09 0) (-3 -2 0.25 0) (0.5 0.75 0.125 0) (12.6 13 14 0)
+light.intensity | Light: brightness | number 0..100000
+    (1 0 0 0), then (0 0 0 0) (100000 0 0 0) (0 0 0 0) (0.5 0 0 0) (12.6 0 0 0)
+light.range | Light: range | number 0.01..100000
+    (10 0 0 0), then (0.01 0 0 0) (100000 0 0 0) (0.01 0 0 0) (0.5 0 0 0) (12.6 0 0 0)
+camera.fov | Camera: field of view | number 1..170
+    (60 0 0 0), then (1 0 0 0) (170 0 0 0) (1 0 0 0) (1 0 0 0) (12.6 0 0 0)
+camera.priority | Camera: priority | whole -1e+06..1e+06 | The game looks through the camera with the highest one, and Primary counts as 1000: a key of 2000 takes the view, one of 0 gives it back. The view moves over in the Blend time of the camera it goes to.
+    (0 0 0 0), then (-1e+06 0 0 0) (1e+06 0 0 0) (-3 0 0 0) (1 0 0 0) (13 0 0 0)
+mesh.visible | Visible | yes or no 0..0
+material.color | Material: colour | colour 0..0
+material.glow | Material: glow colour | colour 0..0
+material.glowPower | Material: glow | number 0..100
+material.opacity | Material: opacity | number 0..1 | 1: as it is, 0: gone. A solid thing is see-through only in between. A material graph that says its own opacity goes by that instead.
+particles.rate | Particles: rate | number 0..10000 | How many are born in a second. 0 ends an effect softly: those that are there live on to their end.
+particles.playing | Particles: playing | yes or no 0..0 | From no to yes starts an effect, bursts and all. From yes to no holds it still in the air: to end one, take its rate to 0.
+animator.speed | Animator: speed | number -10..10
+sound.volume | Sound: volume | number 0..2
+    (1 0 0 0), then (0 0 0 0) (2 0 0 0) (0 0 0 0) (0.5 0 0 0) (2 0 0 0)
+sound.pitch | Sound: pitch | number 0.25..4
+    (1 0 0 0), then (0.25 0 0 0) (4 0 0 0) (0.25 0 0 0) (0.5 0 0 0) (4 0 0 0)
+sound.on | Sound: on | yes or no 0..0 | Turned on, it is heard from its start: one moment on a Timeline.
+    (1 0 0 0), then (0 0 0 0) (1 0 0 0) (0 0 0 0) (1 0 0 0) (1 0 0 0)
+screen.offset | Screen: offset | vector 0..0
+    (0 0 0 0), then (-1e+09 -2e+09 0 0) (1e+09 2e+09 0 0) (-3 -2 0 0) (0.5 0.75 0 0) (12.6 13 0 0)
+screen.size | Screen: size | vector 0..0
+    (400 100 0 0), then (0 0 0 0) (1e+09 2e+09 0 0) (0 0 0 0) (0.5 0.75 0 0) (12.6 13 0 0)
+screen.opacity | Screen: opacity | number 0..1 | Of it and all that is in it. A black image over the whole screen that goes from 0 to 1 is a fade to black.
+    (1 0 0 0), then (0 0 0 0) (1 0 0 0) (0 0 0 0) (0.5 0 0 0) (1 0 0 0)
+screen.visible | Screen: visible | yes or no 0..0
+    (1 0 0 0), then (0 0 0 0) (1 0 0 0) (0 0 0 0) (1 0 0 0) (1 0 0 0)
+text.colour | Text: colour | colour 0..0
+    (1 1 1 0), then (-1e+09 -2e+09 -3e+09 0) (1e+09 2e+09 3e+09 0) (-3 -2 0.25 0) (0.5 0.75 0.125 0) (12.6 13 14 0)
+text.size | Text: size | number 1..1000
+    (40 0 0 0), then (1 0 0 0) (1000 0 0 0) (1 0 0 0) (1 0 0 0) (12.6 0 0 0)
+image.colour | Image: colour | colour 0..0
+    (1 1 1 0), then (-1e+09 -2e+09 -3e+09 0) (1e+09 2e+09 3e+09 0) (-3 -2 0.25 0) (0.5 0.75 0.125 0) (12.6 13 14 0)
+image.amount | Image: how much of it | number 0..1 | A bar: 0 is empty, 1 is full.
+    (1 0 0 0), then (0 0 0 0) (1 0 0 0) (0 0 0 0) (0.5 0 0 0) (1 0 0 0)

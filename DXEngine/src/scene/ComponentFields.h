@@ -1,7 +1,7 @@
 #pragma once
 // ============================================================================
 // ComponentFields: what a component is made of, said once, where it is registered. Its saving and loading, what its linked copies keep to
-// themselves and what a duplicate follows all come from this list, so a new setting is one line more here and is forgotten nowhere.
+// themselves, what a duplicate follows and what can have keyframes all come from this list, so a new setting is one line more here and is forgotten nowhere.
 //
 //     Describe<MoverComponent>(registry, "Mover", "mover")
 //         .Vector("offset", &MoverComponent::offset, "Offset")
@@ -21,6 +21,7 @@
 #include "scene/Uuid.h"
 #include <DirectXMath.h>
 #include <optional>
+#include <stdexcept>
 #include <type_traits>
 
 namespace DXEngine
@@ -63,6 +64,10 @@ namespace DXEngine
         bool orItsOwn = false;                           // Entity: none means the one the component is on
         std::function<bool(const void* component)> inUse;                                              // Entity: null: always (EntityLink::inUse)
 
+        // Keyframes can move it: what a scene file calls it there ("light.intensity"), its name on the Timeline and what to know about it. Empty: they cannot
+        // (scene/keyframes/KeyframeProperties.h)
+        std::string keyedAs, keyedName, keyedHint;
+
         bool ownPerCopy = false;                         // linked copies: each keeps its own (which Trigger it waits for)
         bool ifChanged = false;                          // written only when it is not what a new component has
         std::function<bool(const void* component)> writtenIf;                                          // null: always
@@ -90,6 +95,7 @@ namespace DXEngine
         std::string name, key;                           // the type's
         std::vector<ComponentField> fields;              // in file order
         std::shared_ptr<const void> usual;               // a new one: the default of every setting
+        void* (*of)(Scene& scene, entt::entity entity) = nullptr;                                      // that of an entity that has one
         std::function<void(ComponentLoadContext& ctx, void* component)> repair;
 
         const ComponentField* Find(const std::string& fieldKey) const;
@@ -176,6 +182,15 @@ namespace DXEngine
         FieldList& Unit(const char* format)              { Last().format = format; return *this; }
         FieldList& Hint(const char* hint)                { Last().hint = hint; return *this; }
         FieldList& OwnPerCopy()                          { Last().ownPerCopy = true; return *this; }
+        // Keyframes can move it: a number, a yes or no, a vector or a colour, within its limits. The id is in scene files: it stays as it is.
+        FieldList& Keyed(const char* id, const char* name, const char* hint = "")
+        {
+            const FieldKind kind = Last().kind;
+            if (kind == FieldKind::Choice || kind == FieldKind::Text || kind == FieldKind::File || kind == FieldKind::Entity || kind == FieldKind::Own)
+                throw std::logic_error("ComponentFields: '" + Last().key + "' of '" + m_Of->name + "' is nothing that keyframes can move");
+            Last().keyedAs = id; Last().keyedName = name; Last().keyedHint = hint;
+            return *this;
+        }
         FieldList& OrItsOwn()                            { Last().orItsOwn = true; return *this; }
         FieldList& InUseIf(bool (*used)(const T&))
         {
@@ -239,6 +254,7 @@ namespace DXEngine
         of->key = key;
         const auto usual = std::make_shared<const T>();
         of->usual = usual;
+        of->of = [](Scene& scene, entt::entity e) -> void* { return &scene.Registry().get<T>(e); };
         type.description = of;
 
         type.save = [of](ComponentSaveContext&, Entity e, Json::Value& out) { out.Set(of->key, of->ToJson(&e.Get<T>())); };

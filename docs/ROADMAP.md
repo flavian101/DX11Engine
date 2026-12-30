@@ -666,7 +666,8 @@ needs the one before it):
     begins with the game, when somebody comes into a Trigger, or when a game's code says so (`Keyframes::Start / Stop`).
   * What can have keys is one list (`KeyframeProperties`): place, rotation, scale, a light's colour, brightness and range, a camera's field of view and priority, a mesh's
     visibility, a material's colour, glow and opacity (one entry for each material of the mesh), particles' rate and whether they play, an Animator's speed. A game
-    adds its own with `Register`.
+    adds its own with `.Keyed(id, name)` behind a setting it describes (`ComponentFields.h`; the plain components of the engine do it so, too), or with `Register` for what is no
+    such setting. The ids are in scene files: they stay as they are.
   * *A cut-scene:* a second camera, not primary, with keys on its **priority**: 0, then 2000 (more than the player's, whose Primary counts 1000), then 0. `CameraDirector`
     blends the view there and back. A priority jumps from key to key (`KeyframeKind::Whole`), whatever the keys say: half way would be a camera nobody meant.
   * *Particles:* the **rate** starts and ends an effect that goes on for ever, and 0 lets those that are there live on. **Playing** from no to yes starts one at its

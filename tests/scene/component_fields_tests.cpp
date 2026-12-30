@@ -21,6 +21,7 @@
 #include "scene/animation/AnimationEvents.h"
 #include "scene/animation/AnimationStates.h"
 #include "scene/animation/RootMotion.h"
+#include "scene/keyframes/Keyframes.h"
 #include "scene/keyframes/KeyframesComponent.h"
 #include "scene/path/PathComponent.h"
 #include "scene/terrain/CliffsComponent.h"
@@ -401,6 +402,34 @@ static void TestRulesBetweenSettings()
     CHECK(linked.Get<CameraComponent>().primary);
 }
 
+// What can have keyframes: ids and names are in people's scenes and on their Timelines, so they stay. And what each makes of a value, one that is too large, too.
+static void TestKeyframesAreAsTheyWere(const std::vector<Kind>& kinds)
+{
+    const auto numbers = [](const DirectX::XMFLOAT4& v) { char text[128]; std::snprintf(text, sizeof text, "(%g %g %g %g)", v.x, v.y, v.z, v.w); return std::string(text); };
+    const char* const kindNames[] = { "number", "vector", "rotation", "colour", "yes or no", "whole" };
+    Scene scene;
+    Entity all = scene.CreateEntity("all");
+    for (const Kind& kind : kinds) if (kind.change) kind.add(all);
+    std::string text;
+    for (const KeyframeProperty& p : KeyframeProperties::All())
+    {
+        char limits[64];
+        std::snprintf(limits, sizeof limits, " %g..%g", p.lowest, p.highest);
+        text += p.id + " | " + p.name + " | " + kindNames[static_cast<int>(p.kind)] + limits + (p.hint.empty() ? "" : " | " + p.hint) + "\n";
+        if (!p.has(all, 0)) continue;
+        text += "    " + numbers(p.get(all, 0)) + ", then";
+        for (const DirectX::XMFLOAT4& v : { DirectX::XMFLOAT4{ -1e9f, -2e9f, -3e9f, -4e9f }, DirectX::XMFLOAT4{ 1e9f, 2e9f, 3e9f, 4e9f }, DirectX::XMFLOAT4{ -3.0f, -2.0f, 0.25f, 0.0f }, DirectX::XMFLOAT4{ 0.5f, 0.75f, 0.125f, 0.0f }, DirectX::XMFLOAT4{ 12.6f, 13.0f, 14.0f, 0.0f } })
+        {
+            CHECK(KeyframeProperties::Set(all, p.id, v));
+            text += " " + numbers(p.get(all, 0));
+        }
+        text += "\n";
+    }
+    Same("keyframes.txt", text);
+    CHECK(all.Get<ScreenTextComponent>().colour.w == ScreenTextComponent().colour.w && all.Get<ScreenImageComponent>().colour.w == ScreenImageComponent().colour.w);      // (a key of a colour leaves how much is seen through it)
+    CHECK(KeyframeProperties::Of(scene.CreateEntity("nothing")).size() == 3);
+}
+
 // Whatever a component names that is duplicated along is the copy afterwards. It is looked for in the saved text, so a component that names somebody and
 // does not say so (ComponentType::entities) is found.
 static void NamedIn(const Json::Value& v, std::vector<std::string>& out)
@@ -493,13 +522,13 @@ static void TestADescriptionIsEnough()
 {
     ComponentRegistry& types = ComponentRegistry::Get();
     Describe<GateComponent>(types, "Test gate", "gate")
-        .Number("width", &GateComponent::width, "Width", 0.5, 20.0)
-        .Whole("most", &GateComponent::most, "At most", -10, 10)
-        .YesNo("locked", &GateComponent::locked, "Locked")
+        .Number("width", &GateComponent::width, "Width", 0.5, 20.0).Keyed("gate.width", "Gate: width", "How far it is open")
+        .Whole("most", &GateComponent::most, "At most", -10, 10).Keyed("gate.most", "Gate: at most")
+        .YesNo("locked", &GateComponent::locked, "Locked").Keyed("gate.locked", "Gate: locked")
         .Choice("kind", &GateComponent::kind, "Kind", { { GateKind::Wood, "wood", "Of wood" }, { GateKind::Iron, "iron", "Of iron" }, { GateKind::Fog, "fog", "A fog" } }).IfChanged()
         .Choice("side", &GateComponent::side, "Side", { { 0, "left", "Left" }, { 1, "right", "Right" } })
-        .Vector("at", &GateComponent::at, "At").Within(0.0, 100.0)
-        .Colour("tint", &GateComponent::tint, "Tint")
+        .Vector("at", &GateComponent::at, "At").Within(0.0, 100.0).Keyed("gate.at", "Gate: place")
+        .Colour("tint", &GateComponent::tint, "Tint").Keyed("gate.tint", "Gate: tint")
         .Text("says", &GateComponent::says, "Says").IfMissing("")
         .File("picture", &GateComponent::picture, "Picture", FieldFile::Picture)
         .Entity("opensWith", &GateComponent::opensWith, "Opens with", LinkTo::Trigger).OwnPerCopy()
@@ -507,7 +536,7 @@ static void TestADescriptionIsEnough()
         .Own("keys", "Keys", [](const GateComponent& g, Json::Value& out) { Json::Value a = Json::Value::MakeArray(); for (const int k : g.keys) a.Push(k); out.Set("keys", std::move(a)); },
              [](ComponentLoadContext&, GateComponent& g, const Json::Value& in) { for (size_t i = 0; i < in["keys"].Size(); ++i) g.keys.push_back(in["keys"].At(i).AsInt()); })
         .Inside(&GateComponent::look)
-        .Number("shine", &GateLook::shine, "Shine", 0.0, 1.0)
+        .Number("shine", &GateLook::shine, "Shine", 0.0, 1.0).Keyed("gate.shine", "Gate: shine")
         .Whole("seed", &GateLook::seed, "Seed", 0, 4294967295.0)
         .Repair([](ComponentLoadContext& ctx, GateComponent& g) { if (g.thickness > g.width) { ctx.Warn("too thick"); g.thickness = g.width; } });
 
@@ -563,6 +592,43 @@ static void TestADescriptionIsEnough()
     CHECK(copy.Get<GateComponent>().opensWith == scene.GetUuid(keyCopy) && e.Get<GateComponent>().opensWith == Id(0x11));
     const auto waiting = Triggers::WaitingFor(scene, keyCopy);
     CHECK(waiting.size() == 1 && waiting[0].who == copy && waiting[0].what->key == "gate");
+
+    // it can have keyframes where it says so, and they are kept in the scene file. (The list was asked for before there was this component.)
+    const std::vector<std::string> can = KeyframeProperties::Of(fresh);
+    CHECK(can == std::vector<std::string>({ "transform.position", "transform.rotation", "transform.scale", "gate.width", "gate.most", "gate.locked", "gate.at", "gate.tint", "gate.shine" }));
+    const KeyframeProperty* width = KeyframeProperties::Find("gate.width");
+    CHECK(width && width->name == "Gate: width" && width->hint == "How far it is open" && width->lowest == 0.5f && width->highest == 20.0f && width->kind == KeyframeKind::Number);
+    KeyframesComponent& keys = fresh.Add<KeyframesComponent>();
+    Keyframes::SetKey(keys, "gate.width", 0.0f, { 1.0f, 0, 0, 0 });
+    Keyframes::SetKey(keys, "gate.width", 1.0f, { 99.0f, 0, 0, 0 });
+    Keyframes::SetKey(keys, "gate.most", 1.0f, { 2.6f, 0, 0, 0 });
+    Keyframes::SetKey(keys, "gate.locked", 1.0f, { 0, 0, 0, 0 });
+    Keyframes::SetKey(keys, "gate.at", 1.0f, { -5.0f, 6.0f, 7.0f, 0 });
+    Keyframes::SetKey(keys, "gate.shine", 1.0f, { 0.75f, 0, 0, 0 });
+    keys.length = 1.0f;
+    GateComponent& gate = fresh.Get<GateComponent>();
+    const DirectX::XMFLOAT3 tint = gate.tint;
+    Keyframes::Apply(fresh, 0.0f);
+    CHECK(gate.width == 1.0f);
+    Keyframes::Apply(fresh, 1.0f);
+    CHECK(gate.width == 20.0f && gate.most == 3 && !gate.locked && gate.at.x == 0.0f && gate.at.y == 6.0f && gate.tint.x == tint.x && gate.tint.y == tint.y && gate.look.shine == 0.75f);
+    CHECK(gate.thickness == GateComponent().thickness && gate.look.seed == e.Get<GateComponent>().look.seed && e.Get<GateComponent>().width == 9.0f);
+    Scene again;
+    CHECK(Load(Saved(scene), again).warnings.empty());
+    Entity kept = again.FindByName("Fresh");
+    kept.Get<GateComponent>().width = 5.0f;
+    Keyframes::Apply(kept, 0.0f);
+    CHECK(kept.Get<GateComponent>().width == 1.0f);
+    DirectX::XMFLOAT4 v;
+    CHECK(!KeyframeProperties::Get(key, "gate.width", v) && !KeyframeProperties::Set(key, "gate.width", { 2, 0, 0, 0 }));      // (it has no gate)
+
+    // a list of choices has nothing in between and no number to show: that is a mistake of who describes it
+    struct Sign { GateKind kind = GateKind::Wood; };
+    ComponentRegistry others;
+    bool refused = false;
+    try { Describe<Sign>(others, "Sign", "sign").Choice("kind", &Sign::kind, "Kind", { { GateKind::Wood, "wood", "Of wood" } }).Keyed("sign.kind", "Sign: kind"); }
+    catch (const std::logic_error&) { refused = true; }
+    CHECK(refused);
 }
 
 // How many members a struct has
@@ -629,6 +695,7 @@ int main(int argc, char** argv)
     TestBadValuesBecomeWhatTheyDid(kinds);
     TestCopiesAreAsTheyWere(kinds);
     TestRulesBetweenSettings();
+    TestKeyframesAreAsTheyWere(kinds);
     TestWhatIsNamedIsFollowed(kinds);
     TestADescriptionIsEnough();
     TestEverySettingIsDescribed();

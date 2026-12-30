@@ -154,10 +154,10 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Values keyframes do not reach (a graph's numbers, the environment, waves, switches) (importance 4, small)
 
-- **What is there:** The full list is in sc/scene/keyframes/KeyframeProperties.cpp (BuiltIn): position, rotation, scale, light colour/brightness/range, camera field of view and priority, mesh visible, material colour/glow/glow power/opacity, particle rate and playing, animator speed. KeyframeProperties::Register exists but nobody calls it. A graph's named numbers (Dissolve's Amount), Rotator speed, wave height and the environment are not there.
+- **What is there:** The full list is in sc/scene/keyframes/KeyframeProperties.cpp and, for plain components, .Keyed in their descriptions: position, rotation, scale, light colour/brightness/range, camera field of view and priority, mesh visible, material colour/glow/glow power/opacity, particle rate and playing, animator speed. KeyframeProperties::Register exists but nobody calls it. A graph's named numbers (Dissolve's Amount), Rotator speed, wave height and the environment are not there.
 - **Today:** A Mover or a second object for most of it. A material graph that says its own opacity does not fade by 'material.opacity': its graph has the last word.
 - **Others:** Unity Timeline, Godot's AnimationPlayer (any property, method calls, audio tracks) and Unreal's Sequencer can key nearly every property.
-- **Proposal:** rotator.speed and water waves height: an entry each. A material graph's named numbers (material.graph.<id>) are more work: a property has one fixed id, so the table must first learn properties that depend on the graph (Material::SetGraphValue is there). Restarting Keyframes on every entry: a 'each time' switch beside the Trigger.
+- **Proposal:** rotator.speed and water waves height: a .Keyed each in BuiltinComponents.cpp. A material graph's named numbers (material.graph.<id>) are more work: a property has one fixed id, so the table must first learn properties that depend on the graph (Material::SetGraphValue is there). Restarting Keyframes on every entry: a 'each time' switch beside the Trigger.
 - **Read:** https://docs.unity3d.com/Packages/com.unity.timeline@1.8/manual/index.html, https://docs.godotengine.org/en/stable/tutorials/animation/animation_track_types.html, https://dev.epicgames.com/documentation/en-us/unreal-engine/cinematics-and-movie-making-in-unreal-engine
 
 ### Characters that are not the player (who drives a Character controller) (importance 4, small)

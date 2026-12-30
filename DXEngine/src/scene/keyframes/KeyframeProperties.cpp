@@ -2,10 +2,9 @@
 #include "KeyframeProperties.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
+#include "scene/ComponentFields.h"
 #include "scene/Components.h"
 #include "scene/SceneMaterials.h"
-#include "audio/SoundComponents.h"
-#include "ui/ScreenComponents.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -19,7 +18,6 @@ namespace DXEngine
         XMFLOAT4 Three(const XMFLOAT3& v) { return { v.x, v.y, v.z, 0.0f }; }
         XMFLOAT3 Three(const XMFLOAT4& v) { return { v.x, v.y, v.z }; }
         XMFLOAT4 One(float v) { return { v, 0.0f, 0.0f, 0.0f }; }
-        constexpr float kMostPriority = 1000000.0f;          // (as a scene file may have)
 
         // ---- a material of a Mesh renderer: the slot's, else the mesh's own
         std::shared_ptr<Material> MaterialOf(Entity e, int slot)
@@ -95,7 +93,43 @@ namespace DXEngine
             if (Material* m = Written(e, slot)) Fades(*m);
         }
 
-        std::vector<KeyframeProperty> BuiltIn()
+        // ---- the settings of a described component that say so
+        KeyframeProperty OfField(const ComponentType& type, const std::shared_ptr<const ComponentDescription>& of, const ComponentField& field)
+        {
+            KeyframeProperty p;
+            p.id = field.keyedAs;
+            p.name = field.keyedName;
+            p.hint = field.keyedHint;
+            p.has = [has = type.has](Entity e, int) { return has(*e.GetScene(), e.Id()); };
+            // ('of' holds the field)
+            if (field.kind == FieldKind::Vector || field.kind == FieldKind::Colour)
+            {
+                p.kind = field.kind == FieldKind::Vector ? KeyframeKind::Vector : KeyframeKind::Color;
+                const int count = std::min<int>(field.count, 3);                // (how much is seen through a colour stays as it is)
+                p.get = [of, f = &field, count](Entity e, int)
+                {
+                    XMFLOAT4 v{ 0.0f, 0.0f, 0.0f, 0.0f };
+                    std::memcpy(&v, f->In(of->of(*e.GetScene(), e.Id())), count * sizeof(float));
+                    return v;
+                };
+                p.set = [of, f = &field, count](Entity e, int, const XMFLOAT4& v)
+                {
+                    float to[3] = { v.x, v.y, v.z };
+                    if (f->Limited()) for (float& x : to) x = std::clamp(x, static_cast<float>(f->lowest), static_cast<float>(f->highest));
+                    std::memcpy(f->In(of->of(*e.GetScene(), e.Id())), to, count * sizeof(float));
+                };
+                return p;
+            }
+            p.kind = field.kind == FieldKind::YesNo ? KeyframeKind::YesNo : field.kind == FieldKind::Whole ? KeyframeKind::Whole : KeyframeKind::Number;
+            p.lowest = static_cast<float>(field.lowest);
+            p.highest = static_cast<float>(field.highest);
+            p.get = [of, f = &field](Entity e, int) { return One(static_cast<float>(f->Get(of->of(*e.GetScene(), e.Id())))); };
+            p.set = [of, f = &field](Entity e, int, const XMFLOAT4& v) { f->Set(of->of(*e.GetScene(), e.Id()), v.x); };
+            return p;
+        }
+
+        // ---- the rows of what is no plain setting, each where its component is in the ComponentRegistry
+        std::vector<KeyframeProperty> OfTransform()
         {
             std::vector<KeyframeProperty> all;
             const auto transform = [](Entity e, int) { return e.Has<TransformComponent>(); };
@@ -108,28 +142,12 @@ namespace DXEngine
             all.push_back({ "transform.scale", "Scale", KeyframeKind::Vector, transform,
                 [](Entity e, int) { return Three(e.Get<TransformComponent>().scale); },
                 [](Entity e, int, const XMFLOAT4& v) { e.Get<TransformComponent>().scale = Three(v); } });
+            return all;
+        }
 
-            const auto light = [](Entity e, int) { return e.Has<LightComponent>(); };
-            all.push_back({ "light.color", "Light: colour", KeyframeKind::Color, light,
-                [](Entity e, int) { return Three(e.Get<LightComponent>().color); },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<LightComponent>().color = Three(v); } });
-            all.push_back({ "light.intensity", "Light: brightness", KeyframeKind::Number, light,
-                [](Entity e, int) { return One(e.Get<LightComponent>().intensity); },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<LightComponent>().intensity = std::max(v.x, 0.0f); }, nullptr, 0.0f, 100000.0f });
-            all.push_back({ "light.range", "Light: range", KeyframeKind::Number, light,
-                [](Entity e, int) { return One(e.Get<LightComponent>().range); },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<LightComponent>().range = std::max(v.x, 0.01f); }, nullptr, 0.01f, 100000.0f });
-
-            all.push_back({ "camera.fov", "Camera: field of view", KeyframeKind::Number, [](Entity e, int) { return e.Has<CameraComponent>(); },
-                [](Entity e, int) { return One(e.Get<CameraComponent>().fieldOfView); },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<CameraComponent>().fieldOfView = std::clamp(v.x, 1.0f, 170.0f); }, nullptr, 1.0f, 170.0f });
-            all.push_back({ "camera.priority", "Camera: priority", KeyframeKind::Whole, [](Entity e, int) { return e.Has<CameraComponent>(); },
-                [](Entity e, int) { return One(static_cast<float>(e.Get<CameraComponent>().priority)); },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<CameraComponent>().priority = static_cast<int>(std::lround(std::clamp(v.x, -kMostPriority, kMostPriority))); },
-                nullptr, -kMostPriority, kMostPriority });
-            all.back().hint = "The game looks through the camera with the highest one, and Primary counts as 1000: a key of 2000 takes the view, one of 0 gives it back. "
-                              "The view moves over in the Blend time of the camera it goes to.";
-
+        std::vector<KeyframeProperty> OfWhatIsDrawn()
+        {
+            std::vector<KeyframeProperty> all;
             all.push_back({ "mesh.visible", "Visible", KeyframeKind::YesNo, [](Entity e, int) { return e.Has<MeshRendererComponent>(); },
                 [](Entity e, int) { return One(e.Get<MeshRendererComponent>().visible ? 1.0f : 0.0f); },
                 [](Entity e, int, const XMFLOAT4& v) { e.Get<MeshRendererComponent>().visible = v.x >= 0.5f; } });
@@ -162,56 +180,40 @@ namespace DXEngine
                 [](Entity e, int) { return One(e.Get<ParticleEmitterComponent>().playing ? 1.0f : 0.0f); },
                 [](Entity e, int, const XMFLOAT4& v) { e.Get<ParticleEmitterComponent>().playing = v.x >= 0.5f; } });
             all.back().hint = "From no to yes starts an effect, bursts and all. From yes to no holds it still in the air: to end one, take its rate to 0.";
+            return all;
+        }
 
+        std::vector<KeyframeProperty> OfAnimator()
+        {
+            std::vector<KeyframeProperty> all;
             all.push_back({ "animator.speed", "Animator: speed", KeyframeKind::Number, [](Entity e, int) { return e.Has<AnimatorComponent>(); },
                 [](Entity e, int) { return One(e.Get<AnimatorComponent>().speed); },
                 [](Entity e, int, const XMFLOAT4& v) { e.Get<AnimatorComponent>().speed = v.x; }, nullptr, -10.0f, 10.0f });
 
-            const auto sound = [](Entity e, int) { return e.Has<SoundComponent>(); };
-            all.push_back({ "sound.volume", "Sound: volume", KeyframeKind::Number, sound,
-                [](Entity e, int) { return One(e.Get<SoundComponent>().volume); },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<SoundComponent>().volume = std::clamp(v.x, 0.0f, SoundComponent::kLoudest); }, nullptr, 0.0f, SoundComponent::kLoudest });
-            all.push_back({ "sound.pitch", "Sound: pitch", KeyframeKind::Number, sound,
-                [](Entity e, int) { return One(e.Get<SoundComponent>().pitch); },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<SoundComponent>().pitch = std::clamp(v.x, SoundComponent::kLowest, SoundComponent::kHighest); }, nullptr, SoundComponent::kLowest, SoundComponent::kHighest });
-            all.push_back({ "sound.on", "Sound: on", KeyframeKind::YesNo, sound,
-                [](Entity e, int) { return One(e.Get<SoundComponent>().on ? 1.0f : 0.0f); },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<SoundComponent>().on = v.x >= 0.5f; } });
-            all.back().hint = "Turned on, it is heard from its start: one moment on a Timeline.";
-
-            const auto rect = [](Entity e, int) { return e.Has<ScreenRectComponent>(); };
-            all.push_back({ "screen.opacity", "Screen: opacity", KeyframeKind::Number, rect,
-                [](Entity e, int) { return One(e.Get<ScreenRectComponent>().opacity); },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<ScreenRectComponent>().opacity = std::clamp(v.x, 0.0f, 1.0f); }, nullptr, 0.0f, 1.0f });
-            all.back().hint = "Of it and all that is in it. A black image over the whole screen that goes from 0 to 1 is a fade to black.";
-            all.push_back({ "screen.offset", "Screen: offset", KeyframeKind::Vector, rect,
-                [](Entity e, int) { const XMFLOAT2 o = e.Get<ScreenRectComponent>().offset; return XMFLOAT4{ o.x, o.y, 0.0f, 0.0f }; },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<ScreenRectComponent>().offset = { v.x, v.y }; } });
-            all.push_back({ "screen.size", "Screen: size", KeyframeKind::Vector, rect,
-                [](Entity e, int) { const XMFLOAT2 s = e.Get<ScreenRectComponent>().size; return XMFLOAT4{ s.x, s.y, 0.0f, 0.0f }; },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<ScreenRectComponent>().size = { std::max(v.x, 0.0f), std::max(v.y, 0.0f) }; } });
-            all.push_back({ "screen.visible", "Screen: visible", KeyframeKind::YesNo, rect,
-                [](Entity e, int) { return One(e.Get<ScreenRectComponent>().visible ? 1.0f : 0.0f); },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<ScreenRectComponent>().visible = v.x >= 0.5f; } });
-            const auto text = [](Entity e, int) { return e.Has<ScreenTextComponent>(); };
-            all.push_back({ "text.colour", "Text: colour", KeyframeKind::Color, text,
-                [](Entity e, int) { const XMFLOAT4 c = e.Get<ScreenTextComponent>().colour; return XMFLOAT4{ c.x, c.y, c.z, 0.0f }; },
-                [](Entity e, int, const XMFLOAT4& v) { XMFLOAT4& c = e.Get<ScreenTextComponent>().colour; c = { v.x, v.y, v.z, c.w }; } });
-            all.push_back({ "text.size", "Text: size", KeyframeKind::Number, text,
-                [](Entity e, int) { return One(e.Get<ScreenTextComponent>().size); },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<ScreenTextComponent>().size = std::clamp(v.x, 1.0f, 1000.0f); }, nullptr, 1.0f, 1000.0f });
-            const auto image = [](Entity e, int) { return e.Has<ScreenImageComponent>(); };
-            all.push_back({ "image.colour", "Image: colour", KeyframeKind::Color, image,
-                [](Entity e, int) { const XMFLOAT4 c = e.Get<ScreenImageComponent>().colour; return XMFLOAT4{ c.x, c.y, c.z, 0.0f }; },
-                [](Entity e, int, const XMFLOAT4& v) { XMFLOAT4& c = e.Get<ScreenImageComponent>().colour; c = { v.x, v.y, v.z, c.w }; } });
-            all.push_back({ "image.amount", "Image: how much of it", KeyframeKind::Number, image,
-                [](Entity e, int) { return One(e.Get<ScreenImageComponent>().amount); },
-                [](Entity e, int, const XMFLOAT4& v) { e.Get<ScreenImageComponent>().amount = std::clamp(v.x, 0.0f, 1.0f); }, nullptr, 0.0f, 1.0f });
-            all.back().hint = "A bar: 0 is empty, 1 is full.";
             return all;
         }
 
-        std::vector<KeyframeProperty>& Table() { static std::vector<KeyframeProperty> all = BuiltIn(); return all; }
+        // In the order of the ComponentRegistry. A component that is registered later (a game's own) has its rows from then on; one that Register gave stays.
+        std::vector<KeyframeProperty>& Table()
+        {
+            static std::vector<KeyframeProperty> all;
+            static size_t seen = 0;
+            const std::vector<ComponentType>& types = ComponentRegistry::Get().All();
+            for (; seen < types.size(); ++seen)
+            {
+                const ComponentType& type = types[seen];
+                std::vector<KeyframeProperty> its;
+                if (type.id == entt::type_hash<TransformComponent>::value())         its = OfTransform();
+                else if (type.id == entt::type_hash<MeshRendererComponent>::value()) its = OfWhatIsDrawn();
+                else if (type.id == entt::type_hash<AnimatorComponent>::value())     its = OfAnimator();
+                else if (type.description)
+                    for (const ComponentField& field : type.description->fields)
+                        if (!field.keyedAs.empty()) its.push_back(OfField(type, type.description, field));
+                for (KeyframeProperty& p : its)
+                    if (std::none_of(all.begin(), all.end(), [&](const KeyframeProperty& known) { return known.id == p.id; })) all.push_back(std::move(p));
+            }
+            return all;
+        }
     }
 
     const std::vector<KeyframeProperty>& KeyframeProperties::All() { return Table(); }
