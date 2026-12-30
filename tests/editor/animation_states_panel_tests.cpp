@@ -5,6 +5,7 @@
 #include "editor/AnimationStatesPanel.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
+#include "input/InputActions.h"
 #include "scene/AnimationSystem.h"
 #include "scene/Components.h"
 #include "scene/LinkedCopies.h"
@@ -431,6 +432,54 @@ static void Everything()
     b.Draw(2);
 }
 
+static void OnAKey()
+{
+    // nothing is set up yet: one call makes all of it
+    Bench b;
+    b.model.Get<AnimatorComponent>().clips.push_back(Clip("Armature|Wave", 1.0f));
+    b.model.Get<AnimatorComponent>().clips.push_back(Clip("Armature|Sword_Attack", 1.0f));
+    b.player.Add<CharacterControllerComponent>();
+    CHECK(AnimationStatesPanel::AddOnKey(b.scene, b.model, "no such clip").empty() && !b.model.Has<AnimationStatesComponent>());
+    CHECK(AnimationStatesPanel::AddOnKey(b.scene, b.model, "Armature|Wave") == "Wave" && b.States().states.size() == 5);
+    const InputActionsComponent* own = b.player.TryGet<InputActionsComponent>();                 // on the character, where its controller finds them, too
+    CHECK(own && own->actions.size() == 1 && own->actions[0].name == "Wave" && own->actions[0].keys == std::vector<int>{ 'E' } && !b.model.Has<InputActionsComponent>());
+    // a second time: nothing twice
+    AnimationStatesPanel::AddOnKey(b.scene, b.model, "Armature|Wave");
+    CHECK(b.States().states.size() == 5 && b.player.Get<InputActionsComponent>().actions.size() == 1);
+
+    // with the mouse: the button when nothing is chosen, the kind, the animation
+    b.Draw(4);
+    b.ctx.editsPending = false;
+    const ImGuiWindow* right = nullptr;
+    for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (std::strstr(w->Name, "Details")) right = w;
+    CHECK(right);
+    if (!right) return;
+    CHECK(b.Click("Play one on a key", "Details"));
+    CHECK(b.Click("Once, when it is pressed", "##Popup"));
+    if (!g_look.empty()) Picture(g_look + "/anim_key_menu.ppm");
+    const int clip = 7;
+    bool chosen = false;
+    for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+        if (!chosen && w->Active && std::strstr(w->Name, "##Menu")) { b.m_Scope = ImHashData(&clip, sizeof clip, w->ID); chosen = b.Click("Sword Attack", "##Menu"); }
+    CHECK(chosen && b.panel.State() == "Sword Attack" && b.ctx.editsPending);
+    const InputAction* attack = InputActions::Find(b.player.TryGet<InputActionsComponent>(), "Sword Attack");
+    CHECK(attack && attack->keys == std::vector<int>{ 1 });                                      // the left mouse button
+    const AnimationState* made = AnimationStates::FindState(b.States(), "Sword Attack");
+    CHECK(made && !made->loop && Has(b.States(), "", "Sword Attack") && Has(b.States(), "Sword Attack", "Move"));
+    b.Play(3);
+    b.Move(ImVec2(5, 5));
+    if (!g_look.empty()) Picture(g_look + "/anim_key.ppm");
+
+    // an action that has no key, or is gone: said, and nothing breaks
+    b.player.Get<InputActionsComponent>().actions[0].keys.clear();
+    std::erase_if(b.player.Get<InputActionsComponent>().actions, [](const InputAction& a) { return a.name == "Sword Attack"; });
+    b.panel.ChooseState("");
+    b.Play(3);
+    if (!g_look.empty()) Picture(g_look + "/anim_key_missing.ppm");
+    b.player.Remove<InputActionsComponent>();
+    b.Play(3);
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -444,6 +493,7 @@ int main(int argc, char** argv)
         { "a name still being typed", NamesInTheMiddle },
         { "boxes over each other, another graph", WhatIsOnTop },
         { "linked copies follow a field", LinkedCopiesFollow },
+        { "an animation on a key", OnAKey },
         { "everything there is, whole and damaged", Everything },
     };
     for (const auto& t : tests)

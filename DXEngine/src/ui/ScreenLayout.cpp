@@ -11,12 +11,6 @@ namespace DXEngine
     {
         constexpr float kSeen = 1.0f / 512.0f;                   // less cannot be seen
 
-        const ScreenKeys::Key kKeys[] = {
-            { 0x1B, "Escape" }, { 0x09, "Tab" }, { 0x0D, "Enter" }, { 0x20, "Space" }, { 0x08, "Backspace" },
-            { 'A', "A" }, { 'B', "B" }, { 'C', "C" }, { 'D', "D" }, { 'E', "E" }, { 'F', "F" }, { 'G', "G" }, { 'H', "H" }, { 'I', "I" }, { 'J', "J" },
-            { 'K', "K" }, { 'L', "L" }, { 'M', "M" }, { 'N', "N" }, { 'O', "O" }, { 'P', "P" }, { 'Q', "Q" }, { 'R', "R" }, { 'S', "S" }, { 'T', "T" },
-            { 'U', "U" }, { 'V', "V" }, { 'W', "W" }, { 'X', "X" }, { 'Y', "Y" }, { 'Z', "Z" } };
-
         void Fit(const ScreenRectComponent& r, const ScreenElement& in, float scale, ScreenElement& out)
         {
             const auto along = [&](float from, float to, bool fill, float anchor, float pivot, float offset, float size, float& a, float& b)
@@ -88,18 +82,6 @@ namespace DXEngine
         };
 
         ScreenElement Whole(float width, float height) { ScreenElement e; e.x1 = width; e.y1 = height; return e; }
-    }
-
-    const ScreenKeys::Key* ScreenKeys::All(int& count) { count = static_cast<int>(std::size(kKeys)); return kKeys; }
-    const char* ScreenKeys::NameOf(int code)
-    {
-        for (const Key& k : kKeys) if (k.code == code) return k.name;
-        return "";
-    }
-    int ScreenKeys::Parse(const std::string& name)
-    {
-        for (const Key& k : kKeys) if (name == k.name) return k.code;
-        return 0;
     }
 
     float ScreenLayout::Scale(float width, float height) { return std::max(std::min(height / 1080.0f, width / 1440.0f), 1e-4f); }

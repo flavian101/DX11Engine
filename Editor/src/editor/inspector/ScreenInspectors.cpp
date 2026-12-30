@@ -1,11 +1,14 @@
 #include "dxpch.h"
 #include "editor/inspector/ArrivalField.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/inspector/InputFields.h"
 #include "editor/inspector/TriggerField.h"
 #include "editor/AssetPicker.h"
 #include "editor/EditorContext.h"
 #include "editor/PropertyGrid.h"
 #include "editor/SoundCreation.h"
+#include "game/SceneChanger.h"
+#include "input/InputActions.h"
 #include "physics/TriggerComponent.h"
 #include "ui/Font.h"
 #include "ui/ScreenComponents.h"
@@ -296,21 +299,16 @@ namespace DXEngine
                 NeedsARect(ctx, e);
                 if (!PropertyGrid::Begin("screen menu")) return;
                 PropertyGrid::Label("Key", "Opens it, and closes it");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::BeginCombo("##key", m.key ? ScreenKeys::NameOf(m.key) : "None"))
-                {
-                    if (ImGui::Selectable("None", m.key == 0)) { m.key = 0; ctx.MarkEdited(); }
-                    int count = 0;
-                    const ScreenKeys::Key* keys = ScreenKeys::All(count);
-                    for (int i = 0; i < count; ++i)
-                        if (ImGui::Selectable(keys[i].name, m.key == keys[i].code)) { m.key = keys[i].code; ctx.MarkEdited(); }
-                    ImGui::EndCombo();
-                }
+                if (InputFields::OneKey("##key", m.key, false)) ctx.MarkEdited();
                 PropertyGrid::Checkbox("Open at the start", m.openAtStart, "A title screen");
                 PropertyGrid::Checkbox("The game waits", m.pause, "It stands still while the menu is open");
                 PropertyGrid::End();
-                if (m.key == 'W' || m.key == 'A' || m.key == 'S' || m.key == 'D' || m.key == 'C' || m.key == VK_SPACE)
-                    PropertyGrid::Note("The player walks, jumps or crouches with this key, too.");
+                if (m.key)
+                {
+                    const Entity player = SceneChanger::Player(*ctx.scene);
+                    const std::string also = InputActions::AlsoDoes(player.IsValid() ? InputActions::Of(*ctx.scene, player) : nullptr, { {}, { m.key } });
+                    if (!also.empty()) PropertyGrid::Note("This key is the player's '%s', too.", also.c_str());
+                }
                 if (!m.key && !m.openAtStart) PropertyGrid::Note("No key opens it: only a Screen Button of another menu can.");
             }
         };

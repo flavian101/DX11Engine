@@ -4,8 +4,10 @@
 #include "EditorIcons.h"
 #include "EditorTheme.h"
 #include "PropertyGrid.h"
+#include "inspector/InputFields.h"
+#include "inspector/TriggerField.h"
 #include "game/AnimationSources.h"
-#include "physics/TriggerComponent.h"
+#include "input/InputActions.h"
 #include "scene/AnimationSystem.h"
 #include "scene/Components.h"
 #include "scene/LinkedCopies.h"
@@ -36,11 +38,12 @@ namespace DXEngine
             case AnimationSource::OnGround:      return "It is on the ground";
             case AnimationSource::InTrigger:     return "Somebody in a Trigger";
             case AnimationSource::Jumped:        return "It jumps";
+            case AnimationSource::Key:           return "A key";
             }
             return "";
         }
         constexpr AnimationSource kSources[] = { AnimationSource::Game, AnimationSource::Speed, AnimationSource::ForwardSpeed, AnimationSource::SidewaysSpeed, AnimationSource::UpSpeed,
-                                                 AnimationSource::SecondsInAir, AnimationSource::OnGround, AnimationSource::InTrigger, AnimationSource::Jumped };
+                                                 AnimationSource::SecondsInAir, AnimationSource::OnGround, AnimationSource::InTrigger, AnimationSource::Jumped, AnimationSource::Key };
 
         const char* TestName(AnimationTest test)
         {
@@ -132,6 +135,30 @@ namespace DXEngine
         if (AnimationStatesComponent* had = animated.TryGet<AnimationStatesComponent>()) *had = std::move(made);
         else animated.Add<AnimationStatesComponent>(std::move(made));
         return true;
+    }
+
+    std::string AnimationStatesPanel::AddOnKey(Scene& scene, Entity animated, const std::string& clip, AnimationSetup::OnKey how)
+    {
+        const AnimatorComponent* a = animated.TryGet<AnimatorComponent>();
+        if (!a || !HasClip(*a, clip)) return {};
+        if (const AnimationStatesComponent* had = animated.TryGet<AnimationStatesComponent>(); (!had || had->states.empty()) && !SetUp(scene, animated)) return {};
+        const std::string action = AnimationSetup::Readable(clip);
+        InputFields::Need(scene, animated, action);
+        return AnimationSetup::AddOnKey(animated.Get<AnimationStatesComponent>(), clip, action, how);
+    }
+
+    std::vector<AnimationStates::Problem> AnimationStatesPanel::Problems(const Shown& s)
+    {
+        std::vector<AnimationStates::Problem> all = AnimationStates::Problems(s.states, s.animator.clips);
+        const InputActionsComponent* own = InputActions::Of(*s.ctx.scene, s.entity);
+        for (const AnimationValue& v : s.states.values)
+        {
+            if (v.source != AnimationSource::Key || v.action.empty()) continue;
+            const InputAction* action = InputActions::Find(own, v.action);
+            if (!action) all.push_back({ "'" + v.name + "' waits for the input action '" + v.action + "', which does not exist.", {}, -1 });
+            else if (action->keys.empty()) all.push_back({ "No key does '" + v.action + "' yet.", {}, -1 });
+        }
+        return all;
     }
 
     void AnimationStatesPanel::Changed(Shown& s)
@@ -298,6 +325,8 @@ namespace DXEngine
             add("Speed upwards", "Up", AnimationValueKind::Number, AnimationSource::UpSpeed);
             add("It jumps", "Jumps", AnimationValueKind::Signal, AnimationSource::Jumped);
             add("Somebody in a Trigger", "Somebody near", AnimationValueKind::YesNo, AnimationSource::InTrigger);
+            add("A key is pressed", "Key", AnimationValueKind::Signal, AnimationSource::Key);
+            add("A key is held", "Key held", AnimationValueKind::YesNo, AnimationSource::Key);
             ImGui::Separator();
             ImGui::TextDisabled("Set by a game's code");
             add("Number", "Number", AnimationValueKind::Number, AnimationSource::Game);
@@ -329,6 +358,13 @@ namespace DXEngine
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(v.name.c_str());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nWhile the game runs: %s", v.kind == AnimationValueKind::Number ? "A number" : v.kind == AnimationValueKind::YesNo ? "Yes or no" : "A signal: once, then it is used up", SourceName(v.source));
+        if (v.source == AnimationSource::Key)
+            if (const InputAction* action = InputActions::Find(InputActions::Of(*s.ctx.scene, s.entity), v.action))
+            {
+                const std::string keys = InputActions::KeysText(*action);
+                const float room = ImGui::GetWindowPos().x + ImGui::GetContentRegionMax().x - ImGui::GetFrameHeight() * 2.2f - ImGui::GetItemRectMax().x;
+                if (ImGui::CalcTextSize(keys.c_str()).x + ImGui::GetStyle().ItemSpacing.x < room) { ImGui::SameLine(); ImGui::TextDisabled("%s", keys.c_str()); }
+            }
 
         if (live != s.states.runtime.values.end())               // to try it
         {
@@ -390,25 +426,11 @@ namespace DXEngine
             }
             if (v.source == AnimationSource::InTrigger)
             {
-                Scene& scene = *s.ctx.scene;
-                const Entity trigger = v.trigger ? scene.FindByUuid(v.trigger) : Entity();
-                const NameComponent* name = trigger.IsValid() ? scene.Registry().try_get<NameComponent>(trigger.Id()) : nullptr;
-                PropertyGrid::Label("Trigger");
-                if (ImGui::BeginCombo("##trigger", !v.trigger ? "Choose a Trigger" : name ? name->name.c_str() : "(missing)"))
-                {
-                    bool any = false;
-                    for (const auto [id, t, n] : scene.Registry().view<TriggerComponent, NameComponent>().each())
-                    {
-                        any = true;
-                        const Uuid uuid = scene.GetUuid(scene.Wrap(id));
-                        ImGui::PushID(static_cast<int>(static_cast<uint32_t>(id)));
-                        if (ImGui::Selectable(n.name.empty() ? "(no name)" : n.name.c_str(), uuid == v.trigger)) { v.trigger = uuid; Changed(s); }
-                        ImGui::PopID();
-                    }
-                    if (!any) ImGui::TextDisabled("There is no Trigger in the scene");
-                    ImGui::EndCombo();
-                }
+                const Uuid before = v.trigger;
+                TriggerField::Draw(s.ctx, v.trigger, "Whose coming in it is about", "Choose a Trigger", "Trigger");
+                if (v.trigger != before) Changed(s);
             }
+            if (v.source == AnimationSource::Key && InputFields::Action(s.ctx, s.entity, v.action, v.name)) Changed(s);
             if (v.kind == AnimationValueKind::Number)
             {
                 if (PropertyGrid::Float("Starts at", v.start, 0.05f, -1.0e6f, 1.0e6f) && live != s.states.runtime.values.end()) live->now = v.start;
@@ -436,7 +458,7 @@ namespace DXEngine
         const auto& colors = EditorTheme::Colors();
         const AnimationStatePlayer* player = s.states.runtime.player.get();
         const AnimationState* start = AnimationStates::StartOf(s.states);
-        const std::vector<AnimationStates::Problem> problems = AnimationStates::Problems(s.states, s.animator.clips);
+        const std::vector<AnimationStates::Problem> problems = Problems(s);
         const auto hasProblem = [&](const std::string& state) { return std::any_of(problems.begin(), problems.end(), [&](const auto& p) { return p.state == state; }); };
 
         std::string pressed, menu;
@@ -555,6 +577,30 @@ namespace DXEngine
         if (!from.empty()) AddTransition(s, from, name);
     }
 
+    void AnimationStatesPanel::OnKeyMenu(Shown& s)
+    {
+        for (const AnimationSetup::OnKey how : { AnimationSetup::OnKey::Once, AnimationSetup::OnKey::Held })
+        {
+            if (!ImGui::BeginMenu(how == AnimationSetup::OnKey::Once ? "Once, when it is pressed" : "As long as it is held")) continue;
+            for (size_t i = 0; i < s.animator.clips.size(); ++i)
+            {
+                if (!s.animator.clips[i]) continue;
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::MenuItem(AnimationSetup::Readable(s.animator.clips[i]->GetName()).c_str()))
+                    if (const std::string made = AddOnKey(*s.ctx.scene, s.entity, s.animator.clips[i]->GetName(), how); !made.empty())
+                    {
+                        ChooseState(made);
+                        Changed(s);
+                        // its value is opened: there the key can be changed
+                        for (const AnimationTransition& t : s.states.transitions) if (t.from.empty() && t.to == made && !t.conditions.empty()) m_OpenValue = t.conditions[0].value;
+                        m_Canvas.ShowAll();
+                    }
+                ImGui::PopID();
+            }
+            ImGui::EndMenu();
+        }
+    }
+
     void AnimationStatesPanel::Menus(Shown& s)
     {
         if (ImGui::BeginPopup("State menu"))
@@ -604,6 +650,7 @@ namespace DXEngine
             }
             if (m_JoinFrom.empty())
             {
+                if (!s.animator.clips.empty() && ImGui::BeginMenu("Play one on a key")) { OnKeyMenu(s); ImGui::EndMenu(); }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Show everything", "F")) m_Canvas.ShowAll();
                 if (ImGui::MenuItem("Set up again from its animations") && SetUp(*s.ctx.scene, s.entity)) { m_State.clear(); m_Arrow = false; m_Canvas.StartOver(); Changed(s); }
@@ -624,7 +671,7 @@ namespace DXEngine
     void AnimationStatesPanel::Nothing(Shown& s)
     {
         const auto& colors = EditorTheme::Colors();
-        const std::vector<AnimationStates::Problem> problems = AnimationStates::Problems(s.states, s.animator.clips);
+        const std::vector<AnimationStates::Problem> problems = Problems(s);
         if (!problems.empty())
         {
             ImGui::TextUnformatted("What does not work yet");
@@ -645,6 +692,13 @@ namespace DXEngine
                 }
                 ImGui::PopID();
             }
+            ImGui::Spacing();
+        }
+        if (!s.animator.clips.empty())
+        {
+            if (ImGui::Button("Play one on a key")) ImGui::OpenPopup("On a key");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("An attack, a wave of the hand: choose the animation, and it is there with a key, a state\nand the ways there and back. Then change what you like.");
+            if (ImGui::BeginPopup("On a key")) { OnKeyMenu(s); ImGui::EndPopup(); }
             ImGui::Spacing();
         }
         PropertyGrid::Note("Click a state or an arrow to change it. Double click a state to play it.");

@@ -136,9 +136,10 @@ namespace DXEngine
             return s.states.empty() ? nullptr : &s.states.front();
         }
 
-        AnimationState& AddState(AnimationStatesComponent& s, const std::string& name)
+        AnimationState& AddState(AnimationStatesComponent& s, const std::string& name, DirectX::XMFLOAT2 place)
         {
             AnimationState state;
+            state.place = place;
             state.name = Unique(s.states, name.empty() ? std::string("State") : name);
             // its box in the editor: under the others that are in the way
             const auto taken = [&] { return std::any_of(s.states.begin(), s.states.end(), [&](const AnimationState& o) { return std::fabs(o.place.x - state.place.x) < 140.0f && std::fabs(o.place.y - state.place.y) < 60.0f; }); };
@@ -214,6 +215,7 @@ namespace DXEngine
             {
             case AnimationSource::Game:      return true;
             case AnimationSource::OnGround:  return kind == AnimationValueKind::YesNo;
+            case AnimationSource::Key:
             case AnimationSource::InTrigger: return kind != AnimationValueKind::Number;
             case AnimationSource::Jumped:    return kind == AnimationValueKind::Signal;
             default:                         return kind == AnimationValueKind::Number;
@@ -280,7 +282,10 @@ namespace DXEngine
                 if (t.from.empty() && t.restarts && !signal) say(name + " may start over only with a signal among its conditions.");
             }
             for (const AnimationValue& v : s.values)
+            {
                 if (v.source == AnimationSource::InTrigger && !v.trigger) out.push_back({ "'" + v.name + "' has no Trigger chosen.", {}, -1 });
+                if (v.source == AnimationSource::Key && v.action.empty()) out.push_back({ "'" + v.name + "' has no input action chosen: no key does it.", {}, -1 });
+            }
             return out;
         }
     }

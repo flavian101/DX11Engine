@@ -4,6 +4,7 @@
 #include "physics/ColliderComponent.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
+#include "input/InputActions.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
@@ -1584,6 +1585,12 @@ static void TestCameraAndGameplayRoundTrip()
     CameraComponent& lens = eyes.Get<CameraComponent>();
     lens.fieldOfView = 75.0f; lens.nearPlane = 0.25f; lens.farPlane = 800.0f; lens.primary = true;
 
+    CharacterControllerComponent guard; guard.driver = CharacterDriver::Nobody;
+    scene.CreateEntity("Guard").Add<CharacterControllerComponent>(guard);
+    InputActionsComponent keys;
+    keys.actions = { { "Sword attack", { VK_LBUTTON, 'F' } }, { "Jump", { 'J' } }, { "Later", {} } };
+    player.Add<InputActionsComponent>(keys);
+
     Entity other = SceneFactory::CreateCamera(scene, "Security cam");
     other.Get<CameraComponent>().primary = false;
 
@@ -1634,6 +1641,9 @@ static void TestCameraAndGameplayRoundTrip()
         CHECK(bc.radius == 0.4f && bc.height == 2.1f && bc.stepHeight == 0.55f && bc.maxSlope == 38.0f);
         CHECK(!bc.runtime.started && bc.runtime.verticalSpeed == 0.0f);
     }
+    CHECK(p.Has<InputActionsComponent>() && p.Get<InputActionsComponent>().actions == keys.actions);
+    CHECK(back.FindByName("Guard").Get<CharacterControllerComponent>().driver == CharacterDriver::Nobody && p.Get<CharacterControllerComponent>().driver == CharacterDriver::Player);
+    CHECK(CountOf(saved.text, "\"driver\"") == 1);                          // only of one that is not the player's
     Entity e = back.FirstChild(p);
     CHECK(e.Has<CameraComponent>() && e.Get<NameComponent>().name == "Eyes");
     if (e.Has<CameraComponent>())
@@ -1684,7 +1694,7 @@ static void TestCameraAndGameplayLoadRepairs()
     FakeBridge bridge;
     const std::string text = R"({ "format": "dxengine.scene", "version": 1, "entities": [
         { "id": "0000000000000001", "name": "Cam", "camera": { "fov": 500, "near": "x", "far": 0.0001, "primary": false } },
-        { "id": "0000000000000002", "name": "Walker", "character": { "walkSpeed": -3, "gravity": "heavy", "maxPitch": 120 } },
+        { "id": "0000000000000002", "name": "Walker", "inputActions": { "Hit": [ "E", "Any", "E", 4 ], "": [ "F" ], "Odd": 3 }, "character": { "driver": "a horse", "walkSpeed": -3, "gravity": "heavy", "maxPitch": 120 } },
         { "id": "0000000000000003", "name": "Spin", "rotator": { "axis": [1, 2], "degreesPerSecond": 30 } },
         { "id": "0000000000000004", "name": "Door", "mover": { "offset": "far", "duration": -1, "trigger": "nonsense!", "stay": -4 }, "collider": { "shape": "blob", "size": 3, "bounce": 7 },
           "trigger": { "shape": "hull", "size": 1, "radius": -2 }, "rigidBody": { "mass": -3, "gravity": "much", "lock": "y?" },
@@ -1693,7 +1703,10 @@ static void TestCameraAndGameplayLoadRepairs()
     Scene scene;
     const SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, scene, bridge);
     CHECK(loaded.ok);
-    CHECK(loaded.warnings.size() >= 19);
+    CHECK(loaded.warnings.size() >= 22);
+    const InputActionsComponent& hit = scene.FindByName("Walker").Get<InputActionsComponent>();
+    CHECK(hit.actions.size() == 2 && hit.actions[0].name == "Hit" && hit.actions[0].keys == std::vector<int>{ 'E' } && hit.actions[1].keys.empty());
+    CHECK(scene.FindByName("Walker").Get<CharacterControllerComponent>().driver == CharacterDriver::Player);
     const ReflectionProbeComponent& probe = scene.FindByName("Door").Get<ReflectionProbeComponent>();
     CHECK(probe.size.x == 10.0f && probe.blendDistance == 0.0f && probe.priority == 1000 && probe.update == ProbeUpdate::WhenChanged && probe.boxProjection);
     const CameraComponent& c = scene.FindByName("Cam").Get<CameraComponent>();

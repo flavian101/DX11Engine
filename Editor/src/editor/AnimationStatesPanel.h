@@ -4,6 +4,7 @@
 #include "scene/animation/RootMotion.h"
 #include "scene/Scene.h"
 #include "scene/Uuid.h"
+#include "scene/animation/AnimationSetup.h"
 #include "scene/animation/AnimationStates.h"
 #include <string>
 #include <vector>
@@ -36,6 +37,10 @@ namespace DXEngine
         // Makes the states of an animated entity from its model's clips (AnimationSetup), replacing what is there. False: it has no clips.
         static bool SetUp(Scene& scene, Entity animated);
 
+        // One of its animations on a key: the input action (named after the animation, with a free key, unless there is one of that name), the value that
+        // waits for it, the state and the ways there and back (AnimationSetup::AddOnKey). Without states yet it is set up first. The state's name, "" = no such clip.
+        static std::string AddOnKey(Scene& scene, Entity animated, const std::string& clip, AnimationSetup::OnKey how = AnimationSetup::OnKey::Once);
+
         // Somebody else (the Inspector) wants it seen; the editor asks once a frame.
         static void Show() { s_ShowRequested = true; }
         static bool TakeShowRequest() { const bool r = s_ShowRequested; s_ShowRequested = false; return r; }
@@ -62,6 +67,8 @@ namespace DXEngine
         void TransitionDetails(Shown& s, size_t index);
         void Nothing(Shown& s);
         void Menus(Shown& s);
+        void OnKeyMenu(Shown& s);                            // which animation goes on a key
+        static std::vector<AnimationStates::Problem> Problems(const Shown& s);
         void Changed(Shown& s);                              // something was edited by other means than a field
 
         void AddTransition(Shown& s, const std::string& from, const std::string& to);

@@ -38,6 +38,12 @@ namespace DXEngine
         AnimationStatesComponent ForCharacter(const std::vector<std::shared_ptr<AnimationClip>>& clips, const Character& found, const Skeleton* skeleton,
                                               DirectX::FXMMATRIX toWorld, float walkSpeed = 4.0f, float runSpeed = 8.0f);
 
+        // One more animation, on an input action (a key): a value that asks for the action, a state with the clip, from whatever plays to it, and back to the
+        // start state. Once: the key is pressed, it plays to its end (one in which somebody dies stays there). Held: over and over as long as the key is down.
+        // The state it made; the one that is there already when this action plays this clip this way.
+        enum class OnKey { Once, Held };
+        std::string AddOnKey(AnimationStatesComponent& states, const std::string& clip, const std::string& action, OnKey how = OnKey::Once);
+
         // "Skeleton|7 Jump_Land" -> "Jump Land": a clip's name as a person would say it.
         std::string Readable(const std::string& clip);
     }

@@ -18,7 +18,8 @@ namespace DXEngine
             const EnumName<AnimationSource> kSources[] = {
                 { AnimationSource::Game, "game" }, { AnimationSource::Speed, "speed" }, { AnimationSource::ForwardSpeed, "forwardSpeed" },
                 { AnimationSource::SidewaysSpeed, "sidewaysSpeed" }, { AnimationSource::UpSpeed, "upSpeed" }, { AnimationSource::SecondsInAir, "secondsInAir" },
-                { AnimationSource::OnGround, "onGround" }, { AnimationSource::InTrigger, "inTrigger" }, { AnimationSource::Jumped, "jumped" } };
+                { AnimationSource::OnGround, "onGround" }, { AnimationSource::InTrigger, "inTrigger" }, { AnimationSource::Jumped, "jumped" },
+                { AnimationSource::Key, "key" } };
             const EnumName<AnimationMoment> kMoments[] = {
                 { AnimationMoment::Any, "any" }, { AnimationMoment::AtEnd, "end" }, { AnimationMoment::AtPoint, "point" } };
         }
@@ -32,6 +33,7 @@ namespace DXEngine
                 o.Set("kind", NameOf(kKinds, v.kind));
                 if (v.source != AnimationSource::Game) o.Set("source", NameOf(kSources, v.source));
                 if (v.trigger) o.Set("trigger", v.trigger.ToString());
+                if (v.source == AnimationSource::Key) o.Set("action", v.action);
                 if (v.kind != AnimationValueKind::Signal && v.start != 0.0f) o.Set("start", v.start);
                 if (v.kind == AnimationValueKind::Number) o.Set("smooth", v.smooth);
                 if (v.kind == AnimationValueKind::Signal) o.Set("keep", v.keep);
@@ -104,6 +106,7 @@ namespace DXEngine
                     v.source = AnimationSource::Game;
                 }
                 if (o.Has("trigger") && !Uuid::Parse(o["trigger"].AsString(), v.trigger)) ctx.Warn(ctx.who + ": the Trigger of the " + what + " is not an id");
+                v.action = o["action"].AsString();
                 ReadClamped(ctx, o, what.c_str(), "start", v.start, -kFar, kFar);
                 if (v.kind == AnimationValueKind::YesNo) v.start = v.start != 0.0f ? 1.0f : 0.0f;
                 ReadClamped(ctx, o, what.c_str(), "smooth", v.smooth, 0.0f, 60.0f);

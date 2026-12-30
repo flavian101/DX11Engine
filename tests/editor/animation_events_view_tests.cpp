@@ -316,12 +316,36 @@ static void InTheAnimationWindow()
     if (!g_look.empty()) { b.Mouse(ImVec2(5, 5)); Picture(g_look + "/window.ppm"); }
 }
 
+// Two that lie on each other: the strip gives only one of them, the list both
+static void TheList()
+{
+    Bench b;
+    AnimationEvent one; one.clip = "Rig|Walk"; one.name = "Footstep"; one.at = 0.529f;
+    AnimationEvent two = one; two.at = 0.52f; two.name = "Dust";
+    AnimationEvent elsewhere = one; elsewhere.clip = "Rig|Lunge";
+    b.Events() = { one, elsewhere, two };
+    b.Draw(3);
+    b.ctx.editsPending = false;
+    if (!g_look.empty()) { b.Mouse(ImVec2(5, 5)); Picture(g_look + "/events_list.ppm"); }
+    ImGuiWindow* list = nullptr;
+    for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (w->Active && std::strstr(w->Name, "##events")) list = w;
+    CHECK(list);
+    if (!list) return;
+    const float line = ImGui::GetTextLineHeightWithSpacing();
+    const ImVec2 first(list->Pos.x + 60, list->Pos.y + ImGui::GetStyle().FramePadding.y + line * 0.4f);
+    b.Press(first);
+    CHECK(b.view.Chosen() == 2);                                 // by their time, not by their place in the list
+    b.Press(ImVec2(first.x, first.y + line));
+    CHECK(b.view.Chosen() == 0 && !b.ctx.editsPending);
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 2 && std::strcmp(argv[1], "--look") == 0) g_look = argv[2];
     struct { const char* name; void (*run)(); } tests[] = {
         { "the strip: a double click, a drag, looking, Delete", TheStrip },
+        { "two that lie on each other", TheList },
         { "footsteps, and dust for them", Footsteps },
         { "the Inspector's sections", BesideTheAnimator },
         { "in the Animation window", InTheAnimationWindow },

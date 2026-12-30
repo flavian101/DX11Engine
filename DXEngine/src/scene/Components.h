@@ -571,6 +571,8 @@ namespace DXEngine
     // A walking character: WASD moves it over whatever is solid (terrain, Colliders: physics/ScenePhysics.h), the way its camera looks; the
     // mouse turns and tilts that look, Space jumps, Shift runs, gravity pulls it down. It is an upright capsule: walls and slopes too
     // steep stop it, low steps do not. Where nothing solid is under it at any depth, the height it last stood at is the floor.
+    // Who says where it goes is CharacterDriver's: the player, or nobody (somebody else than the player).
+    // The keys are the standard input actions, and its own Input actions' if it has them (input/InputActions.h).
     // Where its body looks is CharacterFacing's to say: with the camera (first person, a shooter), or where it goes, while the camera looks
     // round it freely (third person). Its speed may take time to come and go, and an animal walks only the way it faces, in a bend.
     // The entity is the character's feet and should be a root (it moves in its parent's space); give it a child with a
@@ -580,6 +582,12 @@ namespace DXEngine
         Camera,        // the body turns with the look (Unreal: use controller rotation yaw)
         Movement,      // the body turns to where it goes, and stays as it is while it stands (Unreal: orient rotation to movement)
         Steered        // the same, but it goes only where it faces: to the side is a bend, back is a turn (a horse, a car)
+    };
+
+    enum class CharacterDriver : uint8_t
+    {
+        Player,        // the player's keys and mouse
+        Nobody         // no keys: it stands, falls and is carried along (by a lift, by an animation that goes somewhere)
     };
 
     struct CharacterRuntime
@@ -614,6 +622,7 @@ namespace DXEngine
 
     struct CharacterControllerComponent
     {
+        CharacterDriver driver = CharacterDriver::Player;
         float walkSpeed = 4.0f;            // metres a second
         float runSpeed = 8.0f;             // with Shift held
         float jumpSpeed = 5.0f;            // metres a second, straight up, when it leaves the ground

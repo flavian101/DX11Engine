@@ -1,4 +1,5 @@
 // ComponentRegistry: every component described once; saving, loading and copying walk the registry (no GPU, no files).
+#include "input/InputActions.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/ComponentSerialization.h"
 #include "scene/Scene.h"
@@ -69,6 +70,7 @@ static void TestEveryEngineComponentIsRegistered()
     e.Add<WaterDisturberComponent>();
     e.Add<MeshRendererComponent>();
     e.Add<AnimatorComponent>();
+    e.Add<InputActionsComponent>();
 
     const ComponentRegistry& types = ComponentRegistry::Get();
     CHECK(types.Unregistered(scene, e.Id()).empty());

@@ -1,15 +1,20 @@
 // The game layer without a GPU: scene cameras (the primary one, the view a Camera gets, the frustum the viewport draws), the built-in
 // gameplay systems (character controller on a terrain, rotator, mover), GameInput and game.json.
 #include "camera/Camera.h"
+#include "events/KeyEvent.h"
 #include "events/MouseEvent.h"
 #include "game/AnimationSources.h"
 #include "game/GameInput.h"
 #include "game/GameProject.h"
 #include "game/GameSystems.h"
+#include "game/SceneChanger.h"
+#include "input/InputActionsJson.h"
 #include "physics/ColliderComponent.h"
 #include "physics/ScenePhysics.h"
 #include "physics/TriggerComponent.h"
 #include "resources/material/Material.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/mesh/MeshResource.h"
 #include "scene/GameRuntime.h"
 #include "scene/animation/AnimationStates.h"
 #include "scene/SceneCamera.h"
@@ -468,7 +473,7 @@ static void TestRotatorAndMover()
 
     GameRuntime game;
     GameSystems::RegisterBuiltIn(game);
-    CHECK(game.SystemCount() == 15);
+    CHECK(game.SystemCount() == 16);
     CHECK(game.Start(scene));
     for (int i = 0; i < 10; ++i) CHECK(game.Update(scene, 0.1f));       // one second
 
@@ -505,6 +510,182 @@ static void TestGameInput()
     input.SetEnabled(false);
     input.OnEvent(a);
     CHECK(input.Read().lookX == 0.0f);
+
+    // keys: a tap that was over before anybody looked is not lost, held down it is pressed once, and an unknown code breaks nothing
+    input.SetEnabled(true);
+    KeyPressedEvent e('E', 0), again('E', 1), odd(100000, 0), space(VK_SPACE, 0);
+    input.OnEvent(e);
+    in = input.Read();
+    CHECK(in.pressed.test('E') && !in.down.test('E') && InputActions::Pressed(nullptr, "Jump", in) == false);
+    input.OnEvent(again); input.OnEvent(odd);
+    CHECK(!input.Read().pressed.test('E'));
+    input.OnEvent(space);
+    in = input.Read();
+    CHECK(in.jump && InputActions::Pressed(nullptr, "Jump", in) && !input.Read().jump);
+    // the mouse's buttons: down until they are let go; the click that gave the mouse to the game is not the game's
+    MouseButtonPressedEvent taken(VK_LBUTTON), click(VK_LBUTTON);
+    MouseButtonReleasedEvent up(VK_LBUTTON);
+    taken.Handled = true;
+    input.OnEvent(taken);
+    in = input.Read();
+    CHECK(in.down.none() && in.pressed.none());
+    input.OnEvent(click);
+    in = input.Read();
+    CHECK(in.down.test(VK_LBUTTON) && in.pressed.test(VK_LBUTTON));
+    in = input.Read();
+    CHECK(in.down.test(VK_LBUTTON) && in.pressed.none());
+    input.OnEvent(up);
+    CHECK(input.Read().down.none());
+    input.OnEvent(click); input.Clear();
+    in = input.Read();
+    CHECK(in.down.none() && in.pressed.none());
+}
+
+// ------------------------------------------------------------------------------------------------ input actions
+static PlayerInput Keyed(std::initializer_list<int> down, std::initializer_list<int> pressed = {})
+{
+    PlayerInput in;
+    for (const int key : down) in.down.set(static_cast<size_t>(key));
+    for (const int key : pressed) in.pressed.set(static_cast<size_t>(key));
+    InputActions::Walk(nullptr, in);
+    return in;
+}
+
+static void TestInputActions()
+{
+    // the keys have names, each its own
+    int count = 0;
+    const InputKeys::Key* keys = InputKeys::All(count);
+    for (int i = 0; i < count; ++i) CHECK(InputKeys::Parse(keys[i].name) == keys[i].code && std::string(InputKeys::NameOf(keys[i].code)) == keys[i].name);
+    CHECK(InputKeys::Parse("Any") == 0 && InputKeys::Parse("") == 0 && std::string(InputKeys::NameOf(0)).empty() && InputKeys::IsMouse(VK_LBUTTON) && !InputKeys::IsMouse('A'));
+
+    PlayerInput in = Keyed({ 'W', VK_RIGHT, VK_SHIFT, 'C' });
+    CHECK(in.moveZ == 1.0f && in.moveX == 1.0f && in.run && in.crouch && !in.jump);
+    CHECK(Keyed({ 'W', 'S' }).moveZ == 0.0f);
+
+    // its own ones, and a standard one with another key
+    InputActionsComponent own;
+    own.actions = { { "Attack", { VK_LBUTTON, 'F' } }, { "Jump", { 'J' } }, { "Nothing", {} } };
+    CHECK(InputActions::Find(&own, "Attack") && !InputActions::Find(nullptr, "Attack") && InputActions::Find(&own, "Run")->keys[0] == VK_SHIFT);
+    CHECK(InputActions::Held(&own, "Attack", Keyed({ 'F' })) && !InputActions::Pressed(&own, "Attack", Keyed({ 'F' })) && InputActions::Pressed(&own, "Attack", Keyed({}, { VK_LBUTTON })));
+    CHECK(!InputActions::Held(&own, "Nothing", Keyed({ 'F' })) && !InputActions::Held(&own, "nobody", Keyed({ 'F' })));
+    CHECK(InputActions::For(&own, Keyed({ 'J' })).jump && !InputActions::For(&own, Keyed({ VK_SPACE })).jump && InputActions::For(&own, Keyed({ 'W' })).moveZ == 1.0f);
+    PlayerInput scripted; scripted.moveX = 1.0f;                       // without keys (a test, a recording): it stays what it is, unless there are other keys
+    CHECK(InputActions::For(nullptr, scripted).moveX == 1.0f);
+
+    // a key for a new one: what it is about, and never one that does something already
+    CHECK(InputActions::SuggestKey(nullptr, "Sword Attack") == VK_LBUTTON && InputActions::SuggestKey(&own, "Slash") == 'E' && InputActions::SuggestKey(nullptr, "Block") == VK_RBUTTON);
+    InputActionsComponent many;
+    for (int i = 0; i < 40; ++i)
+    {
+        const std::string name = "a" + std::to_string(i);
+        const int key = InputActions::SuggestKey(&many, name);
+        InputAction& made = InputActions::Edit(many, name);
+        if (key) made.keys = { key };
+        CHECK(!key || InputActions::AlsoDoes(&many, made).empty());
+    }
+    CHECK(InputActions::SuggestKey(&many, "one more") == 0);
+    CHECK(InputActions::AlsoDoes(&own, { "Kick", { 'F' } }) == "Attack" && InputActions::AlsoDoes(&own, { "Kick", { VK_SPACE } }).empty() && InputActions::AlsoDoes(nullptr, { "Kick", { VK_SPACE } }) == "Jump");
+    CHECK(InputActions::KeysText(own.actions[0]) == "Left mouse or F" && InputActions::KeysText(own.actions[2]) == "No key");
+    CHECK(InputActions::Edit(many, "Run").keys == InputActions::Find(nullptr, "Run")->keys);
+
+    // the nearest one from it upwards; a name changes together with the animations that wait for it, and nobody else's
+    Scene scene;
+    Entity player = scene.CreateEntity("player"), model = scene.CreateEntity("model", player), other = scene.CreateEntity("other");
+    CHECK(!InputActions::Of(scene, model));
+    player.Add<InputActionsComponent>(own);
+    other.Add<InputActionsComponent>(own);
+    CHECK(InputActions::OwnerOf(scene, model) == player);
+    const auto waits = [](Entity e) { AnimationValue& v = AnimationStates::AddValue(e.Add<AnimationStatesComponent>(), "hit", AnimationValueKind::Signal); v.source = AnimationSource::Key; v.action = "Attack"; };
+    waits(model); waits(other);
+    CHECK(InputActions::Rename(scene, player, "Attack", "Jump") == "Attack" && InputActions::Rename(scene, player, "Attack", "Run") == "Attack" && InputActions::Rename(scene, player, "Jump", "Hop") == "Jump");
+    CHECK(InputActions::Rename(scene, player, player.Get<InputActionsComponent>().actions[0].name, "Slash") == "Slash");
+    CHECK(model.Get<AnimationStatesComponent>().values[0].action == "Slash" && other.Get<AnimationStatesComponent>().values[0].action == "Attack");
+}
+
+// The whole of it: one press, a character that is the player's, one that is not, and something without a character.
+static void TestKeysDriveTheGame()
+{
+    constexpr float dt = 1.0f / 60.0f;
+    Scene scene;
+    Slope(scene);
+    Entity player = SceneFactory::CreatePlayer(scene, { 0.0f, 3.0f, 0.0f });
+    Entity guard = SceneFactory::CreatePlayer(scene, { 5.0f, 3.5f, 5.0f });
+    Entity statue = scene.CreateEntity("statue");
+    guard.Get<CharacterControllerComponent>().driver = CharacterDriver::Nobody;
+    player.Add<InputActionsComponent>().actions = { { "Attack", { 'F' } }, { "Forward", { 'I' } } };
+    const auto states = [&](Entity on)
+    {
+        AnimationStatesComponent s;
+        AnimationValue& hit = AnimationStates::AddValue(s, "hit", AnimationValueKind::Signal);
+        hit.source = AnimationSource::Key; hit.action = "Attack";
+        AnimationValue& jump = AnimationStates::AddValue(s, "ducks", AnimationValueKind::YesNo);
+        jump.source = AnimationSource::Key; jump.action = "Crouch";
+        on.Add<AnimationStatesComponent>(std::move(s));
+    };
+    Entity model = scene.CreateEntity("model", player), guardModel = scene.CreateEntity("guard's model", guard);
+    states(model); states(guardModel); states(statue);
+    TransformSystem::Update(scene);
+
+    PlayerInput now;
+    int asked = 0;
+    GameRuntime game;
+    GameSystems::RegisterBuiltIn(game, [&] { ++asked; return now; });
+    CHECK(game.Start(scene));
+    const auto get = [](Entity e, const char* name) { return AnimationStates::Get(e.Get<AnimationStatesComponent>(), name); };
+    for (int i = 0; i < 10; ++i) game.Update(scene, dt);
+    CHECK(asked == 10);                                                // once a frame: reading it takes the mouse's way and the presses out
+    const XMFLOAT3 was = player.Get<TransformComponent>().position, stood = guard.Get<TransformComponent>().position;
+    now = Keyed({ 'I', 'C' }, { 'F' });
+    game.Update(scene, 0.0f);
+    CHECK(get(model, "hit") == 0.0f && get(model, "ducks") == 0.0f);   // paused: keys do nothing
+    game.Update(scene, dt);
+    CHECK(get(model, "hit") == 1.0f && get(model, "ducks") == 1.0f);
+    CHECK(get(guardModel, "hit") == 0.0f && get(guardModel, "ducks") == 0.0f);         // (nobody drives it)
+    CHECK(get(statue, "hit") == 0.0f && get(statue, "ducks") == 1.0f);                 // the standard actions are everybody's, the player's own are not
+    now = Keyed({ 'I' });
+    for (int i = 0; i < 30; ++i) game.Update(scene, dt);
+    CHECK(get(model, "ducks") == 0.0f);
+    CHECK(player.Get<TransformComponent>().position.z > was.z + 1.5f);                 // goes with its own key,
+    now = Keyed({ 'W' });
+    for (int i = 0; i < 5; ++i) game.Update(scene, dt);
+    const float there = player.Get<TransformComponent>().position.z;
+    for (int i = 0; i < 30; ++i) game.Update(scene, dt);
+    CHECK(Near(player.Get<TransformComponent>().position.z, there, 0.01f));            // and not with the one it was
+    const XMFLOAT3 stands = guard.Get<TransformComponent>().position;
+    CHECK(Near(stands.x, stood.x, 0.01f) && Near(stands.z, stood.z, 0.01f) && guard.Get<CharacterControllerComponent>().runtime.grounded);
+    game.Stop(scene);
+
+    // who arrives somewhere: the player, not the first character there is
+    Scene crowd;
+    Entity first = crowd.CreateEntity("first"), hero = crowd.CreateEntity("hero");
+    first.Add<CharacterControllerComponent>().driver = CharacterDriver::Nobody;
+    CHECK(SceneChanger::Player(crowd) == first);
+    hero.Add<CharacterControllerComponent>();
+    CHECK(SceneChanger::Player(crowd) == hero);
+}
+
+static void TestABodyThatFitsItsModel()
+{
+    Scene scene;
+    Entity who = scene.CreateEntity("who");
+    CharacterControllerComponent& c = who.Add<CharacterControllerComponent>();
+    TransformSystem::Update(scene);
+    CHECK(!GameSystems::FitCharacter(scene, who) && c.height == 1.8f && c.radius == 0.3f);              // no mesh, nothing changed
+    // arms stretched out: 1.6 m wide, 2 m high, 0.6 m deep; drawn in centimetres, below an entity of its own
+    Entity model = scene.CreateEntity("model", who);
+    model.Add<MeshRendererComponent>().mesh = std::make_shared<Mesh>(std::shared_ptr<MeshResource>(MeshResource::CreateCube("cube", 1.0f)), nullptr);
+    TransformComponent& t = model.Get<TransformComponent>();
+    t.scale = { 1.6f, 2.0f, 0.6f };
+    t.position = { 0.0f, 1.0f, 0.0f };
+    TransformSystem::Update(scene);
+    CHECK(GameSystems::FitCharacter(scene, who) && Near(c.height, 2.0f, 0.01f) && Near(c.radius, 0.3f, 0.01f));
+    t.scale.z = 1.6f;                                                  // a barrel of a man: not wider than fits through a door
+    TransformSystem::Update(scene);
+    CHECK(GameSystems::FitCharacter(scene, who) && Near(c.radius, 0.5f, 0.01f));
+    who.Get<TransformComponent>().scale = { 0.5f, 0.5f, 0.5f };        // in metres whatever the entity's size
+    TransformSystem::Update(scene);
+    CHECK(GameSystems::FitCharacter(scene, who) && Near(c.height, 1.0f, 0.01f) && Near(c.radius, 0.25f, 0.01f));
 }
 
 // ------------------------------------------------------------------------------------------------ game.json
@@ -726,6 +907,9 @@ int main()
         { "animation values: lifts and walls",             TestLiftsAndWallsAreNoWalking },
         { "animation values: a Mover, a Trigger",          TestValuesWithoutACharacter },
         { "game input: mouse while captured",              TestGameInput },
+        { "input actions: names, keys, whose",             TestInputActions },
+        { "input actions: walking, animations, nobody's",  TestKeysDriveTheGame },
+        { "character: a body that fits its model",         TestABodyThatFitsItsModel },
         { "game.json",                                     TestGameProject },
     };
     for (const Test& t : tests)

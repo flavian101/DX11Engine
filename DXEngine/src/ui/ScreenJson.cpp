@@ -152,7 +152,7 @@ namespace DXEngine::ScreenJson
     Value Write(const ScreenMenuComponent& m)
     {
         Value o = Value::MakeObject();
-        o.Set("key", ScreenKeys::NameOf(m.key)).Set("openAtStart", m.openAtStart).Set("pause", m.pause);
+        o.Set("key", InputKeys::NameOf(m.key)).Set("openAtStart", m.openAtStart).Set("pause", m.pause);
         return o;
     }
 
@@ -162,7 +162,8 @@ namespace DXEngine::ScreenJson
         if (j.Has("key"))
         {
             const std::string key = j["key"].AsString();
-            m.key = ScreenKeys::Parse(key);
+            m.key = InputKeys::Parse(key);
+            if (InputKeys::IsMouse(m.key)) m.key = 0;             // (it clicks the menu's buttons)
             if (m.key == 0 && !key.empty()) ctx.Warn(ctx.who + ": the screen menu's key '" + key + "' is not one it can have, it has none");
         }
         m.openAtStart = j["openAtStart"].AsBool(false);

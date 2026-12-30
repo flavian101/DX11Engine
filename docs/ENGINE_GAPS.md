@@ -69,8 +69,8 @@ graphs, glass, reflection probes, height fog, time of day, auto exposure, bloom,
 
 Three facts decide what can be made without code today:
 
-1. **Every Character controller gets the player's keys** (`sc/game/GameSystems.cpp:97`). A second character walks when the player walks, unless its speeds and look sensitivity are 0:
-   then only root motion moves it, and nothing steers it. Animals need Keyframes, Movers, Rotators or root motion.
+1. **A Character controller is the player's or nobody's** (*Driven by*, `CharacterDriver`). One that is nobody's gets no keys: it stands, falls and is carried by root motion, and nothing steers it.
+   Animals need Keyframes, Movers, Rotators or root motion.
 2. **A Trigger can start** a Mover, Keyframes (once in a game, `sc/game/KeyframesSystem.cpp`) and a value of Animation states. Through keys it starts and ends
    particles, gives the view to another camera and lets a thing fade. It cannot change the fog.
 3. **Animation states and events can serve as a hidden director.** The pale horse at the end uses the simple form: its state changes on a Trigger, and events
@@ -162,10 +162,10 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Characters that are not the player (who drives a Character controller) (importance 4, small)
 
-- **What is there:** CharacterControllerSystem gives the same PlayerInput to every controller: sc/game/GameSystems.cpp:97. There is no field that says who drives one, no AI component, no following.
+- **What is there:** `CharacterControllerComponent::driver` {Player, Nobody}: only the player's get keys, and so do only their animations. No AI component, no following.
 - **Today:** Animals without a Character controller: Keyframes along a hand-laid way, a Rotator with the animal as an off-centre child (a circle), or Root motion. They do not feel the ground, and Triggers do not notice them unless they carry a falling Rigid body. Or (not tried) a Character controller with walk, run, jump and look at 0 and Root motion on its model: it feels ground and walls, but goes only where its clips go.
 - **Others:** Unreal: a Controller (player or AI) possesses a Character. Unity: a NavMeshAgent or a script moves it. Godot: a script on CharacterBody3D.
-- **Proposal:** CharacterControllerComponent::drivenBy {Player, Nobody, Game}: default Player, so old scenes are the same. StepCharacter already takes any PlayerInput, so FollowComponent (somebody, keep this far, run when farther than, only in/after a Trigger) and WalkPathComponent can write a wish each frame. Animation states then choose walk and run by themselves. Depends on nothing; it is the base for follow, path and navmesh.
+- **Proposal:** A third driver, Game, whose input is a wish on the component (CharacterRuntime). StepCharacter already takes any PlayerInput, so FollowComponent (somebody, keep this far, run when farther than, only in/after a Trigger) and WalkPathComponent can write a wish each frame. Animation states then choose walk and run by themselves. Depends on nothing; it is the base for follow, path and navmesh.
 - **Read:** https://docs.unity3d.com/Packages/com.unity.ai.navigation@2.0/manual/index.html, https://dev.epicgames.com/documentation/en-us/unreal-engine/navigation-system-in-unreal-engine
 
 ### Following a path (spline) (importance 4, medium)
@@ -176,10 +176,10 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Interact key: press E to read, take, open, mount (importance 4, small)
 
-- **What is there:** PlayerInput has only move, run, jump, crouch, look, zoom (sc/game/PlayerInput.h); GameInput reads fixed keys (sc/game/GameInput.cpp). No component reacts to a key.
-- **Today:** Everything happens by walking near (Triggers). 'Press' can be faked by a small Trigger in the air that must be jumped into, or (not tried) by Animation states that ask for both 'Jumped' and 'in a Trigger', so that Space is the key.
+- **What is there:** Input actions (sc/input/InputActions.h): named, with keys, asked with InputActions::Pressed / Held. Animation states can wait for one. Nothing else reacts to a key.
+- **Today:** Everything happens by walking near (Triggers). 'Press' can be faked by a small Trigger in the air that must be jumped into, or (not tried) by Animation states that ask for both a key and 'in a Trigger', whose clip has an event.
 - **Others:** Unreal: Enhanced Input actions. Unity: Input System actions. Godot: named input actions.
-- **Proposal:** PlayerInput::use (E); InteractComponent beside a Trigger: hint text, 'must look at it', once/again; it answers WhenComponent, or Movers/Keyframes may ask 'and the key'. The hint is a Screen text on the same Trigger.
+- **Proposal:** InteractComponent beside a Trigger, with an input action ("Use", E): hint text, 'must look at it', once/again; it answers WhenComponent, or Movers/Keyframes may ask 'and the key'. The hint is a Screen text on the same Trigger.
 - **Read:** https://dev.epicgames.com/documentation/en-us/unreal-engine/enhanced-input-in-unreal-engine, https://docs.unity3d.com/Packages/com.unity.inputsystem@1.11/manual/index.html
 
 ### Time of day, fog, exposure, wind and colours that change in a place or on an event (importance 4, medium)
@@ -273,10 +273,10 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Gamepad and own keys (importance 3, small)
 
-- **What is there:** No XInput or GameInput API, only Input::IsKeyPressed and the mouse (sc/game/GameInput.cpp:19-39, fixed keys). ROADMAP.md:548 plans named, rebindable actions.
+- **What is there:** Own keys, chosen in the editor: Input actions (sc/input/InputActions.h, one table of keys in InputKeys.h). No XInput or GameInput API, and the player cannot change a key while playing.
 - **Today:** Outside tools that turn a pad into keys.
 - **Others:** Unreal: Enhanced Input. Unity: Input System. Godot: controllers through SDL 3.
-- **Proposal:** XInput in platform/windows, merged into PlayerInput::Read (left stick move with analogue amount, which StepCharacter already accepts; right stick look as speed x dt; A jump, X use). Then a table action -> keys in game.json.
+- **Proposal:** XInput in platform/windows, merged into PlayerInput::Read (left stick move with analogue amount, which StepCharacter already accepts; right stick look as speed x dt; A jump, X use), its buttons in the table of keys, so that an action can have them. A screen where the player changes the keys, kept in a file of their own.
 - **Read:** https://learn.microsoft.com/en-us/windows/win32/xinput/getting-started-with-xinput, https://docs.godotengine.org/en/stable/tutorials/inputs/controllers_gamepads_joysticks.html, https://docs.unity3d.com/Packages/com.unity.inputsystem@1.11/manual/index.html
 
 ### Scripts / a game's own code in the editor (importance 3, large)
@@ -492,12 +492,12 @@ game. Under "Others" is general knowledge; no pages were read for these.
 
 ### Attacks (medium)
 
-- **What is there:** Animation states can play a swing on a Signal, Animation events mark moments of a clip, root motion carries the step forward. No key starts an attack: the keys are fixed (sc/game/GameInput.cpp), and
+- **What is there:** Animation states can play a swing on a Signal, Animation events mark moments of a clip, root motion carries the step forward. A key starts it (Input actions; *Play one on a key* in the Animation window). But
   there is nothing on a bone to carry a weapon or to hit with.
 - **Today:** No way round it.
 - **Others:** Unreal: notify states on a montage that sweep the weapon between two frames. Unity: animation events that switch a collider on and off.
 - **Proposal:** AnimationEventDoes::HitStart / HitEnd, and between them a shape hung on a bone is swept from its last place to its new one each step (PhysicsWorld), so a fast swing misses nothing; each one is hit once a swing.
-  Needs: things on a bone, own keys, health.
+  Needs: things on a bone, health.
 
 ### Stamina and dodge (small)
 

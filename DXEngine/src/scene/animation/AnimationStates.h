@@ -39,7 +39,8 @@ namespace DXEngine
         SecondsInAir,      // number: since it left the ground (0 on it)
         OnGround,          // yes or no
         InTrigger,         // yes or no: somebody is in a Trigger. Signal: somebody came in
-        Jumped             // signal: it left the ground upwards
+        Jumped,            // signal: it left the ground upwards
+        Key                // an input action (input/InputActions.h). Signal: its key was pressed. Yes or no: it is held
     };
 
     struct AnimationValue
@@ -49,6 +50,7 @@ namespace DXEngine
         float              start = 0.0f;          // what it is until something sets it (yes: 1)
         AnimationSource    source = AnimationSource::Game;
         Uuid               trigger{};             // InTrigger: which one
+        std::string        action;                // Key: which one, by its name
         float              smooth = 0.1f;         // number: seconds a BLEND takes to follow it (conditions see it at once)
         float              keep = 0.2f;           // signal: seconds it waits for a transition that wants it; then it is forgotten
     };
@@ -161,7 +163,8 @@ namespace DXEngine
         const AnimationState* StartOf(const AnimationStatesComponent& states);
 
         // Add one under this name, or with a number behind it when there is one of that name. The reference is good until the next Add.
-        AnimationState& AddState(AnimationStatesComponent& states, const std::string& name);
+        // (A state's box goes to 'place', or under what is there already.)
+        AnimationState& AddState(AnimationStatesComponent& states, const std::string& name, DirectX::XMFLOAT2 place = { 0.0f, 0.0f });
         AnimationValue& AddValue(AnimationStatesComponent& states, const std::string& name, AnimationValueKind kind);
         // Everything that names it follows. Gives the name it got (made unique; unchanged when 'name' is empty).
         std::string RenameState(AnimationStatesComponent& states, const std::string& from, const std::string& name);

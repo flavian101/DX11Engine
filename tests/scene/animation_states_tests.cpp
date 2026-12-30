@@ -617,6 +617,8 @@ static void SavedAndLoaded()
     t.moment = AnimationMoment::AtPoint; t.point = 0.75f;
     r.Way("", "Hit", { { "Hit!", AnimationTest::Fired } }).restarts = true;
     r.Way("Hit", "Still", {}).moment = AnimationMoment::AtEnd;
+    AnimationValue& key = AnimationStates::AddValue(s, "Key", AnimationValueKind::Signal);
+    key.source = AnimationSource::Key; key.action = "Attack";
 
     const Json::Value written = AnimationStatesJson::Write(s);
     std::vector<std::string> warnings;
@@ -626,7 +628,7 @@ static void SavedAndLoaded()
     const AnimationStatesComponent back = AnimationStatesJson::Read(ctx, written);
     CHECK(warnings.empty());
     CHECK(AnimationStatesJson::Write(back).Dump() == written.Dump());
-    CHECK(back.start == "Go" && back.values.size() == 3 && back.states.size() == 3 && back.transitions.size() == 3);
+    CHECK(back.start == "Go" && back.values.size() == 4 && back.values[3].source == AnimationSource::Key && back.values[3].action == "Attack" && back.states.size() == 3 && back.transitions.size() == 3);
     CHECK(back.values[0].source == AnimationSource::Speed && Near(back.values[0].smooth, 0.3f) && back.values[1].trigger == Uuid{ 77 } && Near(back.values[2].keep, 0.5f));
     CHECK(back.states[1].clips.size() == 2 && !back.states[1].clips[1].inStep && back.states[1].keepUp && Near(back.states[1].speed, -1.5f) && Near(back.states[1].place.y, -30.0f) && !back.states[2].loop);
     CHECK(back.transitions[0].conditions.size() == 5 && back.transitions[0].conditions[1].test == AnimationTest::Below && Near(back.transitions[0].point, 0.75f));
@@ -655,6 +657,52 @@ static void SavedAndLoaded()
     AnimationStates::SyncValues(never, never.runtime.values);
     AnimationStates::SetNumber(never, "N", 100.0f); AnimationStates::SetYesNo(never, "Y", true); AnimationStates::Fire(never, "S");
     for (const AnimationCondition& c : never.transitions[0].conditions) CHECK(!AnimationStates::Holds(c, never.runtime.values));
+}
+
+// ------------------------------------------------------------------ an animation on a key
+static void OnAKey()
+{
+    Rig r = ThreeStates();
+    AnimationStatesComponent& s = r.states;
+    AnimationStates::RemoveState(s, "Hit");
+    r.clips.push_back(Clip("Rig|Death", 0.5f, 30, 30));
+    const std::string hit = AnimationSetup::AddOnKey(s, "hit", "Attack");
+    CHECK(hit == "hit" && AnimationStates::Problems(s, r.clips).empty());
+    const AnimationValue* v = AnimationStates::FindValue(s, "Attack");
+    CHECK(v && v->kind == AnimationValueKind::Signal && v->source == AnimationSource::Key && v->action == "Attack" && !AnimationStates::FindState(s, "hit")->loop);
+    r.Step();
+    CHECK(r.Now() == "Still");
+    AnimationStates::Fire(s, "Attack"); r.Step(0.02f);
+    CHECK(r.Now() == "hit");
+    for (int i = 0; i < 10; ++i) r.Step();
+    CHECK(r.Now() == "Still");                                           // played, and back by itself
+    // the same again is what is there; other boxes are not covered
+    const size_t states = s.states.size(), ways = s.transitions.size();
+    CHECK(AnimationSetup::AddOnKey(s, "hit", "Attack") == hit && s.states.size() == states && s.transitions.size() == ways);
+    const std::string held = AnimationSetup::AddOnKey(s, "go", "Block", AnimationSetup::OnKey::Held);
+    for (const AnimationState& a : s.states) for (const AnimationState& b : s.states) CHECK(&a == &b || std::fabs(a.place.x - b.place.x) > 100.0f || std::fabs(a.place.y - b.place.y) > 50.0f);
+    AnimationStates::SyncValues(s, s.runtime.values);
+    AnimationStates::SetYesNo(s, "Block", true); r.Step();
+    for (int i = 0; i < 30; ++i) r.Step();
+    CHECK(r.Now() == held && AnimationStates::FindState(s, held)->loop);
+    AnimationStates::Fire(s, "Attack"); r.Step(0.02f);                   // hits out of it, and holds it up again
+    CHECK(r.Now() == "hit");
+    for (int i = 0; i < 10; ++i) r.Step();
+    CHECK(r.Now() == held);
+    AnimationStates::SetYesNo(s, "Block", false); r.Step();
+    CHECK(r.Now() == "Still");
+    // who dies stays down
+    const std::string dead = AnimationSetup::AddOnKey(s, "Rig|Death", "Death");
+    AnimationStates::SyncValues(s, s.runtime.values);
+    AnimationStates::Fire(s, "Death");
+    for (int i = 0; i < 30; ++i) r.Step();
+    CHECK(r.Now() == dead && AnimationStates::Problems(s, r.clips).empty());
+    // one that waits for no action yet: said
+    AnimationStates::FindValue(s, "Death")->action.clear();
+    CHECK(AnimationStates::Problems(s, r.clips).size() == 1);
+    // nothing there at all
+    AnimationStatesComponent none;
+    CHECK(AnimationSetup::AddOnKey(none, "hit", "Attack") == "hit" && none.states.size() == 1 && none.transitions.size() == 1);
 }
 
 // ------------------------------------------------------------------ made from a model's clips
@@ -898,7 +946,7 @@ int main()
         { "conditions", ConditionsDecide }, { "order and Any", OrderAndAny }, { "first step", TheFirstStepFollowsAtOnce }, { "signals", Signals }, { "moments", Moments },
         { "blends", BlendsAndTheirInterruption }, { "what ended", WhatEndedStays }, { "missing clips", ClipsThatAreNotThere }, { "in step", FeetInStep },
         { "keep up", FeetKeepUp }, { "followed", NumbersAreFollowed }, { "names", NamesAreFollowed }, { "other clips", OtherClipsAndBones }, { "system", TheSystem },
-        { "linked", SharedByLinkedCopies }, { "found by a review", WhatWentWrongOnce }, { "renamed, linked", RenamedByLinkedCopies }, { "saved", SavedAndLoaded }, { "set-up", WhichClipIsTheWalk }, { "feet", HowFastTheFeetGo } };
+        { "linked", SharedByLinkedCopies }, { "found by a review", WhatWentWrongOnce }, { "renamed, linked", RenamedByLinkedCopies }, { "saved", SavedAndLoaded }, { "on a key", OnAKey }, { "set-up", WhichClipIsTheWalk }, { "feet", HowFastTheFeetGo } };
     for (const auto& [name, test] : tests)
     {
         const int before = g_failures;

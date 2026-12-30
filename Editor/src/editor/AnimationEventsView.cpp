@@ -144,6 +144,7 @@ namespace DXEngine
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Puts a \"%s\" wherever a foot comes down, instead of those that are there", kFootstep);
         }
         if (m_NoFeet == m_Clip && !m_NoFeet.empty()) PropertyGrid::Note("No foot comes down in this one.");
+        List(animated, duration);
         changed |= Details(ctx, animated, duration);
         ImGui::PopID();
         if (changed) ctx.MarkEdited();
@@ -263,6 +264,29 @@ namespace DXEngine
         }
         else if (active) ImGui::SetTooltip("%.2f s", held * duration);
         return changed;
+    }
+
+    void AnimationEventsView::List(Entity animated, float duration)
+    {
+        const AnimationEventsComponent& events = animated.Get<AnimationEventsComponent>();
+        std::vector<int> here;
+        for (int i = 0; i < static_cast<int>(events.events.size()); ++i) if (events.events[i].clip == m_Clip) here.push_back(i);
+        if (here.size() < 2) return;                             // (one mark is easily found)
+        std::ranges::stable_sort(here, {}, [&](int i) { return events.events[i].at; });
+        const float rows = static_cast<float>((std::min)(here.size(), static_cast<size_t>(6)));
+        if (!ImGui::BeginListBox("##events", ImVec2(-FLT_MIN, rows * ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().FramePadding.y * 2.0f))) return;
+        for (const int i : here)
+        {
+            const AnimationEvent& e = events.events[i];
+            char text[160];
+            if (duration > 0.0f) std::snprintf(text, sizeof text, "%.2f s   %s", e.at * duration, e.name.c_str());
+            else                 std::snprintf(text, sizeof text, "%.0f %%   %s", e.at * 100.0f, e.name.c_str());
+            ImGui::PushID(i);
+            if (ImGui::Selectable(text, i == m_Chosen)) m_Chosen = i;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kDoes[static_cast<int>(e.does)]);
+            ImGui::PopID();
+        }
+        ImGui::EndListBox();
     }
 
     bool AnimationEventsView::Details(EditorContext& ctx, Entity animated, float duration)

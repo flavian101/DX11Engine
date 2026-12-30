@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "AnimationSources.h"
 #include "game/GameSystems.h"
+#include "input/InputActions.h"
 #include "physics/TriggerComponent.h"
 #include "scene/Scene.h"
 #include "scene/animation/AnimationStates.h"
@@ -18,6 +19,8 @@ namespace DXEngine
         class AnimationSourcesSystem final : public IGameSystem
         {
         public:
+            explicit AnimationSourcesSystem(PlayerInputSource input) : m_Input(std::move(input)) {}
+
             void OnStart(Scene& scene) override
             {
                 m_Were.clear();
@@ -28,6 +31,7 @@ namespace DXEngine
             void OnUpdate(Scene& scene, float dt) override
             {
                 std::unordered_map<entt::entity, Was> are;
+                const PlayerInput input = m_Input ? m_Input() : PlayerInput{};
                 for (auto [id, states] : scene.Registry().view<AnimationStatesComponent>().each())
                 {
                     bool any = false;
@@ -36,13 +40,16 @@ namespace DXEngine
                     const Entity body = AnimationSources::BodyOf(scene, scene.Wrap(id));
                     auto found = are.find(body.Id());
                     if (found == are.end()) found = are.emplace(body.Id(), Now(scene, body, dt)).first;     // (several may be carried by one)
-                    Write(scene, states, found->second.going);
+                    const CharacterControllerComponent* c = scene.Registry().try_get<CharacterControllerComponent>(body.Id());
+                    const Keyed keyed{ InputActions::Of(scene, scene.Wrap(id)), c && c->driver != CharacterDriver::Player ? PlayerInput{} : input, dt > 0.0f };
+                    Write(scene, states, found->second.going, keyed);
                 }
                 m_Were = std::move(are);                 // who is gone is forgotten
             }
 
         private:
             struct Was { XMFLOAT3 at{}; AnimationSources::Going going; };
+            struct Keyed { const InputActionsComponent* own; PlayerInput input; bool going; };       // (not going: the game is paused, and a key does nothing)
 
             Was Now(Scene& scene, Entity body, float dt) const
             {
@@ -84,7 +91,7 @@ namespace DXEngine
                 return now;
             }
 
-            static void Write(Scene& scene, AnimationStatesComponent& states, const AnimationSources::Going& g)
+            static void Write(Scene& scene, AnimationStatesComponent& states, const AnimationSources::Going& g, const Keyed& keyed)
             {
                 for (const AnimationValue& v : states.values)
                 {
@@ -98,6 +105,11 @@ namespace DXEngine
                     case AnimationSource::SecondsInAir:  AnimationStates::SetNumber(states, v.name, g.secondsInAir); break;
                     case AnimationSource::OnGround:      AnimationStates::SetYesNo(states, v.name, g.onGround); break;
                     case AnimationSource::Jumped:        if (g.jumped) AnimationStates::Fire(states, v.name); break;
+                    case AnimationSource::Key:
+                        if (!keyed.going) break;
+                        if (v.kind == AnimationValueKind::YesNo) AnimationStates::SetYesNo(states, v.name, InputActions::Held(keyed.own, v.action, keyed.input));
+                        else if (InputActions::Pressed(keyed.own, v.action, keyed.input)) AnimationStates::Fire(states, v.name);
+                        break;
                     case AnimationSource::InTrigger:
                     {
                         const Entity e = v.trigger ? scene.FindByUuid(v.trigger) : Entity();
@@ -110,6 +122,7 @@ namespace DXEngine
                 }
             }
 
+            PlayerInputSource m_Input;
             std::unordered_map<entt::entity, Was> m_Were;        // the bodies, a frame ago
         };
     }
@@ -121,5 +134,5 @@ namespace DXEngine
         return animated;
     }
 
-    std::unique_ptr<IGameSystem> GameSystems::MakeAnimationSourcesSystem() { return std::make_unique<AnimationSourcesSystem>(); }
+    std::unique_ptr<IGameSystem> GameSystems::MakeAnimationSourcesSystem(PlayerInputSource input) { return std::make_unique<AnimationSourcesSystem>(std::move(input)); }
 }

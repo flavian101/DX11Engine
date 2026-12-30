@@ -550,7 +550,12 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
 
 **P5: Gameplay basics** (B7, D4)
 * `CameraComponent`; the editor fly camera is a controller, not part of the engine camera.
-* Input actions (named, rebindable) instead of polling keys in layers; `Esc` stops play mode, it does not quit.
+* Input actions (done, tested natively): `InputActionsComponent` (`input/InputActions.h`) on a character says what the player can do, by name, and which keys and mouse buttons do it. The standard ones (Forward ..
+  Crouch) are always there; the component gives them other keys and adds more. One table of keys (`input/InputKeys.h`) for the actions and a menu's key; one read of the input a frame (the first of the built-in
+  systems), so the controller and the animations see the same. `GameInput` collects presses from events (a tap between two frames counts) and leaves out a click the host took. The editor's fields are shared
+  (`inspector/InputFields`). Who gets the keys is `CharacterDriver` (*Driven by*: the player, nobody). `GameSystems::FitCharacter` makes the capsule from the model. Tests: `game_systems_tests`, `editor_ui_tests`.
+  *Not there:* a gamepad, keys the player changes, somebody else than the player who walks by themselves ([ENGINE_GAPS.md](ENGINE_GAPS.md)).
+* `Esc` stops play mode, it does not quit.
 * A game layer / runtime loop separate from the editor layer (`GameRuntime` exists since P3c; what is left is an application shell that loads a scene file and runs it).
 * Collision on models: how closely a Collider follows its model is a setting, and View > Collision costs shows what each one costs and makes the heavy ones quick
   ([PHYSICS_PLAN.md](PHYSICS_PLAN.md), "How closely and at what cost"; `collider_detail_tests`, `collision_costs_tests`, `collision_benchmark`).
@@ -622,7 +627,7 @@ needs the one before it):
   (`AnimationStatesComponent`, `scene/animation/AnimationStates.h`): without it an Animator plays its one clip as before, and nothing has it by default.
   * *Values* are what the rules look at: a number, a yes or no, or a signal (true once: the transition that is taken uses it up, and after 0.2 s
     nobody wanted it any more). `AnimationSource` says who fills one in while the game runs: the speed, the ground, the seconds in the air, a
-    jump of the Character controller above the model, somebody in a Trigger (`game/AnimationSources`, a game system), or a game's code
+    jump of the Character controller above the model, somebody in a Trigger, a key (an input action: pressed for a signal, held for a yes; `game/AnimationSources`, a game system), or a game's code
     (`AnimationStates::SetNumber / SetYesNo / Fire / GoTo`).
   * *States* play one clip, or several blended along a number: standing, walking and running are one state. The clips that walk share one phase, so
     their feet meet the ground together; standing keeps its own time; *Feet keep up* steps faster or slower where the character is between or past
@@ -633,6 +638,7 @@ needs the one before it):
     that moves away from its place.
   * *Animation window* (`AnimationStatesPanel`, on the general `NodeCanvas`): the states as a graph, what plays lit up, every value with a control to try
     it in the editor (which changes nothing in the scene), a tick at every condition that holds, and a list of what does not work yet in words.
+  * *An animation on a key* (`AnimationSetup::AddOnKey`, *Play one on a key* in the window): the action with a free key, the value, the state and the ways there and back in one step, once or as long as the key is held.
   * Clips are known by name, so importing a model again keeps the states; every clip of a file has a name of its own (model cache version 5).
   * Tests: `animation_states_tests`, `animation_states_panel_tests` (`--look <folder>` writes pictures of the window), `game_systems_tests`.
   * *Not in A2:* clips from another file than the model's (a file for each animation, as Mixamo gives them), a blend over two numbers (sideways
@@ -795,7 +801,7 @@ needs the one before it):
   where the shore should be. Esc quits the editor only in Select mode (elsewhere it goes back to Select). Help > Keyboard shortcuts lists
   the mode keys. Tests: `scatter_surfaces_tests` (layers moved), `editor_ui_tests`, `editor_tests` (brush prefs).
 * Inspector (Phase 6): one `IComponentEditor` per kind of component (`Editor/src/editor/inspector/`: Transform, Mesh renderer, Light,
-  Particle emitter, Animator, Animation states, Skinned mesh, Skybox, Terrain, Scatter, River, Lake, Sea, Water, Water waves, Water ripples, Water disturber, an older Water sheet), listed in
+  Particle emitter, Input actions, Animator, Animation states, Skinned mesh, Skybox, Terrain, Scatter, River, Lake, Sea, Water, Water waves, Water ripples, Water disturber, an older Water sheet), listed in
   `ComponentEditors`. The Inspector draws a section for each editor whose component the entity has, with a close button when it can be
   removed (carried out after the sections are drawn, one undo step), and builds Add Component from the same list: a search field, then
   what this entity may still have by category (Rendering, Lighting, Effects, World). The Terrain section shows the ground's source

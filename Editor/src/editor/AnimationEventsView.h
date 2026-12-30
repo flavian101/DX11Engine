@@ -15,6 +15,7 @@ namespace DXEngine
     //
     //   the strip   drag a mark, double click an empty place for a new one, Delete takes the chosen one out. While the mouse holds a mark or the strip,
     //               the model is seen at that moment: that is how a mark gets to where the foot comes down
+    //   the list    all of the clip, by their time: also those whose marks lie on each other
     //   below       the chosen event: its name, its time and what it does
     // ==================================================================
     class AnimationEventsView
@@ -30,6 +31,7 @@ namespace DXEngine
 
     private:
         bool Strip(EditorContext& ctx, Entity animated, float duration);
+        void List(Entity animated, float duration);
         bool Details(EditorContext& ctx, Entity animated, float duration);
 
         Uuid        m_Entity{};

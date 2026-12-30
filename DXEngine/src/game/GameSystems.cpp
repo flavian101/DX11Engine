@@ -5,6 +5,8 @@
 #include "game/PathsSystem.h"
 #include "game/Triggers.h"
 #include "game/WaterRipples.h"
+#include "input/InputActions.h"
+#include "physics/ColliderShapes.h"
 #include "scene/Scene.h"
 #include "physics/ScenePhysics.h"
 #include <algorithm>
@@ -86,6 +88,19 @@ namespace DXEngine
                 }
             };
 
+            // What the host says the player does, asked once a frame: asking takes the mouse's movement and the pressed keys out of it
+            class InputSystem final : public IGameSystem
+            {
+            public:
+                InputSystem(PlayerInputSource from, std::shared_ptr<PlayerInput> into) : m_From(std::move(from)), m_Into(std::move(into)) {}
+                void OnUpdate(Scene&, float) override { *m_Into = m_From ? m_From() : PlayerInput{}; }
+                void OnStop(Scene&) override { *m_Into = {}; }
+
+            private:
+                PlayerInputSource m_From;
+                std::shared_ptr<PlayerInput> m_Into;
+            };
+
             class CharacterControllerSystem final : public IGameSystem
             {
             public:
@@ -96,7 +111,12 @@ namespace DXEngine
                     const PlayerInput in = m_Input ? m_Input() : PlayerInput{};
                     std::vector<entt::entity> characters;
                     for (const entt::entity id : scene.Registry().view<CharacterControllerComponent, TransformComponent>()) characters.push_back(id);
-                    for (const entt::entity id : characters) StepCharacter(scene, *m_Physics, scene.Wrap(id), in, dt);
+                    for (const entt::entity id : characters)
+                    {
+                        Entity e = scene.Wrap(id);
+                        const bool driven = e.Get<CharacterControllerComponent>().driver == CharacterDriver::Player;
+                        StepCharacter(scene, *m_Physics, e, driven ? InputActions::For(InputActions::Of(scene, e), in) : PlayerInput{}, dt);
+                    }
                 }
 
             private:
@@ -424,6 +444,23 @@ namespace DXEngine
             t->position = { now.feet.x, now.feet.y - rt.stepLag, now.feet.z };
         }
 
+        bool FitCharacter(Scene& scene, Entity character)
+        {
+            CharacterControllerComponent* c = character.TryGet<CharacterControllerComponent>();
+            const TransformComponent* t = character.TryGet<TransformComponent>();
+            ColliderComponent round;
+            round.shape = ColliderShape::Capsule;
+            if (!c || !t || !ColliderShapes::Fit(scene, character, round)) return false;
+            const auto metres = [&](int axis) { return XMVectorGetX(XMVector3Length(t->World().r[axis])); };
+            const float tall = round.size.y * metres(1), top = (round.offset.y + round.size.y * 0.5f) * metres(1);
+            const float height = top > tall * 0.6f ? top : tall;              // (a model whose middle is at the feet: that is to be put right, not the capsule)
+            if (!(height > 0.01f)) return false;
+            c->height = std::clamp(height, 0.1f, 50.0f);
+            c->radius = std::clamp((std::min)(round.size.x * metres(0), round.size.z * metres(2)) * 0.5f, c->height * 0.15f, c->height * 0.25f);
+            c->radius = (std::max)(c->radius, 0.05f);
+            return true;
+        }
+
         std::unique_ptr<IGameSystem> MakeMoverSystem() { return std::make_unique<MoverSystem>(); }
         std::unique_ptr<IGameSystem> MakeRotatorSystem() { return std::make_unique<RotatorSystem>(); }
         std::unique_ptr<IGameSystem> MakeCharacterControllerSystem(PlayerInputSource input, std::shared_ptr<ScenePhysics> physics)
@@ -434,6 +471,9 @@ namespace DXEngine
         void RegisterBuiltIn(GameRuntime& runtime, PlayerInputSource input)
         {
             const auto physics = std::make_shared<ScenePhysics>();
+            const auto player = std::make_shared<PlayerInput>();
+            const PlayerInputSource now = [player] { return *player; };
+            runtime.Add(std::make_unique<InputSystem>(std::move(input), player));      // first: everybody after it sees the same keys
             runtime.Add(MakeMoverSystem());
             runtime.Add(MakeRotatorSystem());
             runtime.Add(MakePathsSystem());
@@ -441,14 +481,14 @@ namespace DXEngine
             runtime.Add(MakeAnimationEventsSystem());       // what the animations of the frame before did, and where they went:
             runtime.Add(MakeRootMotionSystem());            // before the physics, which holds a character back that is carried into a wall
             runtime.Add(MakePhysicsSystem(physics));        // after what moves lifts and doors, before who stands on them
-            runtime.Add(MakeCharacterControllerSystem(std::move(input), physics));
+            runtime.Add(MakeCharacterControllerSystem(now, physics));
             runtime.Add(MakeSpringArmSystem(physics));             // after the character: the arm follows where it went this frame
             runtime.Add(MakeTriggerSystem());                      // a game's own systems, added after these, see who entered in this frame
             runtime.Add(MakeSceneDoorSystem());                    // who went into one this frame: the host's SceneChanger takes them there
             runtime.Add(MakeParticlesSystem(physics));             // who is where is known: what waits for them begins
             runtime.Add(MakeSoundsSystem(physics));                // what is behind a wall (SoundHost plays them)
             runtime.Add(MakeWaterRipplesSystem());                 // where everybody went this frame, in the water
-            runtime.Add(MakeAnimationSourcesSystem());             // last: how everybody went, and who is in a Trigger, for the animation states
+            runtime.Add(MakeAnimationSourcesSystem(now));          // last: how everybody went, which keys are pressed, and who is in a Trigger, for the animation states
         }
     }
 }

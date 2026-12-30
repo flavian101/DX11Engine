@@ -314,5 +314,51 @@ namespace DXEngine
             }
             return out;
         }
+
+        std::string AddOnKey(AnimationStatesComponent& states, const std::string& clip, const std::string& action, OnKey how)
+        {
+            const bool held = how == OnKey::Held;
+            const AnimationValueKind kind = held ? AnimationValueKind::YesNo : AnimationValueKind::Signal;
+            const AnimationTest test = AnimationStates::FirstTest(kind);
+            std::string value;
+            for (const AnimationValue& v : states.values) if (v.source == AnimationSource::Key && v.kind == kind && v.action == action) { value = v.name; break; }
+            if (!value.empty())
+                for (const AnimationTransition& t : states.transitions)
+                {
+                    const AnimationState* there = t.from.empty() ? AnimationStates::FindState(states, t.to) : nullptr;
+                    if (there && there->clips.size() == 1 && there->clips[0].clip == clip && t.conditions.size() == 1 && t.conditions[0].value == value) return there->name;
+                }
+            else
+            {
+                AnimationValue& v = AnimationStates::AddValue(states, action, kind);
+                v.source = AnimationSource::Key;
+                v.action = action;
+                value = v.name;
+            }
+
+            const AnimationState* start = AnimationStates::StartOf(states);
+            const std::string back = start ? start->name : std::string();
+            const XMFLOAT2 beside = start ? XMFLOAT2{ start->place.x + 260.0f, start->place.y } : XMFLOAT2{ 0.0f, 0.0f };
+            AnimationState& made = AnimationStates::AddState(states, Readable(clip), beside);
+            made.clips.push_back({ clip });
+            made.loop = held;
+            const std::string name = made.name;
+
+            AnimationTransition in;
+            in.to = name;
+            in.seconds = 0.12f;
+            in.conditions.push_back({ value, test });
+            states.transitions.push_back(std::move(in));
+            const std::vector<std::string> words = Words(clip);
+            const bool stays = !held && std::any_of(words.begin(), words.end(), [](const std::string& w) { return w == "death" || w == "die" || w == "dies" || w == "dying" || w == "dead"; });
+            if (back.empty() || stays) return name;
+            AnimationTransition out;
+            out.from = name;
+            out.to = back;
+            out.seconds = 0.2f;
+            if (held) out.conditions.push_back({ value, AnimationTest::IsNot }); else out.moment = AnimationMoment::AtEnd;
+            states.transitions.push_back(std::move(out));
+            return name;
+        }
     }
 }

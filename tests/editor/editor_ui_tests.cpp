@@ -14,6 +14,7 @@
 #include "editor/modes/EditorModes.h"
 #include "editor/modes/LandscapeMode.h"
 #include "editor/modes/ScatterMode.h"
+#include "input/InputActions.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/CliffsComponent.h"
 #include "scene/terrain/Heightfield.h"
@@ -4861,6 +4862,58 @@ static void TestInspectorWorldSections()
 }
 
 // Water ripples and Water disturber: offered where they belong, added and taken away with the mouse, each an undo step; gone with the water.
+// A character's section and its Input actions: what they show, a key chosen, a name typed, an animation that follows
+static void TestCharacterAndInputActionsSections()
+{
+    UiEnv env;
+    Scene scene; EditorContext ctx; ctx.scene = &scene;
+    InspectorPanel panel;
+    bool open = true;
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(460, 720));
+        panel.OnImGui(ctx, &open);
+    };
+    Entity player = SceneFactory::CreatePlayer(scene, { 0, 0, 0 });
+    TransformSystem::Update(scene);
+    ctx.selection.Set(player);
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    const auto scope = [&](const char* section) { return ImHashStr(section, 0, ImGui::FindWindowByName("Inspector")->ID); };
+    const auto look = [&](const char* name) { if (!g_look.empty()) { ImGui::GetIO().AddMousePosEvent(900, 700); for (int i = 0; i < 3; ++i) Frame(draw); Picture(g_look + "/" + name + ".ppm"); } };
+    CHECK(!ctx.editsPending);
+    look("character");
+    CHECK(ClickItem(draw, "Inspector", "Other keys, and more of them", scope("Character Controller")) && player.Has<InputActionsComponent>() && ctx.editsPending);
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    CHECK(ClickItem(draw, "Inspector", "Add an action", scope("Input Actions")));
+    InputActionsComponent& own = player.Get<InputActionsComponent>();
+    CHECK(own.actions.size() == 1 && own.actions[0].name == "Action" && own.actions[0].keys.size() == 1);
+    AnimationValue& v = AnimationStates::AddValue(player.Add<AnimationStatesComponent>(), "hit", AnimationValueKind::Signal);
+    v.source = AnimationSource::Key; v.action = "Action";
+    own.actions.push_back({ "Jump", { 'E' } });                                 // a standard one with a key that does something already
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    look("input_actions");
+    // a name counts when it was typed to its end
+    const int row = 0;
+    CHECK(ClickItem(draw, "Inspector", "##name", ImHashData(&row, sizeof row, scope("Input Actions"))));
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true); ImGui::GetIO().AddKeyEvent(ImGuiKey_A, true); Frame(draw); Frame(draw);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_A, false); ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false); Frame(draw); Frame(draw);
+    ImGui::GetIO().AddInputCharactersUTF8("Attack");
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    CHECK(own.actions[0].name == "Action");
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true); Frame(draw); ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false); Frame(draw); Frame(draw);
+    CHECK(own.actions[0].name == "Attack" && player.Get<AnimationStatesComponent>().values[0].action == "Attack");
+    CHECK(ClickItem(draw, "Inspector", "##remove", ImHashData(&row, sizeof row, scope("Input Actions"))) && own.actions.size() == 1 && own.actions[0].name == "Jump");
+    // nobody's
+    player.Get<CharacterControllerComponent>().driver = CharacterDriver::Nobody;
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    const ComponentEditors editors = ComponentEditors::Default();
+    CHECK(editors.Find("Input Actions") && !editors.Find("Input Actions")->CanAdd(ctx, player));
+    editors.Find("Input Actions")->Remove(ctx, player);
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    CHECK(!player.Has<InputActionsComponent>());
+}
+
 static void TestWaterRipplesSections()
 {
     UiEnv env;
@@ -5617,6 +5670,7 @@ int main(int argc, char** argv)
         { "inspector panel: particle emitter section",      TestInspectorParticleEmitter },
         { "inspector: world sections, add and remove",      TestInspectorWorldSections },
         { "a Mover waits for a Trigger",                   TestMoverWaitsForATrigger },
+        { "a character's section, its Input actions",      TestCharacterAndInputActionsSections },
         { "Water ripples and Water disturber",             TestWaterRipplesSections },
         { "the Animation window keeps its keys",           TestAnimationWindowKeepsItsKeys },
         { "a Reflection probe's section",                  TestReflectionProbeSection },

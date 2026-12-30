@@ -17,6 +17,7 @@ namespace DXEngine
     //     GameRuntime game;
     //     GameSystems::RegisterBuiltIn(game, [&input] { return input.Read(); });    // GameInput, or a script in a test
     //
+    //   Input                 asks the host for the player's input, once for the frame: the character and the animations get the same
     //   Mover                 MoverComponent: there and back between where it stood and 'offset' further on, always or for who is in a Trigger
     //   Rotator               RotatorComponent: turns at a constant rate
     //   Paths                 PathFollowerComponent: goes along a path (PathsSystem.h)
@@ -26,13 +27,14 @@ namespace DXEngine
     //   Physics               what is solid: terrains and ColliderComponents (physics/ScenePhysics.h), which the two below share, and what
     //                         falls and is pushed (RigidBodyComponent). No world is
     //                         made for a scene that has nothing to use it
-    //   CharacterController   CharacterControllerComponent: walks on and is stopped by what is solid, gravity, jump, WASD,
+    //   CharacterController   CharacterControllerComponent: walks on and is stopped by what is solid, gravity, jump, and the
+    //                         keys of its Input actions (input/InputActions.h) if the player drives it (CharacterDriver),
     //                         mouse look (its child camera or spring arm turns and tilts; the body turns with it or to where it goes)
     //   SpringArm             SpringArmComponent: keeps its camera child behind it, pulled in by what is solid, trailing a little
     //   Trigger               TriggerComponent: who is in it, who entered and who left (game/Triggers.h)
     //   Water ripples         WaterRipplesComponent: rings where characters, Rigid bodies and Water disturbers move in water (game/WaterRipples.h)
     //   Particles             ParticleEmitterComponent: held until somebody is in its Trigger; what is solid, for what bounces (particles/ParticleSim.h)
-    //   Animation sources     AnimationStatesComponent: speed, on the ground ... for the rules that choose the animation (game/AnimationSources.h)
+    //   Animation sources     AnimationStatesComponent: speed, on the ground, a key ... for the rules that choose the animation (game/AnimationSources.h)
     //
     // They run in that order, before animation and transforms are derived (GameRuntime). Each one only writes the components of the
     // entities it acts on; the editor puts the scene back after Play, so none of them undoes anything.
@@ -53,6 +55,11 @@ namespace DXEngine
         // One step of a character (what the system does to each of them), for tests and for a host that moves one itself. 'physics' was
         // brought up to date this frame (ScenePhysics::Update).
         void StepCharacter(Scene& scene, ScenePhysics& physics, Entity character, const PlayerInput& input, float deltaSeconds);
+
+        // Its capsule made as high as the meshes under it are above its feet, and as wide as a body of that height is: arms that are stretched out and a
+        // horse's length do not count (a capsule is round, and one that wide stands in every door). False (nothing changed): it has no mesh.
+        // World matrices must be current.
+        bool FitCharacter(Scene& scene, Entity character);
 
         // The first child of 'character' with a CameraComponent: the eyes the mouse tilts. Invalid when there is none.
         Entity CharacterCamera(Scene& scene, Entity character);

@@ -1,4 +1,5 @@
 #pragma once
+#include "game/PlayerInput.h"
 #include "scene/GameRuntime.h"
 #include <DirectXMath.h>
 #include <memory>
@@ -10,7 +11,8 @@ namespace DXEngine
 
     // ==================================================================
     // AnimationSources: while the game runs, fills in the values of every AnimationStatesComponent that have a source (AnimationSource): how fast
-    // its character goes, whether it stands on something, who is in a Trigger. A system of its own, the last of the built-in ones: it sees
+    // its character goes, whether it stands on something, who is in a Trigger, which keys are pressed (the actions of its InputActionsComponent; not
+    // for a character the player does not drive). A system of its own, the last of the built-in ones: it sees
     // where everybody went in this frame, and the animation that is worked out right after it sees what it wrote. In the editor nothing runs,
     // so the values can be tried by hand there.
     // ==================================================================
@@ -29,5 +31,5 @@ namespace DXEngine
         Entity BodyOf(Scene& scene, Entity animated);
     }
 
-    namespace GameSystems { std::unique_ptr<IGameSystem> MakeAnimationSourcesSystem(); }
+    namespace GameSystems { std::unique_ptr<IGameSystem> MakeAnimationSourcesSystem(PlayerInputSource input = {}); }
 }

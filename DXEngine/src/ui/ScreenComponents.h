@@ -124,19 +124,10 @@ namespace DXEngine
 
     struct ScreenMenuComponent
     {
-        int  key = 0x1B;                                 // opens and closes it (a virtual key: ScreenKeys); 0 = none
+        int  key = 0x1B;                                 // opens and closes it (a virtual key: InputKeys); 0 = none
         bool openAtStart = false;
         bool pause = true;                               // the game stands still while it is open
 
         ScreenMenuRuntime runtime;
     };
-
-    // The keys a menu can have, by name: "Escape", "Tab", "I" ... (as a scene's file has them)
-    namespace ScreenKeys
-    {
-        struct Key { int code; const char* name; };
-        const Key* All(int& count);
-        const char* NameOf(int code);                    // "" = none, or not one of them
-        int Parse(const std::string& name);              // 0 = no such key
-    }
 }

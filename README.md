@@ -84,9 +84,16 @@ saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gon
 * **Sound:** drop a `.wav`, `.mp3`, `.flac` or `.ogg` file into the viewport and it is heard from there; the circles show how far. Or `+` > **Sound**: music, ambience, a sound when somebody walks in, footsteps (an Animation
   Event asks for them), the echo of a place. Double click a file in the Content Browser to listen to it. A scene is heard in **Play** and in the game; the loudspeaker beside Play mutes the editor. **View > Sound volumes** says how
   loud effects, ambience, voices, music and menus are in the game.
+* **Animations on keys:** select a character and open **View > Animation**. **Set up from its animations** makes standing, walking, running and jumping. For an attack, a wave, a block: **Play one on a key** (at the
+  right when nothing is chosen, or a right click on the sheet), *once, when it is pressed* or *as long as it is held*, and choose the animation. That gives it a key, a value that waits for the key, a state and the ways
+  there and back, all of which can be changed: the key in the opened value at the left. Press **Play** and try it.
+* **Input Actions** (Inspector > Add Component, on a character): what the player can do, by name, and the keys and mouse buttons that do it. *Forward, Back, Left, Right, Run, Jump* and *Crouch* are always there and can have
+  other keys here; add your own beside them. The Character Controller and the Animation window both use them.
+* **Character Controller:** the body that bumps into things is part of it (an upright capsule, blue lines while it is selected), so a character needs no Collider. **Fit the body to the model** makes it as high and as wide as the
+  model. **Driven by** *Nobody* is for somebody who is not the player.
 * **Animation Events** (Inspector > Add Component, on something with an Animator; also in **View > Animation** for a state's clips): something that happens at a
   moment of an animation. **Find the footsteps** puts one wherever a foot comes down; or drag along the strip until the model is seen where you want it and double
-  click there. Each can give off particles (**Give it dust** makes an emitter for it), fire a signal of the Animation states or play keyframes. **Root Motion** lets an
+  click there; the list below has them all, also two that lie on each other. Each can give off particles (**Give it dust** makes an emitter for it), fire a signal of the Animation states or play keyframes. **Root Motion** lets an
   animation that goes somewhere (a lunge, a roll) take its character along while the game runs; animations made in place are not changed by it.
 * The **Content Browser** (bottom of the window) shows everything in the `assets` folder as tiles with pictures: models, textures, skyboxes
   (a single HDRI, or a folder of six cube-map faces, which counts as one skybox), scenes and other files. Folders on the left and as

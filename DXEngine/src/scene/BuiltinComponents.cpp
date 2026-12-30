@@ -22,6 +22,7 @@
 #include "physics/ColliderComponent.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
+#include "input/InputActionsJson.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "scene/SceneDoorComponent.h"
 #include "audio/SoundJson.h"
@@ -120,6 +121,7 @@ namespace DXEngine
             { "airControl", &CharacterControllerComponent::airControl, 0.0f, 1.0f }, { "jumpGrace", &CharacterControllerComponent::jumpGrace, 0.0f, 1.0f } };
         const EnumName<CharacterFacing> kCharacterFacings[] = {
             { CharacterFacing::Camera, "camera" }, { CharacterFacing::Movement, "movement" }, { CharacterFacing::Steered, "steered" } };
+        const EnumName<CharacterDriver> kCharacterDrivers[] = { { CharacterDriver::Player, "player" }, { CharacterDriver::Nobody, "nobody" } };
 
         const NumberField<SpringArmComponent> kSpringArmFields[] = {
             { "length", &SpringArmComponent::length, 0.0f, 1000.0f }, { "lagSpeed", &SpringArmComponent::lagSpeed, 0.0f, 1000.0f },
@@ -733,6 +735,7 @@ namespace DXEngine
             const CharacterControllerComponent& c = e.Get<CharacterControllerComponent>();
             Value cj = Value::MakeObject();
             for (const auto& field : kCharacterFields) cj.Set(field.key, c.*field.field);
+            if (c.driver != CharacterDriver::Player) cj.Set("driver", NameOf(kCharacterDrivers, c.driver));
             if (c.facing != CharacterFacing::Camera) cj.Set("facing", NameOf(kCharacterFacings, c.facing));
             const CharacterControllerComponent usual;
             for (const auto& field : kCharacterGoingFields) if (c.*field.field != usual.*field.field) cj.Set(field.key, c.*field.field);
@@ -747,6 +750,7 @@ namespace DXEngine
             for (const auto& field : kCharacterFields) ReadClamped(ctx, cj, "character", field.key, c.*field.field, field.lowest, field.highest);
             for (const auto& field : kCharacterGoingFields) ReadClamped(ctx, cj, "character", field.key, c.*field.field, field.lowest, field.highest);
             if (cj.Has("facing") && !ParseEnum(kCharacterFacings, cj["facing"].AsString(), c.facing)) ctx.Warn(ctx.who + ": unknown character facing, it looks where the camera looks");
+            if (cj.Has("driver") && !ParseEnum(kCharacterDrivers, cj["driver"].AsString(), c.driver)) ctx.Warn(ctx.who + ": unknown driver of the character, it is the player's");
             e.Add<CharacterControllerComponent>(c);
         }
 
@@ -1564,6 +1568,11 @@ namespace DXEngine
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["rootMotion"].IsObject()) e.Add<RootMotionComponent>(RootMotionJson::Read(ctx, j["rootMotion"])); };
         t->share = ShareKeepingRuntime<RootMotionComponent>;
+
+        t = &registry.Register<InputActionsComponent>("Input actions", "inputActions");
+        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("inputActions", InputActionsJson::Write(e.Get<InputActionsComponent>())); };
+        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
+        { if (j["inputActions"].IsObject()) e.Add<InputActionsComponent>(InputActionsJson::Read(ctx, j["inputActions"])); };
 
         t = &registry.Register<SoundComponent>("Sound", "sound");
         t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("sound", SoundJson::Write(e.Get<SoundComponent>())); };

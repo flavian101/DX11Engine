@@ -176,8 +176,13 @@ namespace DXEngine
     {
         for (Entity e = CameraDirector::Pick(scene); e.IsValid(); e = scene.GetParent(e))
             if (e.Has<CharacterControllerComponent>()) return e;
-        for (const entt::entity id : scene.Registry().view<CharacterControllerComponent, TransformComponent>()) return scene.Wrap(id);
-        return Entity();
+        Entity any;
+        for (auto [id, c, t] : scene.Registry().view<CharacterControllerComponent, TransformComponent>().each())
+        {
+            if (c.driver == CharacterDriver::Player) return scene.Wrap(id);
+            if (!any.IsValid()) any = scene.Wrap(id);
+        }
+        return any;
     }
 
     bool SceneChanger::Arrive(Scene& scene, Entity who, Entity place)
