@@ -160,7 +160,7 @@ namespace
             renderer.SetEnvironment(environment);
             renderer.SetTime(time);
             TransformSystem::Update(scene);
-            world.Update(scene, renderer.GetDevice(), seconds);
+            world.Update(scene, renderer.GetDevice(), time);
             ParticleSystem::Update(scene, seconds);
             camera->GetViewMatrix4X4();
             camera->GetProjection4X4();

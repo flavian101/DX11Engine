@@ -132,7 +132,7 @@ struct Game
     void Step(float dt = 0.05f)
     {
         doors.Update(scene, runtime, dt, host);
-        CHECK(runtime.Update(scene, doors.GameTime(dt)));
+        CHECK(runtime.Update(scene, doors.HoldTheGame() ? 0.0f : dt));
         TransformSystem::Update(scene);
     }
     Entity Who() { return SceneChanger::Player(scene); }

@@ -82,8 +82,8 @@ namespace DXEngine
         constants.fogSky   = { fog.skyColor ? 1.0f : 0.0f, ctx.environment.skyIntensity, 0.0f, 0.0f };
 
         // (once per frame, whatever the number of views: the others have the same time)
-        const float passed = ctx.totalTime - m_CloudTime;
-        m_CloudTime = ctx.totalTime;
+        const float passed = ctx.worldTime - m_CloudTime;
+        m_CloudTime = ctx.worldTime;
         if (passed > 0.0f && passed < 1.0f)
         {
             m_CloudsX += ctx.environment.cloudDrift.x * passed;

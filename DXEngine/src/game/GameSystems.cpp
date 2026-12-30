@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "GameSystems.h"
+#include "core/GameClock.h"
 #include "game/AnimationSources.h"
 #include "game/GameCode.h"
 #include "game/SceneChanger.h"
@@ -244,7 +245,7 @@ namespace DXEngine
             SpringArmComponent* own = arm.TryGet<SpringArmComponent>();
             Entity camera = ArmCamera(scene, arm);
             if (!own || !camera.IsValid() || !arm.Has<TransformComponent>()) return;
-            dt = std::clamp(dt, 0.0f, 0.1f);
+            dt = std::clamp(dt, 0.0f, GameClock::kLongestStep);
             SpringArmRuntime& rt = own->runtime;
             rt.zoom = own->CanZoom() ? rt.zoom + (rt.wantedZoom - rt.zoom) * (1.0f - std::exp(-kZoomGlide * dt)) : 1.0f;
             SpringArmComponent zoomed = *own;                // (as long as it is now)
@@ -304,7 +305,7 @@ namespace DXEngine
             CharacterControllerComponent* c = character.TryGet<CharacterControllerComponent>();
             TransformComponent* t = character.TryGet<TransformComponent>();
             if (!c || !t) return;
-            dt = std::clamp(dt, 0.0f, 0.1f);            // a long hitch (loading, a breakpoint) must not throw the character through the ground
+            dt = std::clamp(dt, 0.0f, GameClock::kLongestStep);       // a long hitch (loading, a breakpoint) must not throw the character through the ground
             CharacterRuntime& rt = c->runtime;
             Entity eyes = LookPivot(scene, character);      // a camera (first person) or a spring arm holding one (third person)
 
@@ -376,6 +377,9 @@ namespace DXEngine
                 XMStoreFloat4(&eyes.Get<TransformComponent>().rotation, XMQuaternionRotationRollPitchYaw(rt.pitch, std::remainder(rt.yaw - rt.heading, XM_2PI), 0.0f));
 
             // ---- how fast it goes: at once, or a little faster and slower with every frame
+            // ('mean' is how fast on average in this frame: so it gets as far while it changes its speed at any frame rate)
+            XMFLOAT2 mean{};
+            const auto lagging = [&](float left, float rate) { const float most = rate * dt * control; return rate <= 0.0f ? 0.0f : 0.5f * (left < most ? left / most : 1.0f); };
             const auto towards = [&](float from, float to)
             {
                 const float rate = to > from ? c->acceleration : c->braking;
@@ -389,14 +393,19 @@ namespace DXEngine
                 const float straight = wanted > 1e-4f ? (asked.x * ax + asked.y * az) / wanted : 1.0f;
                 const float pace = towards(now0, wanted * (std::max)(straight, kTurningPace));
                 rt.going = { ax * pace, az * pace };
+                const float half = pace + (now0 - pace) * lagging(std::fabs(wanted * (std::max)(straight, kTurningPace) - now0), pace > now0 ? c->acceleration : c->braking);
+                mean = { ax * half, az * half };                         // (all of it the way it faces: never sideways)
             }
             else
             {
                 const float wanted = std::sqrt(asked.x * asked.x + asked.y * asked.y);
                 const float rate = wanted >= now0 && wanted > 0.0f ? c->acceleration : c->braking;
                 const float dx = asked.x - rt.going.x, dz = asked.y - rt.going.y, left = std::sqrt(dx * dx + dz * dz), most = rate * dt * control;
+                const XMFLOAT2 was = rt.going;
                 if (rate <= 0.0f || left <= most) rt.going = asked;
                 else rt.going = { rt.going.x + dx * most / left, rt.going.y + dz * most / left };
+                const float part = lagging(left, rate);
+                mean = { rt.going.x + (was.x - rt.going.x) * part, rt.going.y + (was.y - rt.going.y) * part };
             }
 
             // ---- jump: also just after it left the ground without one, and pressed just before it lands
@@ -408,8 +417,8 @@ namespace DXEngine
 
             // ---- walk, jump and fall: physics says where that leads
             CharacterMove move;
-            move.walk = { rt.going.x, 0.0f, rt.going.y };
-            if (carried > 0.0f && dt > 0.0f) move.walk = { rt.going.x * own + rt.carried.move.x / dt, 0.0f, rt.going.y * own + rt.carried.move.y / dt };
+            move.walk = { mean.x, 0.0f, mean.y };
+            if (carried > 0.0f && dt > 0.0f) move.walk = { mean.x * own + rt.carried.move.x / dt, 0.0f, mean.y * own + rt.carried.move.y / dt };
             move.jumpSpeed = jumps ? c->jumpSpeed : 0.0f;
             move.jumpInAir = late;
             move.gravity = (std::max)(c->gravity, 0.0f);
@@ -422,7 +431,7 @@ namespace DXEngine
             if (now.grounded) { rt.jumped = false; rt.sinceGround = 0.0f; rt.hasStood = true; }
             else rt.sinceGround = rt.hasStood ? rt.sinceGround + dt : kLongAgo;
             // a wall took its speed: it has to get going again
-            const float meant = std::sqrt(rt.going.x * rt.going.x + rt.going.y * rt.going.y);
+            const float meant = std::sqrt(mean.x * mean.x + mean.y * mean.y);
             if (carried > 0.0f)
             {
                 // (what it means to go is not what it was asked to: only how much of that came about says something)
@@ -434,7 +443,7 @@ namespace DXEngine
                 if (c->facing != CharacterFacing::Steered) rt.going = { now.velocity.x, now.velocity.z };
                 else
                 {
-                    const float along = (std::max)((now.velocity.x * rt.going.x + now.velocity.z * rt.going.y) / meant, 0.0f);
+                    const float along = (std::max)((now.velocity.x * mean.x + now.velocity.z * mean.y) / meant, 0.0f);
                     rt.going = { rt.going.x * along / meant, rt.going.y * along / meant };
                 }
             }

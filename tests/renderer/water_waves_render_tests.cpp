@@ -136,7 +136,7 @@ namespace
             renderer.SetTime(time);
             TransformSystem::Update(scene);
             bodies.Update(scene, renderer.GetDevice());
-            waves.Update(scene, time - waves.Clock());
+            waves.Update(scene, time);
             camera->GetViewMatrix4X4();
             camera->GetProjection4X4();
             renderer.Render(*view, &scene, camera);

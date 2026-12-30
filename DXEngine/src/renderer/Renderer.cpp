@@ -100,7 +100,7 @@ namespace DXEngine
         EnvironmentSystem ibl;                           // the scene's image based lighting (BRDF table + the EnvironmentMap)
         RenderEnvironment environment;                   // ambient / tone mapping / IBL strength
 
-        float time = 0.0f;
+        float time = 0.0f, worldTime = 0.0f;             // seconds: everybody's (the eye, film grain), and what moves in the scene
         float lastFrameTime = 0.0f;
         float frameDelta = 0.0f;
         int   viewsThisFrame = 0;                        // reset by Present: the first view of a frame is the timed one
@@ -273,7 +273,8 @@ namespace DXEngine
         return m_Impl ? m_Impl->environment : RenderEnvironment();
     }
 
-    void Renderer::SetTime(float totalSeconds) { if (m_Impl) m_Impl->time = totalSeconds; }
+    void Renderer::SetTime(float totalSeconds) { if (m_Impl) m_Impl->time = m_Impl->worldTime = totalSeconds; }
+    void Renderer::SetWorldTime(double seconds) { if (m_Impl) m_Impl->worldTime = static_cast<float>(seconds); }
 
     // ------------------------------------------------------------------ views
     RenderView& Renderer::GetMainView() { return *m_Main; }
@@ -333,7 +334,7 @@ namespace DXEngine
             if (g.services.shaders && g.services.shaders->TakeReplaced() && g.services.resources) g.services.resources->DropReplacedPrograms();      // (a material graph's)
         }
 
-        f.BeginFrame(g.frameDelta, g.time);
+        f.BeginFrame(g.frameDelta, g.time, g.worldTime);
         f.camera = camera;
         f.cmd    = g.cmd.get();
         f.environment = g.environment;

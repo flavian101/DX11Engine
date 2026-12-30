@@ -70,6 +70,7 @@ namespace DXEngine
         uint32_t frameIndex = 0;
         float    deltaTime  = 0.0f;   // seconds since previous frame
         float    totalTime  = 0.0f;   // seconds since application start
+        float    worldTime  = 0.0f;   // seconds the world has gone on (GameClock): stands still while a menu holds the game
 
         // ---- long-lived services (non-owning) ----
         RenderServices* services = nullptr;
@@ -175,11 +176,12 @@ namespace DXEngine
         RHI::ITexture* bloom = nullptr;             // BloomPass: the finished glow (half size), read by TonemapPass; null = no bloom
         RenderStatistics stats;
 
-        void BeginFrame(float dt, float total)
+        void BeginFrame(float dt, float total, float world)
         {
             ++frameIndex;
             deltaTime = dt;
             totalTime = total;
+            worldTime = world;
             scene.Clear();
             batches.Clear();
             particles.Clear();

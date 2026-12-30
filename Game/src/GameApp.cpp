@@ -87,14 +87,15 @@ public:
 
     void OnUpdate(float dt) override
     {
-        const GameLoop::Outcome outcome = m_Loop.Play(m_Scene, m_Game, m_Host, dt);
+        m_Loop.BeginFrame(dt);
+        const GameLoop::Outcome outcome = m_Loop.Play(m_Scene, m_Game, m_Host);
         if (outcome == GameLoop::Outcome::Quit) Application::Get().GetWindow().RequestClose();
         if (outcome == GameLoop::Outcome::Failed) Log::Error("Game", "a gameplay system failed and the game stopped: " + m_Game.LastError());
         AfterDoors();
-        m_Loop.Advance(m_Scene, m_Host, dt);
+        m_Loop.Advance(m_Scene, m_Host);
 
         const std::shared_ptr<Camera> camera = ChooseCamera(dt);
-        m_Loop.Show(m_Scene, m_Host, *camera, dt);
+        m_Loop.Show(m_Scene, m_Host, *camera);
         Renderer::Get().BeginScene(camera);
         Renderer::Get().Submit(m_Scene);
         Renderer::Get().EndScene();
@@ -190,7 +191,7 @@ private:
     std::shared_ptr<Camera> ChooseCamera(float dt)
     {
         m_View->SetAspectRatio(WindowAspect());
-        if (m_Director.Update(m_Scene, dt, *m_View)) return m_View;
+        if (m_Director.Update(m_Scene, m_Loop.Clock().Step(), *m_View)) return m_View;
         m_Fly->GetCamera()->SetAspectRatio(WindowAspect());           // (the camera is a plain view: the window's shape is the host's to give)
         m_Fly->Update(m_Loop.Input(), dt);
         KeepFlyCameraAboveGround();

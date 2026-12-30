@@ -40,8 +40,12 @@ Application::Render
 What moves in it is `GameLoop` (`game/`), one for `Game.exe` and the editor, so a scene does in Play what it does in the game. `Play` (while a game
 runs: menus, Scene doors, the player's input, the gameplay), `Advance` (always: animations, the sun and moon, transforms, `WorldSystems`, particles, the
 sky), then the program chooses its camera, and `Show` (while a game runs: sound, `ViewRange`, texts, the fade of a door). **A system that is new
-in the frame is called there, not in `EditorLayer` or `GameApp`.** The gameplay, the animations and the particles have the game's time, which
-stands still in a menu; the waves of the water still have the real one (known limit).
+in the frame is called there, not in `EditorLayer` or `GameApp`.**
+
+It has the one clock of the game too (`core/GameClock.h`), told once a frame how long the frame before took. Everything in the world goes by it: gameplay,
+animations, particles, the waves of the water, and what the shaders move (`Renderer::SetWorldTime`: water, clouds, stars, material graphs). A menu that
+holds the game holds all of that; menus, fades, music and the eye's getting used to the light have the real time. The game goes on at most 0.1 s in one
+frame. What moves is worked out so that it comes to the same place at any frame rate (`frame_rate_tests`: 20 to 240 pictures a second).
 
 `EndScene()` is `Renderer::Render(mainView, scene, camera)`. Inside every `Render`:
 

@@ -130,7 +130,7 @@ static void TestItsSystems()
     World w;
     GameLoop loop;
     GameLoop::Host host;
-    const auto frame = [&] { CHECK(loop.Play(w.scene, g_Game, host, kFrame) == GameLoop::Outcome::GoesOn); loop.Advance(w.scene, host, kFrame); };
+    const auto frame = [&] { loop.BeginFrame(kFrame); CHECK(loop.Play(w.scene, g_Game, host) == GameLoop::Outcome::GoesOn); loop.Advance(w.scene, host); };
     CHECK(g_Game.Start(w.scene));
     g_Keys = {};
     frame(); frame();

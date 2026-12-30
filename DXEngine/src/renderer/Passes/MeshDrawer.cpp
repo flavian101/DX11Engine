@@ -67,7 +67,7 @@ namespace DXEngine
         m_BoundRipples = nullptr;
         m_BoundWaves   = nullptr;
         m_BoundImpostor = nullptr;
-        m_Time         = ctx.totalTime;
+        m_Time         = ctx.worldTime;
         m_Kind         = DrawKind::Scene;
         m_ReceiveShadows = 1.0f;
         m_InstanceLimit = ctx.instanceCount;
@@ -163,7 +163,7 @@ namespace DXEngine
         m_DepthCutout  = nullptr;
         m_DepthShape   = nullptr;
         m_DepthPipeline = nullptr;
-        m_Time         = ctx.totalTime;
+        m_Time         = ctx.worldTime;
         m_ReceiveShadows = 0.0f;
         m_CameraPos    = XMFLOAT3{ 0, 0, 0 };
         m_InstanceLimit = ctx.shadows.instanceCount;
@@ -266,7 +266,7 @@ namespace DXEngine
         m_LastBones    = nullptr;
         m_BoundPatch   = nullptr;
         m_Kind         = DrawKind::Prepass;
-        m_Time         = ctx.totalTime;
+        m_Time         = ctx.worldTime;
         m_ReceiveShadows = 0.0f;
         m_InstanceLimit = ctx.instanceCount;
         m_PrepassMaterial = nullptr;

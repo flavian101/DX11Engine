@@ -2,6 +2,7 @@
 // the clouds must be in the same places and as bright, or what is reflected is another sky than the one that is seen. Then what is drawn only:
 // stars at night and none by day, clouds that drift, and their shadows. sky_tests --cost: what the sky takes at 1920 x 1080. Needs a D3D11 device; without one it prints SKIPPED and exits 0.
 #include "camera/Camera.h"
+#include "game/GameLoop.h"
 #include "renderer/Environment/EnvironmentMap.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "renderer/Renderer.h"
@@ -35,6 +36,7 @@ namespace
         Scene scene;
         std::shared_ptr<Camera> camera = std::make_shared<Camera>();
         std::unique_ptr<RenderView> view;
+        GameLoop* loop = nullptr;                                     // its clock says how late it is in the world; null: the renderer's time does
         explicit Outside(Renderer& r) : renderer(r)
         {
             view = r.CreateView("sky");
@@ -53,6 +55,12 @@ namespace
             Environment::ApplyLighting(environment, settings);
             renderer.SetEnvironment(settings);
             renderer.SetTime(time);
+            if (loop)
+            {
+                GameLoop::Host host;
+                host.renderer = &renderer;
+                loop->Advance(scene, host);
+            }
             TransformSystem::Update(scene);
             const XMMATRIX back = XMMatrixInverse(nullptr, camera->GetViewMatrix() * camera->GetProjectionMatrix());
             renderer.Render(*view, &scene, camera);
@@ -259,6 +267,26 @@ int main(int argc, char** argv)
         const double still = moved(0.0f), drifting = moved(60.0f);
         std::printf("  changed in five seconds: %.5f standing, %.5f drifting\n", still, drifting);
         CHECK(still < 1e-4 && drifting > 1e-3);
+
+        // ---- in a game they go by its clock, and so do the stars: a menu that holds the game holds the sky, however long
+        const auto inGame = [&](float hour, bool goesOn)
+        {
+            GameLoop loop;
+            outside.loop = &loop;
+            SceneEnvironment e = At(hour);
+            e.cloudSpeed = hour > 6.0f ? 200.0f : 0.0f;
+            if (hour < 6.0f) e.cloudCover = e.cloudWisps = 0.0f;
+            const auto before = outside.Draw(e, 2000.0f, ways);
+            std::vector<EnvBake::Vec3> after;
+            for (int i = 1; i <= 7; ++i) { loop.BeginFrame(goesOn ? 0.1f : 0.0f); after = outside.Draw(e, 2000.0f + 0.1f * i, ways); }
+            outside.loop = nullptr;
+            double sum = 0;
+            for (size_t i = 0; i < before.size(); ++i) sum += std::fabs(Luminance(before[i]) - Luminance(after[i]));
+            return sum / before.size();
+        };
+        const double clouds[] = { inGame(12.0f, false), inGame(12.0f, true) }, twinkling[] = { inGame(0.0f, false), inGame(0.0f, true) };
+        std::printf("  in a game: clouds %.6f held, %.6f going on; stars %.6f held, %.6f going on\n", clouds[0], clouds[1], twinkling[0], twinkling[1]);
+        CHECK(clouds[0] < 1e-6 && clouds[1] > 1e-3 && twinkling[0] < 1e-6 && twinkling[1] > 1e-5);
     }
     renderer.Shutdown();
     std::printf(g_failed ? "%d check(s) FAILED\n" : "sky_tests: all checks passed\n", g_failed);

@@ -35,8 +35,8 @@ namespace DXEngine
         void SetShapingGround(bool shaping) { m_Shaping = shaping; }
         bool ShapingGround() const { return m_Shaping; }
 
-        // 'seconds' since the last frame: the waves go on by so much. True when a mesh was rebuilt.
-        bool Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, float seconds = 0.0f);
+        // 'now': how late it is in the game (GameClock::Now), for the waves. True when a mesh was rebuilt.
+        bool Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, double now = 0.0);
 
         // Paths and rivers whose course changed do it again. True when a terrain changed (a new revision of its data).
         // 'opened': the scene was just opened, only what waited for a missing terrain is done.

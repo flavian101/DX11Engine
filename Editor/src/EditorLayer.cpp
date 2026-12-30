@@ -58,13 +58,13 @@ void EditorLayer::OnUpdate(float dt)
 		else                      m_Editor.Play();
 	}
 
-	// The frame itself is the engine's (GameLoop), the same as Game.exe's. Only while playing: the gameplay, which writes components.
+	// The frame itself is the engine's (GameLoop), the same as Game.exe's: its clock goes on, and while playing the gameplay, which writes components.
 	m_Editor.Update(dt);
 	m_Editor.UpdateCamera(dt);                        // the camera drag (fly, orbit, pan) and a glide
-	m_Editor.Advance(dt);                             // what follows from the components: animations, places, the world, particles, the sky
+	m_Editor.Advance();                               // what follows from the components: animations, places, the world, particles, the sky
 
-	const std::shared_ptr<Camera> camera = m_Editor.ViewCamera(dt);
-	m_Editor.Show(camera, dt);                        // what is heard, and what is over the picture
+	const std::shared_ptr<Camera> camera = m_Editor.ViewCamera(m_Editor.Clock().Step());
+	m_Editor.Show(camera);                            // what is heard, and what is over the picture
 	Renderer::Get().BeginScene(camera);               // the editor's camera, or while playing the scene's cameras (Tools > Play from)
 	Renderer::Get().Submit(m_Scene);                        // the renderer reads the persistent scene
 	{ DX_CPU_SCOPE("Renderer (main view)"); Renderer::Get().EndScene(); }

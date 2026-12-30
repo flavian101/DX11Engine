@@ -53,7 +53,7 @@ namespace DXEngine
     // While the editor is showing, the scene is drawn into a texture shown in the Viewport panel (Renderer::SetSceneTargetSize)
     // and the camera's aspect ratio follows that panel. Play puts the scene into the window and starts the game (the
     // GameRuntime the host gave: SetGame); Stop ends the game and puts the scene back exactly as it was when Play was pressed
-    // (PlayMode: a snapshot in memory). The host calls Update(dt) once per frame, before it runs its own systems, so the game
+    // (PlayMode: a snapshot in memory). The host calls Update(dt) once per frame, first of all, so the game
     // runs on the live scene while playing.
     // ==================================================================
     class Editor
@@ -112,13 +112,14 @@ namespace DXEngine
         void ForgetGameMouse() { m_Loop.Screen().ForgetMouse(); }
         // What follows from the scene as it is now: animations, places, the world, particles, the sky (GameLoop::Advance). Once a frame, after Update and
         // UpdateCamera, also while editing: an effect is judged by looking at it.
-        void Advance(float deltaSeconds);
+        void Advance();
         // What is heard and what is over the picture: the game's while playing (GameLoop::Show), else the file somebody listens to and the scene's texts and
         // pictures as they are laid out (Show > Screen). Once a frame, with the camera the picture is of, before the scene is drawn.
-        void Show(const std::shared_ptr<Camera>& camera, float deltaSeconds);
+        void Show(const std::shared_ptr<Camera>& camera);
         // The camera to draw the scene with this frame: while playing from the scene camera (Tools > Play from), the scene's primary
-        // camera; otherwise the editor's. Call it after the game and the transforms have been updated.
-        std::shared_ptr<Camera> ViewCamera(float deltaSeconds = 0.0f);
+        // camera; otherwise the editor's. Call it after the game and the transforms have been updated. 'step': how far the way from one camera to
+        // the next goes on, seconds of the game's time (Clock().Step(), once a frame).
+        std::shared_ptr<Camera> ViewCamera(float step = 0.0f);
         // Playing, and looking through a camera of the scene (not the editor's): the game owns the mouse and keys.
         bool PlaysThroughSceneCamera() { return IsPlaying() && m_Play.ViewEntity(m_Ctx).IsValid(); }
 
@@ -136,9 +137,11 @@ namespace DXEngine
         void NewProject();
         void OpenProject();
 
-        // Once per frame from the host's OnUpdate, before its own systems (gameplay first, then animation and transforms, then
-        // drawing): runs the game while playing. A game that fails ends the play session (Stop) and the status bar says what happened.
-        void Update(float deltaSeconds);
+        // Once per frame from the host's OnUpdate, before everything else, playing or not: the clock goes on, and while playing the game runs (then come
+        // Advance, ViewCamera, Show and drawing). A game that fails ends the play session (Stop) and the status bar says what happened.
+        void Update(float realSeconds);
+        // This frame's times (GameLoop::Clock).
+        const GameClock& Clock() const { return m_Loop.Clock(); }
 
         // Build all the windows for this frame. Call from a Layer's OnUIRender.
         void OnImGui();

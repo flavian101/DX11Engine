@@ -3,6 +3,7 @@
 #include "events/KeyEvent.h"
 #include "events/MouseEvent.h"
 #include "game/GameLoop.h"
+#include "core/GameClock.h"
 #include "platform/windows/Window.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "scene/Components.h"
@@ -10,6 +11,7 @@
 #include "scene/ParticleSystem.h"
 #include "scene/SceneSerializer.h"
 #include "scene/TransformSystem.h"
+#include "scene/water/WaterWavesComponent.h"
 #include "ui/ScreenComponents.h"
 #include <cmath>
 #include <cstdio>
@@ -47,8 +49,9 @@ struct Game
     explicit Game(Window* window = nullptr) { host.window = window; runtime.Add(std::make_unique<Watcher>(seen, loop)); }
     Outcome Frame(float dt = kFrame)
     {
-        const Outcome outcome = loop.Play(scene, runtime, host, dt);
-        loop.Advance(scene, host, dt);
+        loop.BeginFrame(dt);
+        const Outcome outcome = loop.Play(scene, runtime, host);
+        loop.Advance(scene, host);
         return outcome;
     }
     void Press(int key) { KeyPressedEvent e(key, false); loop.OnEvent(e); CHECK(!e.Handled); }
@@ -116,11 +119,14 @@ static void TestTheOrder()
     CHECK(there > 0);
 }
 
-// A menu holds the gameplay, the animations and the particles, and has the keys; closed, all of it goes on where it was.
+// A menu holds the gameplay, the animations, the particles and the waves, and has the keys; closed, all of it goes on where it was.
 static void TestAMenuHoldsIt(Window& window)
 {
     Game g(&window);
     Entity sparks = Sparks(g.scene), menu = Menu(g.scene, ButtonDoes::CloseMenu);
+    Entity lake = g.scene.CreateEntity("lake");
+    lake.Add<WaterWavesComponent>();
+    const WaterWavesRuntime& waves = lake.Get<WaterWavesComponent>().runtime;
     CHECK(g.runtime.Start(g.scene));
     g.Look(12.0f);
     CHECK(g.Frame() == Outcome::GoesOn && g.seen.input.lookX == 12.0f && g.loop.Input().lookX == 12.0f);
@@ -128,18 +134,21 @@ static void TestAMenuHoldsIt(Window& window)
     for (int i = 0; i < 10; ++i) g.Frame();
     const size_t before = Alive(sparks);
     const float played = g.seen.seconds;
-    CHECK(before > 0 && std::fabs(played - 12 * kFrame) < 1e-4f && g.loop.GameTime(kFrame) == kFrame);
+    CHECK(before > 0 && std::fabs(played - 12 * kFrame) < 1e-4f && !g.loop.Clock().Held() && g.loop.Clock().Step() == kFrame);
+    CHECK(waves.time == g.loop.Clock().Now() && std::fabs(waves.time - 12 * kFrame) < 1e-4);
 
     g.Press(VK_ESCAPE);
     g.Look(30.0f);
     CHECK(g.Frame() == Outcome::GoesOn && GameScreen::IsOpen(menu));
-    CHECK(g.loop.GameTime(kFrame) == 0.0f && g.seen.input.lookX == 0.0f && g.loop.Input().lookX == 0.0f);
+    const double held = g.loop.Clock().Now();
+    CHECK(g.loop.Clock().Held() && g.loop.Clock().Step() == 0.0f && g.loop.Clock().Real() == kFrame && g.seen.input.lookX == 0.0f && g.loop.Input().lookX == 0.0f);
     for (int i = 0; i < 10; ++i) g.Frame();
-    CHECK(Alive(sparks) == before && g.seen.seconds == played);
+    CHECK(Alive(sparks) == before && g.seen.seconds == played && g.loop.Clock().Now() == held && waves.time == held);
 
     g.Press(VK_ESCAPE);
     for (int i = 0; i < 10; ++i) g.Frame();
     CHECK(!GameScreen::IsOpen(menu) && Alive(sparks) > before && g.seen.seconds > played);
+    CHECK(waves.time > held && waves.time < held + 11 * kFrame);                // from where it was: not by how long the menu was open
 
     // the game ends with a menu open: nothing of it is left, and an edited scene moves
     g.Press(VK_ESCAPE);
@@ -148,14 +157,36 @@ static void TestAMenuHoldsIt(Window& window)
     g.Look(30.0f);
     g.runtime.Stop(g.scene);
     g.loop.Reset();
-    CHECK(!g.loop.Screen().Paused() && g.loop.Input().lookX == 0.0f && g.loop.GameTime(kFrame) == kFrame);
-    const size_t held = Alive(sparks);
-    for (int i = 0; i < 10; ++i) g.loop.Advance(g.scene, g.host, kFrame);
-    CHECK(Alive(sparks) > held);
+    CHECK(!g.loop.Screen().Paused() && g.loop.Input().lookX == 0.0f);
+    const size_t left = Alive(sparks);
+    const double then = waves.time;
+    for (int i = 0; i < 10; ++i) { g.loop.BeginFrame(kFrame); g.loop.Advance(g.scene, g.host); }
+    CHECK(Alive(sparks) > left && std::fabs(waves.time - then - 10 * kFrame) < 1e-4);
     CHECK(g.runtime.Start(g.scene));
     g.host.window = nullptr;
     g.Frame();
     CHECK(g.seen.input.lookX == 0.0f);                                          // what was moved before is not the next game's
+}
+
+// After a hitch everything goes on by the same little, whoever would have taken more.
+static void TestAHitch()
+{
+    GameClock clock;
+    clock.BeginFrame(kFrame);
+    CHECK(clock.Step() == kFrame && clock.Now() == static_cast<double>(kFrame) && !clock.Held());
+    clock.Hold();
+    CHECK(clock.Step() == 0.0f && clock.Real() == kFrame && clock.Now() == 0.0 && clock.Held());
+    clock.BeginFrame(3.0f);
+    CHECK(clock.Step() == GameClock::kLongestStep && clock.Real() == 3.0f && !clock.Held());
+    for (const float odd : { -1.0f, NAN, INFINITY }) { clock.BeginFrame(odd); CHECK(clock.Step() == 0.0f && clock.Real() == 0.0f && std::fabs(clock.Now() - 0.1) < 1e-6); }
+
+    Game g;
+    Entity sparks = Sparks(g.scene), lake = g.scene.CreateEntity("lake");
+    lake.Add<WaterWavesComponent>();
+    CHECK(g.runtime.Start(g.scene));
+    CHECK(g.Frame(3.0f) == Outcome::GoesOn);
+    CHECK(std::fabs(g.seen.seconds - 0.1f) < 1e-6f && std::fabs(lake.Get<WaterWavesComponent>().runtime.time - 0.1) < 1e-6);
+    CHECK(Alive(sparks) >= 58 && Alive(sparks) <= 61);                          // 600 a second
 }
 
 static void TestHowItEnds(Window& window)
@@ -216,7 +247,7 @@ static void TestToAnotherScene()
         CHECK(g.Frame() == Outcome::GoesOn);
         g.loop.ShowCover(g.host);
         if (g.loop.Doors().IsUnderWay()) CHECK(g.loop.Input().lookX == 0.0f);   // nobody is steered on the way
-        if (changed && g.loop.Doors().IsUnderWay()) { waited = true; CHECK(g.seen.seconds == played); }      // it is there, not seen yet, and waits
+        if (changed && g.loop.Doors().IsUnderWay()) { waited = true; CHECK(g.seen.seconds == played && g.loop.Clock().Held()); }      // it is there, not seen yet, and waits
     }
     CHECK(frames < 200 && waited && changed == 1 && pictures == 1 && g.seen.starts == 2);
     CHECK(g.loop.Doors().Current() == "b.dxscene" && !g.scene.FindByName("Garden").IsValid());
@@ -234,6 +265,7 @@ int main()
 {
     TestTheOrder();
     TestToAnotherScene();
+    TestAHitch();
     if (GetSystemMetrics(SM_CXSCREEN) <= 0) std::printf("SKIPPED: what needs a window (no screen)\n");
     else
     {

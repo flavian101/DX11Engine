@@ -140,12 +140,14 @@ static void TestCharacterStandsOnTheGroundAndWalks()
     // falls from 20 m onto the ground (3 m at x = 0; its round foot touches the slope beside its middle, which leaves it a hair higher)
     const float stands = 3.0f + c.radius * (std::sqrt(1.0f + 0.1f * 0.1f) - 1.0f);
     for (int i = 0; i < 200; ++i) GameSystems::StepCharacter(scene, physics, player, {}, 1.0f / 60.0f);
-    CHECK(Near(t.position.y, stands) && c.runtime.grounded && c.runtime.verticalSpeed == 0.0f);
+    // (it comes down fast, and what is left of that picture takes it a few cm down the slope: how many, is where in a picture it lands)
+    const float landed = t.position.x;
+    CHECK(std::fabs(landed) < 0.05f && Near(t.position.y, stands + 0.1f * landed) && c.runtime.grounded && c.runtime.verticalSpeed == 0.0f);
 
     // walks forward (+Z, it faces +Z) for one second at walking speed, staying on the ground
     PlayerInput forward; forward.moveZ = 1.0f;
     for (int i = 0; i < 60; ++i) GameSystems::StepCharacter(scene, physics, player, forward, 1.0f / 60.0f);
-    CHECK(Near(t.position.z, c.walkSpeed, 0.05f) && Near(t.position.x, 0.0f, 0.005f) && Near(t.position.y, 3.0f, 0.01f));
+    CHECK(Near(t.position.z, c.walkSpeed, 0.05f) && Near(t.position.x, landed, 0.005f) && Near(t.position.y, 3.0f + 0.1f * landed, 0.01f));
 
     // runs to the right (+X) up the slope: faster, and the feet follow the rising ground
     PlayerInput right; right.moveX = 1.0f; right.run = true;
@@ -192,9 +194,9 @@ static void TestCharacterJumpsAndFalls()
         GameSystems::StepCharacter(scene, physics, player, jump, 1.0f / 60.0f);    // held: no second jump in the air
         highest = (std::max)(highest, t.position.y);
     }
-    // v^2 / 2g = 25 / 36 = 0.69 m high (a frame-stepped flight is a few cm lower); the flight lasts 2v/g = 0.56 s
+    // v^2 / 2g = 25 / 36 = 0.69 m high; the flight lasts 2v/g = 0.56 s
     CHECK(c.runtime.grounded && Near(t.position.y, 3.0f));
-    CHECK(Near(highest - 3.0f, c.jumpSpeed * c.jumpSpeed / (2.0f * c.gravity), 0.07f));
+    CHECK(Near(highest - 3.0f, c.jumpSpeed * c.jumpSpeed / (2.0f * c.gravity), 0.005f));
     CHECK(frames > 25 && frames < 40);
 
     // off the edge of the terrain: the height it started at is the floor

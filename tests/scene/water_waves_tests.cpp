@@ -321,34 +321,35 @@ static void TestInScene()
     WaterBodies bodies;
     WaterWaves waves;
     bodies.Update(scene, nullptr);
-    waves.Update(scene, 0.5);
+    double now = 0.5;                                                        // seconds: how late it is
+    waves.Update(scene, now);
     CHECK(WaterWaves::LiftAt(sea, 200.0f, 0.0f) == 0.0f);                    // it has none
     sea.Add<WaterWavesComponent>().settings = { 1.0f, 20.0f, 90.0f, 0.5f, 0.6f };
     CHECK(WaterWaves::LiftAt(sea, 200.0f, 0.0f) == 0.0f);                    // not looked at yet
-    waves.Update(scene, 0.0);
+    waves.Update(scene, now);
     const WaterWavesRuntime& rt = sea.Get<WaterWavesComponent>().runtime;
     CHECK(rt.bed && rt.time == 0.5);
     float most = 0.0f, land = 0.0f;
     for (int i = 0; i < 300; ++i)
     {
-        waves.Update(scene, 1.0 / 60.0);
+        waves.Update(scene, now += 1.0 / 60.0);
         most = std::max(most, std::fabs(WaterWaves::LiftAt(sea, 200.0f, 0.0f)));
         land = std::max(land, std::fabs(WaterWaves::LiftAt(sea, -30.0f, 0.0f)));
     }
     CHECK(most > 0.2f && most < 1.1f && land == 0.0f);
     // 'ahead' is what it will be then
     const float soon = WaterWaves::LiftAt(sea, 200.0f, 0.0f, 0.25);
-    waves.Update(scene, 0.25);
+    waves.Update(scene, now += 0.25);
     CHECK(std::fabs(soon - WaterWaves::LiftAt(sea, 200.0f, 0.0f)) < 1e-3f);
 
     // the ground rises: its bed is read again, and only then
     const std::shared_ptr<const WaterBed> before = sea.Get<WaterWavesComponent>().runtime.bed;
-    waves.Update(scene, 0.0);
+    waves.Update(scene, now);
     CHECK(sea.Get<WaterWavesComponent>().runtime.bed == before);
     ground.Get<TerrainComponent>().heightfield->At(100, 64) = -1.0f;
     TerrainEditing::Publish(scene, ground, { 100, 64, 100, 64 }, nullptr);
     bodies.Update(scene, nullptr);
-    waves.Update(scene, 0.0);
+    waves.Update(scene, now);
     CHECK(sea.Get<WaterWavesComponent>().runtime.bed != before && std::fabs(sea.Get<WaterWavesComponent>().runtime.bed->DepthAt(36.0f, 0.0f) - 1.0f) < 1e-3f);
 
     // a component that comes back from text (undo) finds the bed and the clock again
@@ -357,7 +358,7 @@ static void TestInScene()
     const WaveSettings settings = sea.Get<WaterWavesComponent>().settings;
     sea.Remove<WaterWavesComponent>();
     sea.Add<WaterWavesComponent>().settings = settings;
-    waves.Update(scene, 0.0);
+    waves.Update(scene, now);
     CHECK(sea.Get<WaterWavesComponent>().runtime.bed == known && WaterWaves::LiftAt(sea, 200.0f, 0.0f) == here);
 
     // on a river it does nothing
@@ -365,7 +366,7 @@ static void TestInScene()
     river.Add<WaterWavesComponent>();
     TransformSystem::Update(scene);
     bodies.Update(scene, nullptr);
-    waves.Update(scene, 0.1);
+    waves.Update(scene, now += 0.1);
     CHECK(!river.Get<WaterWavesComponent>().runtime.bed && WaterWaves::LiftAt(river, -35.0f, 0.0f) == 0.0f);
 }
 

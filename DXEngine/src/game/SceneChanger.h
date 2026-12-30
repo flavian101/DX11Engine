@@ -55,9 +55,8 @@ namespace DXEngine
 
         // Go there, as if through a door. While it is on its way somewhere already: nothing.
         void GoTo(const Request& request);
-        // How far the game's time goes in this frame: not at all while the other scene is there but not seen yet, so nobody misses how it begins. What the host
-        // gives its systems (the gameplay, the animations, the particles) instead of 'dt', after Update.
-        float GameTime(float dt) const { return m_Step == Step::Settle ? 0.0f : dt; }
+        // The game's time stands still while the other scene is there but not seen yet, so nobody misses how it begins (GameClock::Hold). Asked after Update.
+        bool HoldTheGame() const { return m_Step == Step::Settle; }
         // The game's first scene: covered from the first picture on, which is shown before the scene is loaded.
         void Begin(const Request& request);
         // Why the last scene could not be gone to; "" = it could (or is on its way).

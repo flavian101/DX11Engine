@@ -85,7 +85,10 @@ namespace DXEngine
         ReflectionProbeState GetReflectionProbeState(Uuid probe) const;
         uint32_t PendingReflectionProbes() const;
 
-        void SetTime(float totalSeconds);                   // Application passes time since start
+        void SetTime(float totalSeconds);                   // Application passes time since start, every frame
+        // How late it is in the world (GameClock::Now): what the shaders move goes by it: water, clouds, stars, material graphs. After SetTime, which sets
+        // it to the same: who draws a scene without a game's clock need not think of it.
+        void SetWorldTime(double seconds);
 
         // ---- views ----
         RenderView& GetMainView();

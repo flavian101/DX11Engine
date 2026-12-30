@@ -5,17 +5,19 @@
 //
 //     loop.OnEvent(event)                                       every event, while a game runs
 //
-//     switch (loop.Play(scene, game, host, dt)) ...             while a game runs: menus, Scene doors, the player's keys, the gameplay
-//     loop.Advance(scene, host, dt)                             always, also while a scene is edited: animations, places, water, plants, particles, the sky
+//     loop.BeginFrame(dt)                                       always: the one place that is told how long the frame before took
+//     switch (loop.Play(scene, game, host)) ...                 while a game runs: menus, Scene doors, the player's keys, the gameplay
+//     loop.Advance(scene, host)                                 always, also while a scene is edited: animations, places, water, plants, particles, the sky
 //     const Camera& camera = ...                                the program's own choice, now that everything has moved
-//     loop.Show(scene, host, camera, dt)                        while a game runs: sound, what is too far to be seen, texts, the fade of a Scene door
+//     loop.Show(scene, host, camera)                            while a game runs: sound, what is too far to be seen, texts, the fade of a Scene door
 //     (then Renderer::BeginScene, Submit, EndScene)
 //
-// Two times go through it. The GAME'S time (GameTime) stands still while a menu holds the game, and while another scene is loaded but not seen yet: the
-// gameplay, the animations and the particles have it. The REAL time goes on: menus, fades, and the waves of the water.
+// There is one clock (core/GameClock.h), and the loop has it. The GAME'S time stands still while a menu holds the game, and while another scene is loaded
+// but not seen yet: everything in the world goes by it, also what the shaders move (Renderer::SetWorldTime). The REAL time goes on: menus, fades, music.
 //
 // What is the program's: the window, the renderer, how a scene's file and its assets are found, and what it does when a game ends (Host, Outcome).
 // ============================================================================
+#include "core/GameClock.h"
 #include "game/GameInput.h"
 #include "game/SceneChanger.h"
 #include "game/ScreenHost.h"
@@ -65,19 +67,20 @@ namespace DXEngine
 
         void OnEvent(Event& event);                      // (it takes none)
 
-        Outcome Play(Scene& scene, GameRuntime& game, const Host& host, float dt);
-        void Advance(Scene& scene, const Host& host, float dt);
-        void Show(Scene& scene, const Host& host, const Camera& camera, float dt);
+        void BeginFrame(float realSeconds) { m_Clock.BeginFrame(realSeconds); }
+        Outcome Play(Scene& scene, GameRuntime& game, const Host& host);
+        void Advance(Scene& scene, const Host& host);
+        void Show(Scene& scene, const Host& host, const Camera& camera);
 
         // The player's keys and mouse in this frame, the same for the gameplay systems and the program: nothing while a menu is open or a scene is changed.
         // What GameSystems::RegisterBuiltIn is given.
         const PlayerInput& Input() const { return m_Input; }
-        // How far the game moves on in a frame of 'dt' seconds.
-        float GameTime(float dt) const { return m_Screen.Paused() ? 0.0f : m_Doors.GameTime(dt); }
+        // This frame's times: what the program moves itself (the way from one camera to the next) goes by it as well. Settled once Play is done.
+        const GameClock& Clock() const { return m_Clock; }
 
         // The game's first scene: covered from the first picture on, which is shown before the scene is loaded.
         void Begin(const SceneChanger::Request& first) { m_Doors.Begin(first); }
-        // The game starts or ends: no menu, no way to another scene, nothing pressed. What is built from the scene stays.
+        // The game starts or ends: no menu, no way to another scene, nothing pressed. What is built from the scene stays, and the clock goes on.
         void Reset();
         // Show does it; a program that ends a game shows that nothing is covered any more.
         void ShowCover(const Host& host);
@@ -90,8 +93,9 @@ namespace DXEngine
         WorldSystems& World() { return m_World; }
 
     private:
-        void StepDoors(Scene& scene, GameRuntime& game, const Host& host, float dt);
+        void StepDoors(Scene& scene, GameRuntime& game, const Host& host);
 
+        GameClock    m_Clock;
         GameInput    m_Keys;                             // collects between two frames
         PlayerInput  m_Input;                            // this frame's
         ScreenHost   m_Screen;                           // texts, buttons, menus

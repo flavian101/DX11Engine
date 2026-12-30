@@ -184,7 +184,7 @@ namespace DXEngine
         SaveEditorPrefs(m_Prefs);
     }
 
-    std::shared_ptr<Camera> Editor::ViewCamera(float deltaSeconds)
+    std::shared_ptr<Camera> Editor::ViewCamera(float step)
     {
         if (!IsPlaying()) return m_Ctx.camera ? m_Ctx.camera->GetCamera() : nullptr;
         float aspect = 0.0f;
@@ -193,7 +193,7 @@ namespace DXEngine
             const Window& w = Application::Get().GetWindow();
             if (w.GetWidth() > 0 && w.GetHeight() > 0) aspect = static_cast<float>(w.GetWidth()) / static_cast<float>(w.GetHeight());
         }
-        return m_Play.ViewCamera(m_Ctx, aspect, deltaSeconds);
+        return m_Play.ViewCamera(m_Ctx, aspect, step);
     }
 
     void Editor::BuildGame()
@@ -764,10 +764,11 @@ namespace DXEngine
         SetUiEnabled(true);
     }
 
-    void Editor::Update(float deltaSeconds)
+    void Editor::Update(float realSeconds)
     {
+        m_Loop.BeginFrame(realSeconds);
         if (!IsPlaying() || !m_Game || !m_Ctx.scene) return;
-        const GameLoop::Outcome outcome = m_Loop.Play(*m_Ctx.scene, *m_Game, GameHost(), deltaSeconds);
+        const GameLoop::Outcome outcome = m_Loop.Play(*m_Ctx.scene, *m_Game, GameHost());
         if (outcome == GameLoop::Outcome::GoesOn) return;
         if (outcome == GameLoop::Outcome::Quit)
         {
@@ -783,23 +784,23 @@ namespace DXEngine
         Notify("Play stopped: " + why);
     }
 
-    void Editor::Advance(float deltaSeconds)
+    void Editor::Advance()
     {
         if (!m_Ctx.scene) return;
         m_Loop.World().SetShapingGround(m_Ctx.Modes().ShapingGround());         // (rocks, plants and water wait while a brush reshapes the ground)
-        m_Loop.Advance(*m_Ctx.scene, GameHost(), deltaSeconds);
+        m_Loop.Advance(*m_Ctx.scene, GameHost());
     }
 
-    void Editor::Show(const std::shared_ptr<Camera>& camera, float deltaSeconds)
+    void Editor::Show(const std::shared_ptr<Camera>& camera)
     {
         if (SoundEngine::Exists()) SoundEngine::Get().Mixer().SetVolume(m_Ctx.soundMuted ? 0.0f : m_Ctx.soundVolume);
         if (IsPlaying() && m_Ctx.scene && camera)
         {
             m_Ctx.sounds.mix = m_Volumes.Of(ProjectRoot());
-            m_Loop.Show(*m_Ctx.scene, GameHost(), *camera, deltaSeconds);
+            m_Loop.Show(*m_Ctx.scene, GameHost(), *camera);
             return;
         }
-        m_Ctx.sounds.Idle(deltaSeconds);
+        m_Ctx.sounds.Idle(m_Loop.Clock().Real());
         if (m_Ctx.scene && Renderer::HasInstance()) m_Ctx.screenRects.Show(m_Ctx, Renderer::Get().GetMainView(), m_Viewport.TargetSize());
     }
 

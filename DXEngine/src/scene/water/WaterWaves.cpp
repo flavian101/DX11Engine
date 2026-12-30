@@ -5,13 +5,11 @@
 #include "scene/water/WaterBed.h"
 #include "scene/water/WaterQuery.h"
 #include "scene/water/WaterWavesComponent.h"
-#include <cmath>
 
 namespace DXEngine
 {
-    void WaterWaves::Update(Scene& scene, double seconds)
+    void WaterWaves::Update(Scene& scene, double now)
     {
-        if (std::isfinite(seconds) && seconds > 0.0) m_Clock += seconds;
         auto waters = scene.Registry().view<WaterWavesComponent>();
         if (waters.begin() == waters.end()) { m_Kept.clear(); return; }
 
@@ -41,8 +39,8 @@ namespace DXEngine
                 rt.waves = WaveSet(component.settings);
                 rt.made = component.settings;
             }
-            rt.time = m_Clock;
-            rt.now = rt.waves.At(m_Clock);
+            rt.time = now;
+            rt.now = rt.waves.At(now);
         }
         m_Kept = std::move(kept);
     }

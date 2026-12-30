@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "PhysicsWorld.h"
 #include "JoltCommon.h"
+#include "core/GameClock.h"
 #include "core/Log.h"
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -41,7 +42,7 @@ namespace DXEngine
         constexpr float kFootingAhead = 0.15f;       // metres: and only when there is something to stand on so far ahead
         constexpr float kStepNoticed = 0.02f;        // metres: a jump in height no larger is just uneven ground
         constexpr float kSinks = 0.005f;             // metres: how far things at rest may be in each other (it keeps them from trembling)
-        constexpr float kLongest = 0.1f;             // seconds: a longer frame counts as this
+        constexpr float kLongest = GameClock::kLongestStep;
         constexpr JPH::uint kManyMoving = 48;        // bodies in motion: from here on workers help with a step
         constexpr float kBottomless = -10000.0f;     // metres: what falls past this is let be
         constexpr float kPastEdge = 0.03f;           // metres: how far past the edge of a step its top is looked for
@@ -568,6 +569,7 @@ namespace DXEngine
                 under = JPH::Vec3(now.position + now.rotation * spot - c.GetPosition()) / seconds;
             }
         const JPH::Vec3 walk(move.walk.x, 0.0f, move.walk.z);
+        const float pull = 0.5f * std::max(move.gravity, 0.0f) * seconds;    // what gravity takes in half of the frame
         JPH::Vec3 speed;
         if (stood && !jumps)
         {
@@ -582,8 +584,8 @@ namespace DXEngine
         {
             if (jumps) w.verticalSpeed = move.jumpSpeed + std::max(under.GetY(), 0.0f);
             if (jumps && stood) w.carried = JPH::Vec3(under.GetX(), 0.0f, under.GetZ());
-            w.verticalSpeed -= std::max(move.gravity, 0.0f) * seconds;
-            speed = walk + w.carried + JPH::Vec3(0, w.verticalSpeed, 0);
+            // on by the speed in the middle of the frame, so it jumps as high and falls as long at any frame rate
+            speed = walk + w.carried + JPH::Vec3(0, w.verticalSpeed - pull, 0);
         }
         c.SetLinearVelocity(speed);
 
@@ -651,9 +653,9 @@ namespace DXEngine
         else
         {
             // a ceiling, or a slope too steep to stand on, took some of the speed
-            const float real = rose / seconds;
+            const float real = rose / seconds, meant = w.verticalSpeed - pull;
             if (stood && !jumps) w.verticalSpeed = 0.0f;                 // walked off an edge
-            else w.verticalSpeed = w.verticalSpeed > 0.0f ? std::clamp(real, 0.0f, w.verticalSpeed) : std::clamp(real, w.verticalSpeed, 0.0f);
+            else w.verticalSpeed = std::clamp(real, std::min(meant, 0.0f), std::max(meant, 0.0f)) - pull;
 
             const JPH::RVec3 at = c.GetPosition();
             PhysicsHit hit;
