@@ -227,7 +227,10 @@ assets.
 * **Loading** is all or nothing for the FILE (malformed text, another format, a version newer than the build: nothing changes, and the
   error says `line:column: why`) and best effort for the CONTENT: what names a file that is not there is KEPT and written again (see "What is
   missing is kept"), any other attachment that cannot be resolved is dropped, the entity stays, and a warning says what and where; bad ids get new ones, a missing or cyclic parent leaves a root, wrong-shaped numbers keep the default.
-  Unknown keys are ignored, so an older build reads a newer file as far as it understands it.
+  A component that the build does not have (a newer engine's, or a game's own in the editor) is kept as it was written (`IsUnknownComponent`: any key of
+  an entity that no registered type and not the serializer itself reads), said in `LoadResult::missing`, shown in the Inspector and written again.
+  A duplicate and a prefab take it along; ids of other entities inside it are not redirected by Duplicate, and a linked copy keeps its own. Other
+  unknown keys (inside a component that is known, or beside `"entities"`) are ignored, so an older build reads a newer file as far as it understands it.
 * Bridge contract: naming returns "" for "no name a file can use" (a mesh or texture is then left out with a warning; a material is
   written inline); resolving returns null for "could not load". The serializer asks once per distinct name per load and shares the
   result.
@@ -674,7 +677,7 @@ needs the one before it):
   * *Events* (`AnimationEventsComponent`, `scene/animation/AnimationEvents.h`): something at a moment of a clip, a footstep or a hit. By itself it can give
     off particles, fire a signal of Animation states or play keyframes (`game/AnimationEventsSystem`); a game's code asks
     `AnimationEvents::Happened(events, "Footstep")`. To whom: an entity by name, or *its own* (on the model, below it, or on its character), so a copy of a
-    character uses its own dust. It is done in the frame after; the editor shows events as they happen and does nothing, except with *Try it*.
+    character uses its own dust; one by name that is duplicated along is followed to its copy (`Triggers::Copied`). It is done in the frame after; the editor shows events as they happen and does nothing, except with *Try it*.
   * *Who is heard*: of clips that are blended into one state only the one that is seen most, of two states only the new one. So a walk that turns into
     a run steps with one pair of feet, not two. A state that is left at its end still says what was left; one that is interrupted does not.
   * *Root motion* (`RootMotionComponent`, `scene/animation/RootMotion.h`): a clip that goes somewhere takes its entity along while the game runs, a character

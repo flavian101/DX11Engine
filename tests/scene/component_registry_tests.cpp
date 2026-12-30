@@ -10,6 +10,9 @@
 #include "scene/water/WaterWavesComponent.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "resources/material/Material.h"
+#include "scene/SceneSnapshot.h"
+#include "scene/UnloadedAssets.h"
+#include "serialization/Json.h"
 #include <cstdio>
 #include <set>
 #include <stdexcept>
@@ -222,6 +225,68 @@ static void TestARegisteredComponentRoundTrips()
     CHECK(copy.Has<ProbeComponent>() && copy.Get<ProbeComponent>().strength == 4.5f);
 }
 
+// A component this build does not have (a newer engine's, or a game's own that the editor does not register) is not lost by opening and saving.
+struct LaterComponent { float strength = 0.0f; };
+
+static void TestAnUnknownComponentIsKept()
+{
+    const char* text = R"({ "format": "dxengine.scene", "version": 2, "entities": [
+        { "id": "00000000000000a1", "name": "Guard", "rotator": { "degreesPerSecond": 90 },
+          "later": { "strength": 2.5, "picture": "assets/badge.png", "of": "00000000000000a2", "list": [ { "a": null }, [ 1, true ] ] }, "mood": 5 },
+        { "id": "00000000000000a2", "name": "Post", "parent": "00000000000000a1" } ] })";
+    const Json::Value wrote = Json::Parse(text).value["entities"].At(0);
+    const auto entry = [](const std::string& saved, const std::string& name)
+    {
+        const Json::Value entities = Json::Parse(saved).value["entities"];
+        for (size_t i = 0; i < entities.Size(); ++i) if (entities.At(i)["name"].AsString() == name) return entities.At(i);
+        return Json::Value();
+    };
+    NullBridge bridge;
+    Scene scene;
+    const SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, scene, bridge);
+    CHECK(loaded.ok && loaded.warnings.empty());                                // nothing is lost by saving
+    CHECK(loaded.missing.size() == 2 && Contains(loaded.missing, "'later'") && Contains(loaded.missing, "'mood'") && Contains(loaded.missing, "'Guard'"));
+    Entity guard = scene.FindByName("Guard");
+    CHECK(guard.Has<RotatorComponent>() && guard.Has<UnloadedComponent>());
+    CHECK(!scene.FindByName("Post").Has<UnloadedComponent>());                  // what the serializer reads itself is no component
+    CHECK(UnloadedAssets::In(scene).empty());                                   // no file is missing: there is nothing to look for
+
+    // saved, and saved again after opening that
+    const SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge);
+    CHECK(saved.warnings.empty());
+    CHECK(entry(saved.text, "Guard")["later"].SameAs(wrote["later"]) && entry(saved.text, "Guard")["mood"].SameAs(wrote["mood"]));
+    Scene again;
+    CHECK(SceneSerializer::Load(saved.text, again, bridge).ok && SceneSerializer::Save(again, bridge).text == saved.text);
+
+    // an undo step has it, and a duplicate
+    SceneSnapshot step;
+    CHECK(step.Take(scene, bridge).ok);
+    guard.Remove<UnloadedComponent>();                                          // (what the Inspector's Remove does)
+    CHECK(!entry(SceneSerializer::Save(scene, bridge).text, "Guard").Has("later"));
+    CHECK(step.Restore(scene, bridge).ok);
+    CHECK(SceneSerializer::Save(scene, bridge).text == saved.text);
+    guard = scene.FindByName("Guard");
+    Entity copy = scene.CreateEntity("Copy");
+    ComponentRegistry::Get().CopyComponents(scene, guard.Id(), scene, copy.Id());
+    CHECK(entry(SceneSerializer::Save(scene, bridge).text, "Copy")["later"].SameAs(wrote["later"]));
+
+    // the build that has the component makes it of what was kept
+    ComponentType& t = ComponentRegistry::Get().Register<LaterComponent>("Later", "later");
+    t.save = [](ComponentSaveContext&, Entity e, Json::Value& out)
+    {
+        Json::Value o = Json::Value::MakeObject();
+        o.Set("strength", e.Get<LaterComponent>().strength);
+        out.Set("later", std::move(o));
+    };
+    t.load = [](ComponentLoadContext&, Entity e, const Json::Value& in)
+    { if (in["later"].IsObject()) e.Add<LaterComponent>(LaterComponent{ in["later"]["strength"].AsFloat() }); };
+    Scene there;
+    const SceneSerializer::LoadResult known = SceneSerializer::Load(saved.text, there, bridge);
+    CHECK(known.ok && known.missing.size() == 1);                               // only the mood is still unknown
+    guard = there.FindByName("Guard");
+    CHECK(guard.Has<LaterComponent>() && guard.Get<LaterComponent>().strength == 2.5f);
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -232,6 +297,7 @@ int main()
         { "copying follows each type's rule",           TestCopyFollowsEachTypesRule },
         { "an unregistered component is named",         TestUnregisteredComponentIsNamedWhenSaving },
         { "a registered component round trips",         TestARegisteredComponentRoundTrips },
+        { "an unknown component is kept",               TestAnUnknownComponentIsKept },
     };
     for (const Test& t : tests)
     {

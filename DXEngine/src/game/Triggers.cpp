@@ -7,6 +7,7 @@
 #include "physics/TriggerComponent.h"
 #include "scene/Components.h"
 #include "scene/SceneDoorComponent.h"
+#include "scene/animation/AnimationEvents.h"
 #include "scene/animation/AnimationStates.h"
 #include "scene/keyframes/KeyframesComponent.h"
 #include "ui/ScreenComponents.h"
@@ -169,6 +170,8 @@ namespace DXEngine
             if (ScreenButtonComponent* b = one.TryGet<ScreenButtonComponent>()) follow(b->menu);
             if (AnimationStatesComponent* a = one.TryGet<AnimationStatesComponent>())
                 for (AnimationValue& v : a->values) follow(v.trigger);
+            if (AnimationEventsComponent* a = one.TryGet<AnimationEventsComponent>())
+                for (AnimationEvent& happens : a->events) follow(happens.target);
         }
     }
 }

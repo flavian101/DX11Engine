@@ -72,6 +72,12 @@ namespace DXEngine
         return !type || !type->has(scene, entity.Id());
     }
 
+    bool IsUnknownComponent(const std::string& key)
+    {
+        for (const char* own : { "id", "name", "parent", "children", "prefab", "foliage", "riverBeds" }) if (key == own) return false;
+        return !ComponentRegistry::Get().FindByKey(key);
+    }
+
     void CopyUnloaded(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
     {
         UnloadedComponent unloaded = fromScene.Registry().get<UnloadedComponent>(from);

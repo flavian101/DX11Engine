@@ -13,7 +13,8 @@ namespace DXEngine
 {
     namespace
     {
-        // What the entity should have and has not, because a file is missing (UnloadedComponent): which, and where the file is now.
+        // What the entity should have and has not, because a file is missing (UnloadedComponent): which, and where the file is now. And the
+        // components that this build does not have.
         class UnloadedEditor : public IComponentEditor
         {
         public:
@@ -38,6 +39,12 @@ namespace DXEngine
                     const SceneAsset* known = ctx.sceneAssets.Find(file.stored);
                     const bool there = known && !known->missing;
                     ImGui::PushID(static_cast<int>(i));
+                    if (file.unknown)
+                    {
+                        ImGui::TextColored(c.warning, "%s: this editor has no such component. It is a newer version's, or a game's own.", file.what.c_str());
+                        ImGui::PopID();
+                        continue;
+                    }
                     if (file.stored.empty())
                     {
                         ImGui::TextColored(c.danger, "What it is below is part of a prefab that is missing: find the prefab.");
@@ -57,12 +64,12 @@ namespace DXEngine
                     ImGui::PopID();
                     ImGui::Spacing();
                 }
-                ImGui::TextColored(c.textDim, "The scene keeps all of its settings until the file is found. Removing this forgets them.");
+                ImGui::TextColored(c.textDim, "The scene keeps all of these settings until they can be loaded. Removing this forgets them.");
                 ImGui::PopTextWrapPos();
             }
 
         private:
-            struct File { std::string what, stored; bool ground = false, lacks = false; };       // stored "": the parent it waits for
+            struct File { std::string what, stored; bool ground = false, lacks = false, unknown = false; };       // stored "": the parent it waits for, or a component that is unknown here
 
             void Read(Entity e)
             {
@@ -78,6 +85,7 @@ namespace DXEngine
                 {
                     const UnloadedComponent::Part& part = *which;
                     if (part.key == "parent") { m_Files.push_back({}); continue; }
+                    if (IsUnknownComponent(part.key)) { m_Files.push_back({ part.key, {}, false, false, true }); continue; }
                     if (part.key == "foliage")                   // (an older terrain's plants: the files that describe them)
                     {
                         if (!unloaded.Find("terrain"))

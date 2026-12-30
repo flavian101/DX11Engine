@@ -851,6 +851,34 @@ static void TestMany()
     CHECK(ms(t0, t1) < 20000.0 && ms(t1, t2) < 20000.0);
 }
 
+// A component that this build does not have goes along with a prefab, into its copies and back into the files.
+static void TestAComponentThatIsUnknown()
+{
+    const auto has = [](Entity e, const char* text)
+    {
+        const UnloadedComponent* kept = e.IsValid() ? e.TryGet<UnloadedComponent>() : nullptr;
+        const UnloadedComponent::Part* part = kept ? kept->Find("guard") : nullptr;
+        return part && Json::Parse(part->text).value.SameAs(Json::Parse(text).value);
+    };
+    ProjectBridge bridge;
+    Scene scene;
+    const auto r = SceneSerializer::Load(R"({ "format": "dxengine.scene", "version": 2, "entities": [
+        { "id": "00000000000000a1", "name": "Hut" },
+        { "id": "00000000000000a2", "name": "Man", "parent": "00000000000000a1", "guard": { "sees": 12, "calls": "Halt" } } ] })", scene, bridge);
+    CHECK(r.ok && r.warnings.empty());
+    CHECK(Prefabs::Make(scene, scene.FindByName("Hut"), kLamp, bridge).ok && bridge.files[kLamp].find("\"guard\"") != std::string::npos);
+    Entity second = Prefabs::Place(scene, kLamp, bridge);
+    CHECK(second.IsValid());
+    if (!second.IsValid()) return;
+    CHECK(has(Below(scene, second, "Man"), R"({ "sees": 12, "calls": "Halt" })"));
+    CHECK(Prefabs::Changes(scene, second, bridge).empty() && SaveText(scene, bridge).find("\"guard\"") == std::string::npos);     // the prefab says it
+    Scene loaded;
+    RoundTrip(scene, bridge, loaded);
+    size_t men = 0;
+    for (Entity copy : Prefabs::Copies(loaded, kLamp)) men += has(Below(loaded, copy, "Man"), R"({ "sees": 12, "calls": "Halt" })");
+    CHECK(men == 2);
+}
+
 static void TestDiff()
 {
     using Json::Value;
@@ -879,7 +907,7 @@ int main(int argc, char** argv)
     }
     const struct { const char* name; void (*run)(); } tests[] = {
         { "Diff", TestDiff }, { "MakeAndPlace", TestMakeAndPlace }, { "OwnChanges", TestOwnChanges }, { "Update", TestUpdate }, { "Revert", TestRevert },
-        { "Many", TestMany }, { "Nested", TestNested }, { "References", TestReferences }, { "Missing", TestMissing }, { "NothingIsLostWhileOneIsAway", TestNothingIsLostWhileOneIsAway }, { "DuplicateOfAMissingOne", TestDuplicateOfAMissingOne }, { "TwoDeepWhileOneIsAway", TestTwoDeepWhileOneIsAway }, { "AnyEditsWithAnyAway", TestAnyEditsWithAnyAway }, { "MaterialsAndDetach", TestMaterialsAndDetach } };
+        { "Many", TestMany }, { "Nested", TestNested }, { "References", TestReferences }, { "Missing", TestMissing }, { "NothingIsLostWhileOneIsAway", TestNothingIsLostWhileOneIsAway }, { "DuplicateOfAMissingOne", TestDuplicateOfAMissingOne }, { "TwoDeepWhileOneIsAway", TestTwoDeepWhileOneIsAway }, { "AnyEditsWithAnyAway", TestAnyEditsWithAnyAway }, { "MaterialsAndDetach", TestMaterialsAndDetach }, { "AComponentThatIsUnknown", TestAComponentThatIsUnknown } };
     for (const auto& test : tests)
     {
         const int before = g_failed;

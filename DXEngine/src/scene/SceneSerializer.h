@@ -167,7 +167,7 @@ namespace DXEngine
             bool ok = false;
             std::string error;                     // why nothing was loaded ("line:column: ..." for malformed text)
             std::vector<std::string> warnings;     // what was dropped or repaired while loading: saving the scene would lose it
-            std::vector<std::string> missing;      // what could not be loaded and is kept (UnloadedComponent): saving loses nothing
+            std::vector<std::string> missing;      // what could not be loaded, or is unknown here, and is kept (UnloadedComponent): saving loses nothing
             size_t entities = 0;
         };
 

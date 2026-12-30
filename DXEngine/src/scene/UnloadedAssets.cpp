@@ -53,6 +53,7 @@ namespace DXEngine::UnloadedAssets
             for (const UnloadedComponent::Part& part : unloaded.parts)
             {
                 if (!IsStillMeant(scene.Wrap(e), part)) continue;
+                if (IsUnknownComponent(part.key)) continue;          // (no file brings it back, only a build that has it)
                 if (part.key != "foliage") { add(part.files, part.lacks, 1); continue; }
                 // an older terrain's plants wait for the ground, or for the files that describe them
                 if (unloaded.Find("terrain")) continue;

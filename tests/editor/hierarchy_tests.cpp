@@ -14,6 +14,8 @@
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "scene/EditorFlags.h"
+#include "scene/LinkedCopies.h"
+#include "scene/animation/AnimationEvents.h"
 #include "scene/Ray.h"
 #include "scene/SceneFactory.h"
 #include "scene/ScenePicking.h"
@@ -178,6 +180,38 @@ static void TestDuplicate()
     (void)k2;
     SceneEditing::Duplicate(scene, k1);
     CHECK(Names(scene.GetChildren(a)) == Strings({ "k1", "k1 (Copy)", "k2" }));
+}
+
+// A copied animation event is about the copy of what it was about, when that was copied along; anything else stays what it was.
+static void TestDuplicateAnimationEvents()
+{
+    for (const bool linked : { false, true })
+    {
+        Scene scene;
+        Entity rider = scene.CreateEntity("rider"), dust = scene.CreateEntity("dust", rider), bell = scene.CreateEntity("bell");
+        std::vector<AnimationEvent>& events = rider.Add<AnimationEventsComponent>().events;
+        events.resize(3);
+        events[0].does = AnimationEventDoes::Particles; events[0].target = scene.GetUuid(dust);
+        events[1].does = AnimationEventDoes::Sound;     events[1].target = scene.GetUuid(bell);
+        events[2].does = AnimationEventDoes::Particles;                             // its own, whichever that is
+        const auto targets = [&](Entity e) { std::vector<Uuid> t; for (const AnimationEvent& a : e.Get<AnimationEventsComponent>().events) t.push_back(a.target); return t; };
+        const std::vector<Uuid> before = targets(rider);
+
+        Entity copy = linked ? SceneEditing::DuplicateLinked(scene, rider) : SceneEditing::Duplicate(scene, rider);
+        CHECK(copy.IsValid() && scene.GetChildren(copy).size() == 1);
+        const std::vector<Uuid> want = { scene.GetUuid(scene.GetChildren(copy)[0]), scene.GetUuid(bell), Uuid() };
+        CHECK(targets(copy) == want && targets(rider) == before);
+        if (linked)                                                                 // an edit of one reaches the other, but not whom it is about
+        {
+            rider.Get<AnimationEventsComponent>().events[0].amount = 77;
+            LinkedCopies::Sync(scene, rider);
+            CHECK(copy.Get<AnimationEventsComponent>().events[0].amount == 77 && targets(copy) == want && targets(rider) == before);
+        }
+
+        // selected together, not one below the other
+        const std::vector<Entity> both = linked ? SceneEditing::DuplicateLinkedEntities(scene, { rider, bell }) : SceneEditing::DuplicateEntities(scene, { rider, bell });
+        CHECK(both.size() == 2 && targets(both[0])[1] == scene.GetUuid(both[1]));
+    }
 }
 
 static void TestEditorFlags()
@@ -370,6 +404,7 @@ int main()
         { "the order saved and loaded",                        TestOrderSavedAndLoaded },
         { "a drop: MoveEntities (group, before, cycle)",       TestMoveEntities },
         { "duplicate: next to it, every component",            TestDuplicate },
+        { "duplicate: whom animation events are about",        TestDuplicateAnimationEvents },
         { "editor flags: inherited, cleared, saved",           TestEditorFlags },
         { "picking skips hidden, a click skips locked",        TestPickingSkipsHiddenAndLocked },
         { "an editor view leaves hidden meshes, lights out",   TestEditorViewLeavesHiddenOut },

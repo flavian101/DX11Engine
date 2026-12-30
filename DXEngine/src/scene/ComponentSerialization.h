@@ -147,6 +147,9 @@ namespace DXEngine
     void KeepUnloaded(ComponentLoadContext& ctx, Entity entity, const char* key, const Json::Value& entry, bool lacks = false);
     // Whether a part still says something: not once the entity has that component (or a parent) after all.
     bool IsStillMeant(Entity entity, const UnloadedComponent::Part& part);
+    // Whether this key of an entity in a file is a component that this build does not have: a newer engine's, or one a game registers and the
+    // editor does not. (Not what the serializer itself reads there: the id, the name, the parent ...)
+    bool IsUnknownComponent(const std::string& key);
     // A copy's parts are edited apart from the original's: the materials in them are other ones from now on. 'to' is the copy.
     void CopyUnloaded(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to);
 

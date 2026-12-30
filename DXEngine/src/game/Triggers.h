@@ -34,7 +34,7 @@ namespace DXEngine
         bool Occupied(Scene& scene, Uuid trigger);
 
         // Entities were duplicated: every original with its copy. A copied Mover (or Keyframes, Scene door, or animation value) that waited for a Trigger which was copied
-        // along waits for the copy; a copied button opens the copied menu.
+        // along waits for the copy; a copied button opens the copied menu, and a copied animation event is about the copy of what it was about.
         void Copied(Scene& scene, const std::vector<std::pair<Entity, Entity>>& pairs);
     }
 }

@@ -308,6 +308,7 @@ namespace DXEngine
     // What an entity should have and has not, because a file is not there: a mesh renderer or an animator whose model is missing, a terrain
     // without its ground. Each as the scene file has it. Saving writes it again, so a scene opened while a file was away loses nothing, and
     // loading that text once the file is there makes the component. The entity having the component after all counts, not what is here.
+    // A component that this build does not have (IsUnknownComponent) is kept the same way, for the build that has it.
     // ------------------------------------------------------------------
     struct UnloadedComponent
     {

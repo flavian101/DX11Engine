@@ -277,7 +277,7 @@ namespace DXEngine
                     else if (type.has(scene, e.Id())) type.save(ctx, e, o);
                     else if (const UnloadedComponent::Part* part = unloaded ? unloaded->Find(type.key) : nullptr)
                         o.Set(type.key, Json::Parse(part->text).value);          // (it could not be made: what the file said stays)
-                if (unloaded)                                                    // what is no component's: the parent it waits for, older foliage
+                if (unloaded)                                                    // what is no component's here: the parent it waits for, older foliage, a component this build does not have
                     for (const UnloadedComponent::Part& part : unloaded->parts)
                         if (!types.FindByKey(part.key) && IsStillMeant(e, part)) o.Set(part.key, Json::Parse(part.text).value);
                 for (const std::string& unknown : types.Unregistered(scene, e.Id()))
@@ -524,6 +524,14 @@ namespace DXEngine
                 for (const ComponentType& type : types.All())
                     if (type.afterLoad) type.afterLoad(ctx, e, j);
                 if (j["riverBeds"].IsArray()) KeepUnloaded(ctx, e, "riverBeds", j["riverBeds"]);
+
+                // ---- a component this build does not have stays as it was written: saving does not take it from the build that has it
+                for (const std::string& key : j.Keys())
+                    if (IsUnknownComponent(key))
+                    {
+                        ctx.Missing(who + ": this build has no component '" + key + "', it is kept as it is");
+                        KeepUnloaded(ctx, e, key.c_str(), j[key]);
+                    }
             }
         }
 
