@@ -5,9 +5,7 @@
 #include "EditorTheme.h"
 #include "PropertyGrid.h"
 #include "SceneEditing.h"
-#include "SoundCreation.h"
-#include "inspector/SoundField.h"
-#include "game/AnimationEventsSystem.h"
+#include "inspector/EventActionRows.h"
 #include "scene/AnimationSystem.h"
 #include "scene/Components.h"
 #include "scene/animation/AnimationEvents.h"
@@ -25,7 +23,6 @@ namespace DXEngine
     {
         constexpr float kFlash = 0.35f;                          // seconds a mark stays lit
         constexpr const char* kFootstep = "Footstep";
-        const char* kDoes[] = { "Nothing (for a game's code)", "Particles", "Fires a signal", "Plays keyframes", "Sound" };
 
         // Where the clip is right now, 0..1; below 0 when it does not play
         float PlaysAt(Entity animated, const std::string& clip)
@@ -52,18 +49,6 @@ namespace DXEngine
             if (const AnimationStatesComponent* s = animated.TryGet<AnimationStatesComponent>(); s && !s->states.empty())
                 return std::ranges::any_of(s->states, [&](const AnimationState& state) { return state.loop && std::ranges::any_of(state.clips, [&](const AnimationMotion& m) { return m.clip == clip; }); });
             return animated.Get<AnimatorComponent>().mode == PlaybackMode::Loop;
-        }
-
-        template<typename T>
-        void Targets(Scene& scene, Uuid& target, bool& changed)
-        {
-            for (const auto [id, component, name] : scene.Registry().view<T, NameComponent>().each())
-            {
-                const Uuid uuid = scene.GetUuid(scene.Wrap(id));
-                ImGui::PushID(static_cast<int>(static_cast<uint32_t>(id)));
-                if (ImGui::Selectable(name.name.empty() ? "(no name)" : name.name.c_str(), uuid == target)) { target = uuid; changed = true; }
-                ImGui::PopID();
-            }
         }
     }
 
@@ -137,7 +122,7 @@ namespace DXEngine
                 {
                     // instead of the ones there are, and doing what those did
                     AnimationEvent like;
-                    for (const AnimationEvent& e : events.events) if (e.name == kFootstep && (e.clip == m_Clip || like.does == AnimationEventDoes::Nothing)) like = e;
+                    for (const AnimationEvent& e : events.events) if (e.name == kFootstep && (e.clip == m_Clip || like.does == EventDoes::Nothing)) like = e;
                     std::erase_if(events.events, [&](const AnimationEvent& e) { return e.clip == m_Clip && e.name == kFootstep; });
                     for (const float at : falls) { like.clip = m_Clip; like.name = kFootstep; like.at = at; events.events.push_back(like); }
                     m_Chosen = static_cast<int>(events.events.size() - falls.size());
@@ -252,7 +237,7 @@ namespace DXEngine
             for (const Flash& f : m_Flashes) if (f.event == i) lit = (std::max)(lit, f.left / kFlash);
             const ImVec2 c(xOf(e.at), middle);
             const float r = (i == m_Chosen ? 6.0f : 5.0f) * scale * (1.0f + 0.4f * lit);
-            const ImVec4 color = ImLerp(e.does == AnimationEventDoes::Nothing ? colors.kindMesh : e.does == AnimationEventDoes::Particles ? colors.kindParticles : e.does == AnimationEventDoes::Signal ? colors.kindTrigger : colors.kindSky,
+            const ImVec4 color = ImLerp(e.does == EventDoes::Nothing ? colors.kindMesh : e.does == EventDoes::Particles ? colors.kindParticles : e.does == EventDoes::Signal ? colors.kindTrigger : colors.kindSky,
                                         ImVec4(1, 1, 1, 1), lit * 0.8f);
             list->AddNgonFilled(c, r, ImGui::GetColorU32(color), 4);
             if (i == m_Chosen || i == under) list->AddNgon(c, r + 1.5f * scale, ImGui::GetColorU32(ImGuiCol_Text), 4, 1.5f * scale);
@@ -287,7 +272,7 @@ namespace DXEngine
             else                 std::snprintf(text, sizeof text, "%.0f %%   %s", e.at * 100.0f, e.name.c_str());
             ImGui::PushID(i);
             if (ImGui::Selectable(text, i == m_Chosen)) m_Chosen = i;
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kDoes[static_cast<int>(e.does)]);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", EventActionRows::NameOf(e.does));
             ImGui::PopID();
         }
         ImGui::EndListBox();
@@ -320,90 +305,18 @@ namespace DXEngine
                 if (PropertyGrid::Slider("At", seconds, 0.0f, duration, "%.3f s")) e.at = std::clamp(seconds / duration, 0.0f, 1.0f);
                 if (ImGui::IsItemActive()) { run.lookClip = m_Clip; run.lookPart = e.at; }
             }
-            int does = static_cast<int>(e.does);
-            if (PropertyGrid::Combo("Does", does, kDoes, IM_ARRAYSIZE(kDoes))) { e.does = static_cast<AnimationEventDoes>(does); e.target = Uuid(); changed = true; }
-            if (e.does != AnimationEventDoes::Nothing)
-            {
-                const Entity named = e.target ? scene.FindByUuid(e.target) : Entity();
-                const Entity found = AnimationEventDoing::TargetOf(scene, animated, e);
-                const auto nameOf = [&](Entity x) { const NameComponent* n = x.IsValid() ? scene.Registry().try_get<NameComponent>(x.Id()) : nullptr; return n && !n->name.empty() ? n->name : std::string("(no name)"); };
-                const std::string text = e.target ? (named.IsValid() ? nameOf(named) : "(missing)") : found.IsValid() ? "Its own: " + nameOf(found) : "Its own: none";
-                PropertyGrid::Label("Whose", "Its own: the first there is on this model or below it, or on its character. A copy of the character then uses its own, too.");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::BeginCombo("##whose", text.c_str()))
-                {
-                    if (ImGui::Selectable("Its own", !e.target)) { e.target = Uuid(); changed = true; }
-                    if (e.does == AnimationEventDoes::Particles)      Targets<ParticleEmitterComponent>(scene, e.target, changed);
-                    else if (e.does == AnimationEventDoes::Signal)    Targets<AnimationStatesComponent>(scene, e.target, changed);
-                    else if (e.does == AnimationEventDoes::Sound)     Targets<SoundComponent>(scene, e.target, changed);
-                    else                                              Targets<KeyframesComponent>(scene, e.target, changed);
-                    ImGui::EndCombo();
-                }
-                if (e.does == AnimationEventDoes::Particles)
-                {
-                    float amount = static_cast<float>(e.amount);
-                    if (PropertyGrid::Float("How many", amount, 0.2f, 0.0f, static_cast<float>(AnimationEvent::kMostParticles), "%.0f")) e.amount = static_cast<int>(std::lround(amount));
-                }
-                if (e.does == AnimationEventDoes::Sound && found.IsValid()) SoundField::Files(ctx, scene.Registry().get<SoundComponent>(found.Id()));
-                if (e.does == AnimationEventDoes::Signal)
-                {
-                    PropertyGrid::Label("Signal");
-                    ImGui::SetNextItemWidth(-FLT_MIN);
-                    const AnimationStatesComponent* s = found.IsValid() ? scene.Registry().try_get<AnimationStatesComponent>(found.Id()) : nullptr;
-                    const auto isSignal = [](const AnimationValue& v) { return v.kind == AnimationValueKind::Signal; };
-                    const AnimationValue* v = s ? AnimationStates::FindValue(*s, e.signal) : nullptr;
-                    if (ImGui::BeginCombo("##signal", e.signal.empty() ? "Choose a signal" : v && isSignal(*v) ? e.signal.c_str() : (e.signal + " (missing)").c_str()))
-                    {
-                        if (s) for (const AnimationValue& x : s->values) if (isSignal(x) && ImGui::Selectable(x.name.c_str(), x.name == e.signal)) { e.signal = x.name; changed = true; }
-                        if (!s || std::ranges::none_of(s->values, isSignal)) ImGui::TextDisabled("There are no signals");
-                        ImGui::EndCombo();
-                    }
-                }
-            }
+            changed |= EventActionRows::Draw(ctx, animated, e);
             PropertyGrid::End();
         }
-        if (e.does != AnimationEventDoes::Nothing)
-        {
-            if (AnimationEventDoing::TargetOf(scene, animated, e).IsValid())
-            {
-                if (e.does == AnimationEventDoes::Particles || e.does == AnimationEventDoes::Signal)
-                {
-                    if (ImGui::Button("Try it")) AnimationEventDoing::Do(scene, animated, e);
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Now, here in the editor. By itself it happens only while the game runs.");
-                    PropertyGrid::SameLineIfFits("Remove it");
-                }
-            }
-            else if (e.does == AnimationEventDoes::Particles)
-            {
-                if (ImGui::Button("Give it dust"))
-                {
-                    SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Dust, animated);
-                    e.target = Uuid();
-                    changed = true;
-                }
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Puts a Particle emitter at its feet that gives off dust only when an event asks for it");
-                PropertyGrid::SameLineIfFits("Remove it");
-            }
-            else if (e.does == AnimationEventDoes::Sound)
-            {
-                if (ImGui::Button("Give it a sound"))
-                {
-                    SoundCreation::Create(scene, SoundCreation::Kind::WhenAsked, animated);
-                    e.target = Uuid();
-                    changed = true;
-                }
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Puts a Sound at its feet that is heard only when an event asks for it");
-                PropertyGrid::SameLineIfFits("Remove it");
-            }
-            else PropertyGrid::Note(e.does == AnimationEventDoes::Signal ? "There are no Animation states to fire it in." : "There are no Keyframes on it: choose whose.");
-        }
+        changed |= EventActionRows::Below(ctx, animated, e, { "Puts a Particle emitter at its feet that gives off dust only when an event asks for it",
+                                                              "Puts a Sound at its feet that is heard only when an event asks for it", "Footsteps" }, "Remove it");
         const bool remove = ImGui::Button("Remove it");
         if (!e.name.empty() && std::ranges::count_if(events.events, [&](const AnimationEvent& x) { return x.name == e.name; }) > 1)
         {
             // four hooves, one kind of dust
             if (ImGui::Button("All of this name do the same"))
             {
-                for (AnimationEvent& x : events.events) if (x.name == e.name) { x.does = e.does; x.target = e.target; x.signal = e.signal; x.amount = e.amount; }
+                for (AnimationEvent& x : events.events) if (x.name == e.name) static_cast<EventAction&>(x) = e;
                 changed = true;
             }
         }

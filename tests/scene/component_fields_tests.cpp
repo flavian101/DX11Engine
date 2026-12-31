@@ -457,7 +457,7 @@ static void TestWhatIsNamedIsFollowed(const std::vector<Kind>& kinds)
     states.values = { value, value };
     states.values[1].name = "Nearer"; states.values[1].trigger = Id(0x7a);
     AnimationEvent happens;
-    happens.clip = "Walk"; happens.name = "Step"; happens.does = AnimationEventDoes::Particles; happens.target = Id(0x7e);
+    happens.clip = "Walk"; happens.name = "Step"; happens.does = EventDoes::Particles; happens.target = Id(0x7e);
     add("events", 0x63).Add<AnimationEventsComponent>().events = { happens };
 
     // all of them once more, together with whom they name

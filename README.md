@@ -125,6 +125,8 @@ forgets them all).
 * **Who collides with whom:** **View > Physics layers** has a tick for every two layers. Add one there ("Barrier"), take its tick with *Things* away, and choose it as *Layer* in the Inspector of
   a wall's Collider: the player is stopped, a barrel rolls through. A Trigger's *Only* makes it notice some layers alone. Characters pass each other until
   *Characters* and *Characters* are ticked. It counts from the next Play.
+* **When something is struck:** **Contact Events** (Inspector > Add Component > Physics) on a barrel, a floor or a character: a thud, dust, a signal, keyframes. **Give it a sound** makes the Sound; choose its file.
+  *From* is how fast it has to be hit, *Full at* from where on it is as loud as it goes, and dust comes off where it was struck. While it plays the section says how hard the last blow was.
 * **Animations on keys:** select a character and open **View > Animation**. **Set up from its animations** makes standing, walking, running and jumping. For an attack, a wave, a block: **Play one on a key** (at the
   right when nothing is chosen, or a right click on the sheet), *once, when it is pressed* or *as long as it is held*, and choose the animation. That gives it a key, a value that waits for the key, a state and the ways
   there and back, all of which can be changed: the key in the opened value at the left. Press **Play** and try it.

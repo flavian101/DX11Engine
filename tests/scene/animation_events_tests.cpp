@@ -599,11 +599,11 @@ static void WhatEventsDo()
     AnimationStatesComponent& s = e.Add<AnimationStatesComponent>();
     AnimationStates::AddState(s, "Wave").clips = { { "wave" } };
     AnimationStates::AddValue(s, "Waved", AnimationValueKind::Signal).keep = 10.0f;
-    AnimationEvent puff = At("wave", 0.2f, "Puff"); puff.does = AnimationEventDoes::Particles; puff.amount = 7;
-    AnimationEvent there = At("wave", 0.4f, "There"); there.does = AnimationEventDoes::Particles; there.amount = 3; there.target = scene.GetUuid(other);
-    AnimationEvent tell = At("wave", 0.6f, "Tell"); tell.does = AnimationEventDoes::Signal; tell.signal = "Waved";
-    AnimationEvent open = At("wave", 0.6f, "Open"); open.does = AnimationEventDoes::Keyframes; open.target = scene.GetUuid(door);
-    AnimationEvent nobody = At("wave", 0.7f, "Nobody"); nobody.does = AnimationEventDoes::Particles; nobody.target = Uuid{ 12345 };
+    AnimationEvent puff = At("wave", 0.2f, "Puff"); puff.does = EventDoes::Particles; puff.amount = 7;
+    AnimationEvent there = At("wave", 0.4f, "There"); there.does = EventDoes::Particles; there.amount = 3; there.target = scene.GetUuid(other);
+    AnimationEvent tell = At("wave", 0.6f, "Tell"); tell.does = EventDoes::Signal; tell.signal = "Waved";
+    AnimationEvent open = At("wave", 0.6f, "Open"); open.does = EventDoes::Keyframes; open.target = scene.GetUuid(door);
+    AnimationEvent nobody = At("wave", 0.7f, "Nobody"); nobody.does = EventDoes::Particles; nobody.target = Uuid{ 12345 };
     e.Add<AnimationEventsComponent>().events = { puff, there, tell, open, nobody };
 
     const auto alive = [&](Entity x) { return ParticleSystem::AliveCount(x.Runtime<ParticleEmitterComponent>()); };
@@ -645,8 +645,8 @@ struct NoAssets : IAssetBridge
 static void Kept()
 {
     AnimationEventsComponent events;
-    AnimationEvent foot = At("Horse|Walk", 0.123f, "Hoof"); foot.does = AnimationEventDoes::Particles; foot.amount = 25; foot.target = Uuid{ 9 };
-    AnimationEvent tell = At("Horse|Walk", 1.0f, "Tell"); tell.does = AnimationEventDoes::Signal; tell.signal = "Go!";
+    AnimationEvent foot = At("Horse|Walk", 0.123f, "Hoof"); foot.does = EventDoes::Particles; foot.amount = 25; foot.target = Uuid{ 9 };
+    AnimationEvent tell = At("Horse|Walk", 1.0f, "Tell"); tell.does = EventDoes::Signal; tell.signal = "Go!";
     events.events = { foot, tell, At("Rest", 0.0f, "Only for code") };
     RootMotionComponent root; root.turn = false; root.bone = "Hips"; root.leaveOut = { "Horse|Walk" };
     std::vector<std::string> warnings;
@@ -660,7 +660,7 @@ static void Kept()
     CHECK(!r.turn && r.bone == "Hips" && r.leaveOut == root.leaveOut && RootMotionJson::Read(ctx, Json::Value::MakeObject()).turn);
     const Json::ParseResult wrong = Json::Parse(R"({ "events": [ 3, { "clip": "a", "at": 7, "does": "explode", "target": "x", "amount": 1e9 } ] })");
     const AnimationEventsComponent repaired = AnimationEventsJson::Read(ctx, wrong.value);
-    CHECK(repaired.events.size() == 1 && repaired.events[0].at == 1.0f && repaired.events[0].does == AnimationEventDoes::Nothing && repaired.events[0].amount == AnimationEvent::kMostParticles && warnings.size() >= 4);
+    CHECK(repaired.events.size() == 1 && repaired.events[0].at == 1.0f && repaired.events[0].does == EventDoes::Nothing && repaired.events[0].amount == AnimationEvent::kMostParticles && warnings.size() >= 4);
 
     // through a scene file, and copies
     Scene scene;

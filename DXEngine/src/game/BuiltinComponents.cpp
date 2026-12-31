@@ -25,6 +25,7 @@
 #include "resources/material/MaterialSlots.h"
 #include "scene/ColliderComponent.h"
 #include "physics/RigidBodyComponent.h"
+#include "physics/ContactEvents.h"
 #include "physics/TriggerComponent.h"
 #include "input/InputActionsJson.h"
 #include "scene/ReflectionProbeComponent.h"
@@ -402,15 +403,20 @@ namespace DXEngine
         }
 
         // the same events; what one that names somebody is about is each copy's own
-        void ShareAnimationEvents(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        template<class T>
+        void ShareEvents(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
         {
-            std::vector<AnimationEvent> own;
-            if (const AnimationEventsComponent* had = toScene.Registry().try_get<AnimationEventsComponent>(to)) own = had->events;
-            ComponentRegistry::ShareValue<AnimationEventsComponent>(fromScene, from, toScene, to);
-            std::vector<AnimationEvent>& events = toScene.Registry().get<AnimationEventsComponent>(to).events;
+            decltype(T::events) own;
+            if (const T* had = toScene.Registry().try_get<T>(to)) own = had->events;
+            ComponentRegistry::ShareValue<T>(fromScene, from, toScene, to);
+            auto& events = toScene.Registry().get<T>(to).events;
             if (own.size() == events.size())
                 for (size_t i = 0; i < own.size(); ++i) if (own[i].does == events[i].does) events[i].target = own[i].target;
         }
+
+        // whom its events name
+        template<class T>
+        void VisitEvents(Scene& s, entt::entity e, const EntityLinkVisitor& visit) { for (EventAction& happens : s.Registry().get<T>(e).events) visit({ happens.target }); }
 
         // one primary camera: a linked copy keeps whether it is the one
         void ShareCamera(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
@@ -1220,6 +1226,14 @@ namespace DXEngine
         DescribeCollider(registry);
         DescribeRigidBody(registry);
         DescribeTrigger(registry);
+
+        t = &registry.Register<ContactEventsComponent>("Contact events", "contactEvents");
+        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("contactEvents", ContactEventsJson::Write(e.Get<ContactEventsComponent>())); };
+        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
+        { if (j["contactEvents"].IsObject()) e.Add<ContactEventsComponent>(ContactEventsJson::Read(ctx, j["contactEvents"])); };
+        t->share = ShareEvents<ContactEventsComponent>;
+        t->entities = VisitEvents<ContactEventsComponent>;
+
         DescribeSceneDoor(registry);
         DescribeReflectionProbe(registry);
 
@@ -1282,9 +1296,8 @@ namespace DXEngine
         t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("animationEvents", AnimationEventsJson::Write(e.Get<AnimationEventsComponent>())); };
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["animationEvents"].IsObject()) e.Add<AnimationEventsComponent>(AnimationEventsJson::Read(ctx, j["animationEvents"])); };
-        t->share = ShareAnimationEvents;
-        t->entities = [](Scene& s, entt::entity e, const EntityLinkVisitor& visit)
-        { for (AnimationEvent& happens : s.Registry().get<AnimationEventsComponent>(e).events) visit({ happens.target }); };
+        t->share = ShareEvents<AnimationEventsComponent>;
+        t->entities = VisitEvents<AnimationEventsComponent>;
 
         t = &registry.Register<RootMotionComponent>("Root motion", "rootMotion");
         t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("rootMotion", RootMotionJson::Write(e.Get<RootMotionComponent>())); };

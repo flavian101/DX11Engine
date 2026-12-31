@@ -273,6 +273,8 @@ namespace DXEngine
         c.b = High(pair);
         c.userA = m_System.GetBodyInterfaceNoLock().GetUserData(JPH::BodyID(c.a));
         c.userB = m_System.GetBodyInterfaceNoLock().GetUserData(JPH::BodyID(c.b));
+        c.layerA = OurLayer(m_System.GetBodyInterfaceNoLock().GetObjectLayer(JPH::BodyID(c.a)));
+        c.layerB = OurLayer(m_System.GetBodyInterfaceNoLock().GetObjectLayer(JPH::BodyID(c.b)));
         if (blow) { c.point = FromJolt(blow->point); c.normal = FromJolt(blow->normal); c.speed = blow->speed; c.push = blow->push; }
         list.push_back(c);
     }

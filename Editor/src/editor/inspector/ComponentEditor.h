@@ -145,6 +145,7 @@ namespace DXEngine
     std::unique_ptr<IComponentEditor> MakeColliderEditor();
     std::unique_ptr<IComponentEditor> MakeRigidBodyEditor();
     std::unique_ptr<IComponentEditor> MakeTriggerEditor();
+    std::unique_ptr<IComponentEditor> MakeContactEventsEditor();
     std::unique_ptr<IComponentEditor> MakeSceneDoorEditor();
     std::vector<std::unique_ptr<IComponentEditor>> MakeScreenEditors();     // what a game shows over its picture: rect, text, image, button, menu
     std::vector<std::unique_ptr<IComponentEditor>> MakeSoundEditors();      // what is heard: sound, sound space

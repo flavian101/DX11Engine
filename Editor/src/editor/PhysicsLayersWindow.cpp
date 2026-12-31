@@ -3,6 +3,7 @@
 #include "EditorTheme.h"
 #include "PropertyGrid.h"
 #include "inspector/InputFields.h"
+#include "physics/ContactEvents.h"
 #include "physics/TriggerComponent.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
@@ -33,6 +34,7 @@ namespace DXEngine
         for (auto [e, c] : registry.view<ColliderComponent>().each()) n += c.layer == id;
         for (auto [e, c] : registry.view<CharacterControllerComponent>().each()) n += c.layer == id;
         for (auto [e, t] : registry.view<TriggerComponent>().each()) n += std::ranges::find(t.only, id) != t.only.end();
+        for (auto [e, c] : registry.view<ContactEventsComponent>().each()) n += std::ranges::any_of(c.events, [&](const ContactEvent& event) { return std::ranges::find(event.only, id) != event.only.end(); });
         for (auto [e, s] : registry.view<ScatterComponent>().each()) n += std::ranges::any_of(s.items, [&](const ScatterItem& item) { return item.layer == id; });
         return n;
     }

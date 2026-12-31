@@ -464,6 +464,7 @@ namespace DXEngine
             runtime.Add(MakeSpringArmSystem(physics));             // after the character: the arm follows where it went this frame
             runtime.Add(MakeTriggerSystem(physics));
             own.MoveInto(runtime, GameCode::AfterTriggers);        // they see who entered in this frame, and what follows sees what they did
+            runtime.Add(MakeContactEventsSystem(physics));         // what was struck in this frame; its dust and its sound are of this frame, too
             runtime.Add(MakeSceneDoorSystem());                    // who went into one this frame: the host's SceneChanger takes them there
             runtime.Add(MakeParticlesSystem(physics));             // who is where is known: what waits for them begins
             runtime.Add(MakeSoundsSystem(physics));                // what is behind a wall (SoundHost plays them)

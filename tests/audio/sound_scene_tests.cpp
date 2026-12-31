@@ -5,7 +5,7 @@
 #include "game/BuiltinComponents.h"
 #include "scene/ComponentFields.h"
 #include "camera/Camera.h"
-#include "game/AnimationEventsSystem.h"
+#include "game/EventActions.h"
 #include "scene/GameRuntime.h"
 #include "game/GameSystems.h"
 #include "game/SoundHost.h"
@@ -167,6 +167,39 @@ static void When()
     w.Seconds(0.1f);
     CHECK(w.Playing() == 4);
     w.Seconds(1);
+    CHECK(w.Playing() == 0);
+
+    // ---- as loud as it was asked for; of two in one frame the loudest; what is heard already stays as it is
+    const auto ask = [&](float loud, std::optional<DirectX::XMFLOAT3> at = {}) { e.Runtime<SoundComponent>().Ask(loud, at); };
+    s.files = { File("long.wav", 3.0f) };
+    w.engine.Library().Get(s.files[0]); w.engine.Library().Finish();
+    ask(1.0f); w.Step();
+    const float whole = w.Loud(e);
+    w.Seconds(3.5f);
+    for (const float loud : { 0.5f, 0.1f }) { ask(loud); w.Step(); CHECK(whole > 0.1f && Near(w.Loud(e), whole * loud, 0.001f)); w.Seconds(3.5f); }
+    ask(0.2f); ask(0.6f); ask(0.4f); w.Step();
+    CHECK(w.Playing() == 1 && Near(w.Loud(e), whole * 0.6f, 0.001f));
+    ask(0.3f); w.Step();
+    CHECK(w.Playing() == 2 && Near(w.Loud(e), whole * 0.6f, 0.001f));
+    w.Seconds(3.5f);
+    ask(0.0f); w.Step();
+    CHECK(w.Loud(e) == 0.0f);
+    w.Seconds(3.5f);
+
+    // ---- from where it was asked for, and it stays there; the next one is its own again
+    e.Get<TransformComponent>().position = { 500, 0, 0 };                                       // (out of hearing)
+    ask(1.0f, DirectX::XMFLOAT3{ 1, 0, 0 }); w.Step();
+    CHECK(Near(w.Loud(e), whole, 0.001f) && w.Peak(true) > 1.3f * w.Peak(false) && w.host.HeardCount() == 1);
+    ask(1.0f, DirectX::XMFLOAT3{ -500, 0, 0 }); w.Step();
+    CHECK(Near(w.Loud(e), whole, 0.001f) && w.host.HeardCount() == 1 && w.host.SilentCount() == 1);
+    w.Seconds(3.5f);
+    ask(1.0f); w.Step();
+    CHECK(w.Loud(e) == 0.0f && w.host.HeardCount() == 0);
+    w.Seconds(3.5f);
+    e.Get<TransformComponent>().position = { 0, 0, -1 };
+    ask(1.0f, DirectX::XMFLOAT3{ -500, 0, 0 }); w.Step();
+    CHECK(w.Loud(e) == 0.0f && w.host.HeardCount() == 0 && w.host.SilentCount() == 1);
+    w.Seconds(3.5f);
     CHECK(w.Playing() == 0);
 
     // ---- one of several: never the same twice in a row
@@ -404,12 +437,12 @@ static void WallsAndGames()
     w.scene.SetParent(feet, walker);
     feet.Get<SoundComponent>().plays = SoundPlays::WhenAsked;
     AnimationEvent step;
-    step.does = AnimationEventDoes::Sound;
-    CHECK(AnimationEventDoing::TargetOf(w.scene, walker, step) == feet && AnimationEventDoing::Do(w.scene, walker, step));
+    step.does = EventDoes::Sound;
+    CHECK(EventActions::TargetOf(w.scene, walker, step) == feet && EventActions::Do(w.scene, walker, step));
     w.Step();
     CHECK(w.host.LoudnessOf(feet.Id()) > 0.0f);
     step.target = Uuid{ 5 };
-    CHECK(!AnimationEventDoing::Do(w.scene, walker, step));
+    CHECK(!EventActions::Do(w.scene, walker, step));
     game.Stop(w.scene);
 
     // ---- a button that clicks

@@ -2,6 +2,7 @@
 #include "ParticleSim.h"
 #include "core/Uuid.h"
 #include <memory>
+#include <vector>
 
 namespace DXEngine
 {
@@ -25,11 +26,15 @@ namespace DXEngine
         bool settingsChanged  = false;
         bool restartRequested = false;
         int  emitRequested    = 0;
+        struct Elsewhere { int count; Particles::Float3 at, up; };
+        std::vector<Elsewhere> emitElsewhere;
 
         void MarkChanged() { settingsChanged = true; }
         void Restart()     { restartRequested = true; }
         // So many more at once, beside what it gives off by itself. An emitter with a rate of 0 and no bursts gives off only these.
         void Emit(int count) { if (count > 0) emitRequested += count; }
+        // The same from another place in the world, not from where the emitter is. up: where its own Y points there (a cone of dust stands on the wall that was hit).
+        void EmitAt(int count, const Particles::Float3& at, const Particles::Float3& up) { if (count > 0) emitElsewhere.push_back({ count, at, up }); }
     };
 
     struct ParticleEmitterComponent

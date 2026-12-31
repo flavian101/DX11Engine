@@ -77,7 +77,8 @@ namespace DXEngine
         state.last = which;
         if (p.file->GetState() == SoundFile::State::Failed) return true;
         p.name = s.files[which];
-        p.volume = 1.0f - Random(0.0f, std::clamp(s.volumeVaries, 0.0f, 1.0f));
+        p.volume = (1.0f - Random(0.0f, std::clamp(s.volumeVaries, 0.0f, 1.0f))) * state.loud;
+        p.at = state.asked;
         p.pitch = std::exp2(Random(-1.0f, 1.0f) * std::clamp(s.pitchVaries, 0.0f, 1.0f));
         p.gapless = s.Gapless();
         size_t going = 0;
@@ -107,7 +108,8 @@ namespace DXEngine
     // ---------------------------------------------------------------- when
     void SoundHost::When(Scene& scene, Entity entity, SoundComponent& s, State& state, float seconds)
     {
-        const bool asked = std::exchange(entity.Runtime<SoundComponent>().asked, 0) > 0;
+        SoundRuntime& rt = entity.Runtime<SoundComponent>();
+        const bool asked = std::exchange(rt.asked, 0) > 0;
         state.music = s.group == SoundGroup::Music && !s.inWorld && s.Gapless();
         if (!s.on)
         {
@@ -121,7 +123,11 @@ namespace DXEngine
         switch (s.plays)
         {
         case SoundPlays::FromTheStart: start = !state.begun; break;
-        case SoundPlays::WhenAsked:    start = asked; want = state.begun || asked; break;
+        case SoundPlays::WhenAsked:
+            start = asked;
+            want = state.begun || asked;
+            if (asked) { state.loud = std::clamp(rt.loud, 0.0f, 1.0f); state.asked = rt.at; }
+            break;
         case SoundPlays::InTrigger:
         {
             const Entity trigger = TriggerOf(scene, entity, s.trigger);
@@ -162,23 +168,21 @@ namespace DXEngine
     // ---------------------------------------------------------------- how loud, from where
     void SoundHost::Place(Entity entity, const SoundComponent& s, State& state, const SoundEar& ear, const SoundFrame& frame, float seconds)
     {
-        VoiceSettings v;
-        float gain = std::clamp(s.volume, 0.0f, SoundComponent::kLoudest) * mix.Of(s.group);
-        bool within = true, stillWithin = true;
-        if (!GoesOn(s.group)) gain *= 1.0f - std::clamp(frame.cover, 0.0f, 1.0f);
+        // What of it reaches the ear from one place, and through which ear
+        struct Heard { VoiceSettings v; float gain; bool within = true, stillWithin = true; };
+        const float full = std::clamp(s.volume, 0.0f, SoundComponent::kLoudest) * mix.Of(s.group) * (GoesOn(s.group) ? 1.0f : 1.0f - std::clamp(frame.cover, 0.0f, 1.0f));
         const bool world = s.inWorld && entity.Has<TransformComponent>();
-        const auto shutOut = [&](float& cutoff) { gain *= 1.0f - m_ShutOut; cutoff *= std::pow(0.05f, m_ShutOut); };
-        if (world)
+        const auto shutOut = [&](Heard& h, float& cutoff) { h.gain *= 1.0f - m_ShutOut; cutoff *= std::pow(0.05f, m_ShutOut); };
+        const auto from = [&](const XMFLOAT3& at)
         {
-            const XMFLOAT4X4& m = entity.Get<TransformComponent>().world;
-            const XMFLOAT3 at{ m._41, m._42, m._43 };
+            Heard h{ {}, full };
             const XMVECTOR way = XMLoadFloat3(&at) - XMLoadFloat3(&ear.at);
             const float distance = XMVectorGetX(XMVector3Length(way));
             const float nearest = std::max(s.nearest, 0.01f), farthest = std::max(s.farthest, nearest + 0.01f);
             const float part = std::clamp((distance - nearest) / (farthest - nearest), 0.0f, 1.0f);
-            within = distance < farthest;
-            stillWithin = distance < farthest * 1.05f;
-            if (distance > nearest) gain *= nearest / distance * (1.0f - part * part);
+            h.within = distance < farthest;
+            h.stillWithin = distance < farthest * 1.05f;
+            if (distance > nearest) h.gain *= nearest / distance * (1.0f - part * part);
 
             // ---- left or right: from the middle when it is all around, never quite gone from the other ear
             const XMVECTOR to = distance > 1.0e-4f ? way / distance : XMVectorZero();
@@ -186,8 +190,8 @@ namespace DXEngine
             const float side = XMVectorGetX(XMVector3Dot(XMLoadFloat3(&ear.right), to)) * close * 0.9f;
             const float angle = (std::clamp(side, -1.0f, 1.0f) + 1.0f) * XM_PIDIV4;
             const float left = std::cos(angle) * 0.6f, right = std::sin(angle) * 0.6f;                 // (of its left and its right together)
-            v.toLeft[0] = v.toLeft[1] = left;
-            v.toRight[0] = v.toRight[1] = right;
+            h.v.toLeft[0] = h.v.toLeft[1] = left;
+            h.v.toRight[0] = h.v.toRight[1] = right;
 
             // ---- duller: far away, behind the head, behind a wall, outside
             float cutoff = kOpen * std::pow(0.25f, part);
@@ -195,19 +199,28 @@ namespace DXEngine
             if (s.walls)
             {
                 const float behind = std::clamp(entity.Runtime<SoundComponent>().behind, 0.0f, 1.0f);
-                gain *= 1.0f - 0.45f * behind;
+                h.gain *= 1.0f - 0.45f * behind;
                 cutoff *= std::pow(0.06f, behind);
             }
-            if (m_ShutOut > 0.0f && m_SpaceHasShape && !Within(m_SpaceShape, m_IntoSpace, at)) shutOut(cutoff);
-            v.cutoff = cutoff < kOpen * 0.95f ? std::max(cutoff, 150.0f) : 0.0f;
-            v.echo = 0.6f + part;
+            if (m_ShutOut > 0.0f && m_SpaceHasShape && !Within(m_SpaceShape, m_IntoSpace, at)) shutOut(h, cutoff);
+            h.v.cutoff = cutoff < kOpen * 0.95f ? std::max(cutoff, 150.0f) : 0.0f;
+            h.v.echo = 0.6f + part;
+            return h;
+        };
+
+        Heard here{ {}, full };
+        if (world)
+        {
+            const XMFLOAT4X4& m = entity.Get<TransformComponent>().world;
+            const XMFLOAT3 at{ m._41, m._42, m._43 };
+            here = from(at);
 
             // ---- it comes or goes
             float doppler = 1.0f;
             if (s.doppler > 0.0f && state.known && m_EarKnown && seconds > 1.0e-4f)
             {
                 const float before = XMVectorGetX(XMVector3Length(XMLoadFloat3(&state.at) - XMLoadFloat3(&m_Ear)));
-                const float nearer = (before - distance) / seconds;
+                const float nearer = (before - XMVectorGetX(XMVector3Length(XMLoadFloat3(&at) - XMLoadFloat3(&ear.at)))) / seconds;
                 if (std::fabs(nearer) < 150.0f) doppler = std::pow(kSound / (kSound - nearer), s.doppler);    // (further than that it was put there)
             }
             if (seconds > 0.0f) state.pitch += (doppler - state.pitch) * (1.0f - std::exp(-seconds * 10.0f));
@@ -216,39 +229,41 @@ namespace DXEngine
         }
         else
         {
-            if (s.group == SoundGroup::Effects || s.group == SoundGroup::Voices) v.echo = 0.5f;
+            if (s.group == SoundGroup::Effects || s.group == SoundGroup::Voices) here.v.echo = 0.5f;
             if (s.group == SoundGroup::Ambience && m_ShutOut > 0.0f && m_SpaceHasShape)
             {
                 float cutoff = kOpen;
-                shutOut(cutoff);
-                v.cutoff = cutoff < kOpen * 0.95f ? std::max(cutoff, 150.0f) : 0.0f;
+                shutOut(here, cutoff);
+                here.v.cutoff = cutoff < kOpen * 0.95f ? std::max(cutoff, 150.0f) : 0.0f;
             }
             state.pitch = 1.0f;
         }
-        v.held = !GoesOn(s.group) && (frame.held || frame.game <= 0.0f);                  // (nor before a new scene is seen: it begins with the picture)
+        const bool held = !GoesOn(s.group) && (frame.held || frame.game <= 0.0f);                  // (nor before a new scene is seen: it begins with the picture)
 
         SoundMixer& mixer = Engine().Mixer();
-        const float base[4] = { v.toLeft[0], v.toLeft[1], v.toRight[0], v.toRight[1] };
         std::erase_if(state.playing, [&](Playing& p)
         {
             const double length = p.file->Format().Seconds();
-            v.pitch = std::clamp(p.pitch * s.pitch * state.pitch, 0.05f, 8.0f);
+            const bool own = world && p.at.has_value();                                                 // (where it struck, not where that went since)
+            const Heard h = own ? from(*p.at) : here;
+            VoiceSettings v = h.v;
+            v.held = held;
+            v.pitch = std::clamp(p.pitch * s.pitch * (own ? 1.0f : state.pitch), 0.05f, 8.0f);
             if (!p.fresh) p.time += static_cast<double>(seconds) * v.pitch;
             if (p.voice && !mixer.IsPlaying(p.voice)) return true;                                     // its end
             if (!p.voice && (p.stopping || (!p.gapless && length > 0.0 && p.time >= length))) return true;
 
-            const float loud = gain * p.volume;
-            v.toLeft[0] = base[0] * loud; v.toLeft[1] = base[1] * loud;
-            v.toRight[0] = base[2] * loud; v.toRight[1] = base[3] * loud;
-            p.loud = within ? loud : 0.0f;
+            const float loud = h.gain * p.volume;
+            for (float* side : { v.toLeft, v.toRight }) { side[0] *= loud; side[1] *= loud; }
+            p.loud = h.within ? loud : 0.0f;
             if (p.voice)
             {
-                if (stillWithin || p.stopping) { mixer.Set(p.voice, v); return false; }
+                if (h.stillWithin || p.stopping) { mixer.Set(p.voice, v); return false; }
                 mixer.Stop(p.voice, 0.2f);                                                              // out of hearing: only its time goes on
                 p.voice = 0;
                 return false;
             }
-            if (within && (!world || mixer.PlayingCount() + kKept < SoundMixer::kVoices))
+            if (h.within && (!world || mixer.PlayingCount() + kKept < SoundMixer::kVoices))
                 p.voice = mixer.Start(p.file, p.gapless, p.time, v, p.fresh || p.time < s.fadeIn ? s.fadeIn : 0.25f);
             p.fresh = false;
             return false;

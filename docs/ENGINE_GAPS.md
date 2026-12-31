@@ -117,7 +117,7 @@ Three facts decide what can be made without code today:
 | Ropes, hinges, hanging things, cloth | 2 | medium |
 | Birds, fish, butterflies in a flock | 2 | small |
 | Shadow limits and picture settings are not part of a scene or game | 2 | small |
-| Sound: steps that know the ground, blows of things that fall, a river along its course, who listens (sounds, music and echoes are done) | 2 | small |
+| Sound: steps that know the ground, scraping and rolling, a river along its course, who listens (sounds, music, echoes and blows are done) | 2 | small |
 | Text in the world, and things on the screen that follow an object or show a value of the game (text, pictures and menus on the screen are done) | 2 | small |
 | Pictures thrown by lights (cookies) | 1 | small |
 | Other languages | 1 | small |
@@ -141,7 +141,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 - **What is there:** A Mover, Keyframes or animation value waits for exactly ONE Trigger, 'is somebody in it' (sc/game/Triggers.cpp:139; Components.h MoverComponent::trigger; KeyframesComponent.h trigger). A Trigger starts Keyframes once and never again (sc/game/KeyframesSystem.cpp:27); only an Animation event or code plays them again. No counters, variables, delays or resets in a scene. Nearest: Animation events that do something (3 kinds: particles, a signal, keyframes; AnimationEvents.h:25) and Animation states' conditions.
 - **Today:** (1) Several Movers/Keyframes on one Trigger already run together; a delay is a Hold key at the start of a track. (2) AND in space: three stones in a row, each opened by its own Trigger. Or a Trigger inside Movers that carry it into its place ("and") or away from it ("not"). The Hollow does both. (3) The hidden director made of Animation states and events (above), not tried. (4) A dropped Rigid body that lands in a second Trigger with 'things' on makes a chain with a delay.
 - **Others:** Unreal: Level Blueprint / Blueprints. Unity: UnityEvent and Visual Scripting. Godot: signals connected in the editor.
-- **Proposal:** Two components. FactsComponent on one entity: named yes/no and numbers with start values (the story's memory; save games and quests read it). WhenComponent: a list of conditions (somebody enters/is in/leaves Trigger; key pressed; fact is/above; Keyframes ended; game begins; after N s), all or any, once or every time; then a list of actions, each with a delay: play/stop/restart Keyframes, move a Mover out/back, emit or switch particles, fire a signal, set/add a fact, show text, play a sound, switch camera, switch an entity on/off, load a scene. Actions share one table with Animation events (AnimationEventDoing) so each new feature adds one entry for both. Runs after Triggers. Copies follow ids like Triggers::Copied. No node graph at first; NodeCanvas could show it later.
+- **Proposal:** Two components. FactsComponent on one entity: named yes/no and numbers with start values (the story's memory; save games and quests read it). WhenComponent: a list of conditions (somebody enters/is in/leaves Trigger; key pressed; fact is/above; Keyframes ended; game begins; after N s), all or any, once or every time; then a list of actions, each with a delay: play/stop/restart Keyframes, move a Mover out/back, emit or switch particles, fire a signal, set/add a fact, show text, play a sound, switch camera, switch an entity on/off, load a scene. Actions are EventActions, as those of Animation events and Contact events are, so each new feature adds one entry for all three. Runs after Triggers. Copies follow ids like Triggers::Copied. No node graph at first; NodeCanvas could show it later.
 - **Read:** https://dev.epicgames.com/documentation/en-us/unreal-engine/level-blueprint-in-unreal-engine, https://dev.epicgames.com/documentation/en-us/unreal-engine/blueprints-visual-scripting-in-unreal-engine, https://docs.unity3d.com/ScriptReference/Events.UnityEvent.html, https://docs.unity3d.com/Packages/com.unity.visualscripting@1.9/manual/index.html, https://docs.godotengine.org/en/stable/getting_started/step_by_step/signals.html
 
 ### Cut-scenes: a camera for a place, one that looks at somebody, a player who stands still meanwhile (importance 4, small)
@@ -341,7 +341,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 ### Particles that give off particles (importance 2, small)
 
 - **What is there:** Done since this list was made: soft edges, lit by the scene, starting on a Trigger, bouncing off what is solid, a ribbon behind each particle ([ROADMAP.md](ROADMAP.md), Particles P5). A particle cannot start another emitter where it is born, touches something or ends.
-- **Today:** A splash where rain lands or smoke behind a spark: a second emitter in the same place, not at the exact spot. An Animation event or a Trigger starts a burst.
+- **Today:** A splash where rain lands or smoke behind a spark: a second emitter in the same place, not at the exact spot. An Animation event, a Contact event or a Trigger starts a burst.
 - **Others:** Unity: Sub Emitters module (birth, collision, death). Godot: sub-emitters. Unreal: Niagara events.
 - **Proposal:** An emitter names another entity's emitter and a moment (born, touched, ended); the simulation hands on the places, the other one gives off a few particles at each.
 - **Read:** https://docs.godotengine.org/en/stable/tutorials/3d/particles/subemitters.html
@@ -434,10 +434,10 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Sound: what is still missing (importance 2, small)
 
-- **What is there:** Sounds from a place or everywhere, on Triggers, asked for by animation events and buttons, music through menus and Scene doors, echoes, walls, volumes ([ROADMAP.md](ROADMAP.md), "Sound").
+- **What is there:** Sounds from a place or everywhere, on Triggers, asked for by animation events, blows and buttons, music through menus and Scene doors, echoes, walls, volumes ([ROADMAP.md](ROADMAP.md), "Sound").
 - **Not there:**
   - *Steps that know the ground.* A footstep is one Sound with several files, the same on grass, wood and stone. A Collider and a terrain's layers have no name for what they are made of.
-  - *Blows.* A Rigid body that falls makes no sound by itself. What hit what and how hard is known now (`ScenePhysics::Contacts`), but only code can do something with it.
+  - *Scraping and rolling.* A blow is heard (*Contact events*, louder the harder it is). What slides or rolls is not: a barrel down a hill is silent between two bumps.
   - *Who listens.* It is the camera. In third person other engines put the ears between the camera and the character, or let one choose.
   - *Along a river.* A Sound is a point; a stream needs several, or one that glides to the nearest point of its course.
   - *Surround and headphones.* The output is left and right. Above, below and behind are told only by being duller. Of a file with more than two channels the first two are heard.
@@ -500,7 +500,7 @@ game. Under "Others" is general knowledge; no pages were read for these.
   there is nothing on a bone to carry a weapon or to hit with.
 - **Today:** No way round it.
 - **Others:** Unreal: notify states on a montage that sweep the weapon between two frames. Unity: animation events that switch a collider on and off.
-- **Proposal:** AnimationEventDoes::HitStart / HitEnd, and between them a shape hung on a bone is swept from its last place to its new one each step (PhysicsWorld), so a fast swing misses nothing; each one is hit once a swing.
+- **Proposal:** EventDoes::HitStart / HitEnd, and between them a shape hung on a bone is swept from its last place to its new one each step (PhysicsWorld), so a fast swing misses nothing; each one is hit once a swing.
   Needs: things on a bone, health.
 
 ### Stamina and dodge (small)

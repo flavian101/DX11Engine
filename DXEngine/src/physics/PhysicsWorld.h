@@ -82,13 +82,14 @@ namespace DXEngine
         {
             Began,                               // they touch now and did not before
             Again,                               // they touched until just now, and one struck the other once more: a crate tips over and slams down. Not for characters
-            Ended                                // they have been apart for a twentieth of a second, or one of them is gone. Only a and b count
+            Ended                                // they have been apart for a twentieth of a second, or one of them is gone. Only a and b and their layers count
         };
         What what = Began;
         DirectX::XMFLOAT3 point{ 0, 0, 0 };      // the middle of where they struck
         DirectX::XMFLOAT3 normal{ 0, 1, 0 };     // from a to b
         float speed = 0.0f;                      // metres a second towards each other there, before they held each other up. Laid down gently: up to 0.2
         float push = 0.0f;                       // kg metres a second (RigidBodyRuntime::push): about what it took to stop them. It knows of no third one that is in the way
+        int layerA = 0, layerB = 0;              // PhysicsLayers: the one each is on
     };
 
     struct BodyContact : ContactFacts

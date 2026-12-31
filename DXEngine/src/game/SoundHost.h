@@ -13,6 +13,7 @@
 #include "audio/SoundEngine.h"
 #include "scene/ColliderComponent.h"
 #include "scene/Scene.h"
+#include <optional>
 #include <random>
 #include <unordered_map>
 
@@ -74,6 +75,7 @@ namespace DXEngine
             std::shared_ptr<const SoundFile> file;
             std::string name;
             float volume = 1.0f, pitch = 1.0f;
+            std::optional<DirectX::XMFLOAT3> at;         // it stays here (SoundRuntime::at); none: it goes along with its object
             double time = 0.0;                           // seconds it has been going, in its own time
             float loud = 0.0f;
             bool  gapless = false;
@@ -90,6 +92,8 @@ namespace DXEngine
             float due = -1.0f;                           // it is to begin, and waits for its file: for how long yet
             float wait = -1.0f;                          // seconds to the next one (below 0: none is due)
             float pitch = 1.0f;                          // Doppler's
+            float loud = 1.0f;                           // how it was asked for the last time, and where
+            std::optional<DirectX::XMFLOAT3> asked;
             size_t last = SIZE_MAX;                      // the file it was the last time
             uint64_t seen = 0;
         };

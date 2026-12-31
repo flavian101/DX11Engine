@@ -435,6 +435,16 @@ namespace DXEngine
         for (size_t i = m_Contacts.size(); i < all.size(); ++i) m_Contacts.push_back({ all[i], who(all[i].userA), who(all[i].userB) });
     }
 
+    Entity ScenePhysics::SolidOf(Entity entity) const
+    {
+        for (; m_World && entity.IsValid(); entity = entity.GetScene()->GetParent(entity))
+        {
+            const entt::entity id = entity.Id();
+            if (m_Walkers.contains(id) || m_Falling.contains(id) || m_Solids.contains(id) || m_Grounds.contains(id) || entity.Has<ScatterComponent>()) return entity;
+        }
+        return {};
+    }
+
     std::vector<Entity> ScenePhysics::Touching(Entity entity) const
     {
         std::vector<Entity> them;

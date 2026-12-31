@@ -674,7 +674,8 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
   1.6 ms at rest. Who meets whom is a table of layers (`physics/PhysicsLayers`), which bodies, characters, rays, Triggers, the camera and sounds go by. The project
   changes it in View > Physics layers, and Build Game takes it along (`physics_layers_tests`, `layers_in_game_tests`, `physics_layers_window_tests`). Rays and sweeps find characters
   when they name their layer, and two whose layers meet stop each other (`characters_meet_tests`). A game's own code reads what hit what,
-  where and how hard, and who touches whom (`ScenePhysics::Contacts`, `Touching`; `contact_tests`). Switching scenes, on Triggers, is done ("Scene doors" below). Audio is done, too ("Sound" below).
+  where and how hard, and who touches whom (`ScenePhysics::Contacts`, `Touching`; `contact_tests`), and *Contact events* do something on a blow without code: a sound as loud as it was hard, dust where
+  it struck, a signal, keyframes (`contact_events_tests`, `contact_events_inspector_tests`). Switching scenes, on Triggers, is done ("Scene doors" below). Audio is done, too ("Sound" below).
   What a small story game still misses, with how other engines do it and an order to build in: [ENGINE_GAPS.md](ENGINE_GAPS.md).
 
 **P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)

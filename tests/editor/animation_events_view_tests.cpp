@@ -1,7 +1,7 @@
 // The events of an animated model in the editor (Editor/src/editor/AnimationEventsView.h) and the two Inspector sections beside the Animator: real ImGui
 // frames with no window and no GPU, driven with the mouse. "--look <folder>" also writes pictures of them.
 #include "audio/SoundComponents.h"
-#include "game/AnimationEventsSystem.h"
+#include "game/EventActions.h"
 #include "UiPicture.h"
 #include "editor/AnimationEventsView.h"
 #include "editor/AnimationStatesPanel.h"
@@ -204,13 +204,13 @@ static void Footsteps()
     Bench b;
     CHECK(b.Click("Find the footsteps"));
     CHECK(b.Events().size() == 2 && b.Events()[0].name == "Footstep" && Near(b.Events()[0].at, 0.3f, 0.04f) && Near(b.Events()[1].at, 0.8f, 0.04f) && b.ctx.editsPending);
-    b.Events()[0].does = b.Events()[1].does = AnimationEventDoes::Particles;
+    b.Events()[0].does = b.Events()[1].does = EventDoes::Particles;
     b.Events()[1].amount = 33;
     AnimationEvent mine; mine.clip = "Rig|Walk"; mine.name = "Mine"; mine.at = 0.5f;
     b.Events().push_back(mine);
     b.Draw(2);
     CHECK(b.Click("Find the footsteps"));                        // again: instead of them, doing what they did; the others stay
-    CHECK(b.Events().size() == 3 && b.Events()[0].name == "Mine" && b.Events()[2].does == AnimationEventDoes::Particles && b.Events()[2].amount == 33);
+    CHECK(b.Events().size() == 3 && b.Events()[0].name == "Mine" && b.Events()[2].does == EventDoes::Particles && b.Events()[2].amount == 33);
     // nobody to do it: an emitter of its own, which gives off nothing by itself
     const int chosen = b.view.Chosen();
     CHECK(chosen == 1);
@@ -231,12 +231,12 @@ static void Footsteps()
     if (!g_look.empty()) { b.Mouse(ImVec2(5, 5)); Picture(g_look + "/events.ppm"); }
     // ... and a sound of its own, that waits to be asked for: not the one that is there from the start
     b.scene.CreateEntity("Breath", b.model).Add<SoundComponent>();
-    b.Events()[1].does = AnimationEventDoes::Sound;
+    b.Events()[1].does = EventDoes::Sound;
     b.Draw(2);
     CHECK(b.Click("Give it a sound", row));
     Entity steps = b.scene.FindByName("Footsteps");
     CHECK(steps.IsValid() && steps.Has<SoundComponent>() && steps.Get<SoundComponent>().plays == SoundPlays::WhenAsked && b.scene.GetParent(steps) == b.model);
-    CHECK(AnimationEventDoing::TargetOf(b.scene, b.model, b.Events()[1]) == steps);
+    CHECK(EventActions::TargetOf(b.scene, b.model, b.Events()[1]) == steps);
     b.Draw(2);
     if (!g_look.empty()) { b.Mouse(ImVec2(5, 5)); Picture(g_look + "/events_sound.ppm"); }
 }
@@ -263,9 +263,9 @@ static void BesideTheAnimator()
     CHECK(b.model.Get<RootMotionComponent>().leaveOut == std::vector<std::string>{ "Rig|Lunge" } && b.ctx.editsPending);
     CHECK(b.Click("Lunge: 2.00 m", ImHashData(&which, sizeof which, w->ID)) && b.model.Get<RootMotionComponent>().leaveOut.empty());
     // all there is, narrow and wide, and what is not there any more
-    AnimationEvent odd; odd.clip = "gone"; odd.does = AnimationEventDoes::Signal; odd.signal = "no such"; odd.target = Uuid{ 77 };
+    AnimationEvent odd; odd.clip = "gone"; odd.does = EventDoes::Signal; odd.signal = "no such"; odd.target = Uuid{ 77 };
     b.Events() = { odd };
-    odd.does = AnimationEventDoes::Keyframes; odd.target = Uuid(); odd.clip = "Rig|Walk"; b.Events().push_back(odd);
+    odd.does = EventDoes::Keyframes; odd.target = Uuid(); odd.clip = "Rig|Walk"; b.Events().push_back(odd);
     b.model.Get<RootMotionComponent>().bone = "tail";
     for (const float width : { 420.0f, 200.0f, 60.0f })
     {

@@ -3,7 +3,7 @@
 // What a scene sounds like. Two components, each on any object, neither there unless somebody adds it:
 //
 //   Sound         something that is heard: from where the object is, or everywhere (music). From the start, while somebody is in a Trigger, or when it is
-//                 asked for: a footstep (animation events), a Screen button, a game's code:  entity.Runtime<SoundComponent>().Ask();
+//                 asked for: a footstep (animation events), a blow (contact events), a Screen button, a game's code:  entity.Runtime<SoundComponent>().Ask();
 //   Sound space   a place with an echo of its own, and with less of what is outside: a cave, a hall, a hut in the rain
 //
 // game/SoundHost plays them, in the game and in the editor's Play.
@@ -11,6 +11,7 @@
 #include "core/Uuid.h"
 #include <DirectXMath.h>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,10 +37,17 @@ namespace DXEngine
     struct SoundRuntime
     {
         uint32_t asked = 0;                              // how often since the last frame
+        float loud = 1.0f;                               // the loudest of those: 0..1 of the Sound's volume
+        std::optional<DirectX::XMFLOAT3> at;             // ... and where that one is, in the world (none: where the object is)
         float behind = 0.0f;                             // 0..1: something solid is between it and who listens (GameSystems)
         bool  blocked = false;                           // ... where 'behind' is going
 
-        void Ask() { ++asked; }                          // it is heard in the next frame, once for each time
+        // It is heard in the next frame; asked for several times in one frame, once: the loudest. 'how' loud: a light knock is quieter than a hard one.
+        // 'where': a floor is heard where something fell on it, not in its middle. It stays there while the object goes on.
+        void Ask(float how = 1.0f, const std::optional<DirectX::XMFLOAT3>& where = {})
+        {
+            if (asked++ == 0 || how > loud) { loud = how; at = where; }
+        }
     };
 
     struct SoundComponent

@@ -38,7 +38,19 @@ namespace DXEngine
             rt.emitter->Hold(rt.held);
 
             const int more = std::exchange(rt.emitRequested, 0);
+            const std::vector<ParticleEmitterRuntime::Elsewhere> elsewhere = std::exchange(rt.emitElsewhere, {});
             if (!c.playing) return;
+            for (const auto& [count, at, axis] : elsewhere)
+            {
+                rt.emitter->SetOrigin(at);
+                rt.emitter->SetOrientation({ 1.0f, 0.0f, 0.0f }, axis);
+                rt.emitter->Emit(count);
+            }
+            if (!elsewhere.empty())
+            {
+                rt.emitter->SetOrigin(position);
+                rt.emitter->SetOrientation(right, up);
+            }
             rt.emitter->Emit(more);                       // (after the origin: they are born where the entity is now)
             const float scale = std::isfinite(c.timeScale) ? std::clamp(c.timeScale, 0.0f, ParticleEmitterComponent::kTimeScaleMax) : 1.0f;
             const float dt = std::isfinite(deltaSeconds) ? std::clamp(deltaSeconds, 0.0f, ParticleSystem::kMaxFrameSeconds) : 0.0f;

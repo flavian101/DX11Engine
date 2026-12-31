@@ -24,6 +24,8 @@
 //     for (const Contact& c : game.physics->Contacts())                // in a system at GameCode::AfterTriggers
 //         if (c.what != Contact::Ended && c.speed > 6.0f) Hurt(c.a, c.b, c.point, c.speed);
 //
+// A sound, dust and the like need no code: Contact events (physics/ContactEvents.h).
+//
 // Who meets whom is the project's to say (Use, before the game starts). A Collider, a character and a Scatter's item name their layer; a Rigid body is on that of
 // its first Collider; the ground is World.
 //
@@ -51,6 +53,8 @@ namespace DXEngine
         Entity a, b;
         // The other one of the two; none when 'one' is neither
         Entity With(Entity one) const { return one == a ? b : one == b ? a : Entity(); }
+        // The layer that one is on
+        int LayerWith(Entity one) const { return one == a ? layerB : layerA; }
     };
 
     class ScenePhysics
@@ -86,6 +90,8 @@ namespace DXEngine
         // What came of those that touch in this frame, in the order it happened. Good until the next Update. The physics takes 60 steps a second: where more
         // frames than that are shown, some have none.
         const std::vector<Contact>& Contacts() const { return m_Contacts; }
+        // Whose name stands in Contacts for this one: itself or the nearest it hangs on that is solid (the barrel, for the Collider under it). None: nothing is.
+        Entity SolidOf(Entity entity) const;
         // Who touches it now, or what it hangs on; each one once.
         std::vector<Entity> Touching(Entity entity) const;
 

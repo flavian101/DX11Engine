@@ -331,7 +331,19 @@ for (const Contact& c : game.physics->Contacts())            // in a system at G
 - **The physics takes 60 steps a second**: where more frames are shown, some have no contacts; in a long frame there may be a `Began` and an `Ended` of the same two.
 - **What it costs** (Release): a step of 1000 things that fall side by side 2 to 3 % more; in one tight heap about 5 % while it comes down, less than that once it is down. Nothing falls otherwise
   because of it, to the bit.
-- **Not yet:** a component that plays a sound or gives off dust on a blow, without code.
+
+### Without code: Contact events
+
+`ContactEventsComponent` (`physics/ContactEvents.h`) on a barrel, a floor, a character, a terrain, a Scatter, or on something that hangs on one of them (`ScenePhysics::SolidOf`): a list of
+things that happen on a blow, each *From* so many metres a second on, *Only by* who is on some layers, and at most once in every *Pause*.
+
+- **What it does is an `EventAction`** (`core/EventAction.h`): a sound, particles, a signal, keyframes. An animation event is one, too; both keep it with `EventActionJson`, do it with
+  `game/EventActions` and draw it with `inspector/EventActionRows`. Whatever has one more occasion to offer takes those three.
+- **How hard is heard.** *Full at* is the speed from which on a Sound is as loud as it is set; slower blows are quieter in proportion, and give off fewer particles.
+  `SoundRuntime::Ask(how, where)` does it for a game's own code.
+- **Where it struck** is where the sound is heard and the dust comes off, not the middle of the object: a floor is 40 m wide. A cone of particles stands on what was struck.
+- **Of several blows in one frame** the hardest counts, once. How hard the last and the hardest were stands in `ContactEventsRuntime`, for game code.
+- **Two that neither fall nor walk** do not strike each other: a door that a Mover shuts makes no blow against its frame.
 
 ## Building Jolt
 
@@ -372,7 +384,7 @@ square wide. `trigger_tests`: entering and leaving, quick characters, and a door
 `physics_layers_tests`: the table, its file, and every pair of kinds of things with the tick and without. `layers_in_game_tests`: who goes by it in a game.
 `physics_layers_window_tests`: the window and the lists in the Inspector. `characters_meet_tests`: characters found by rays and sweeps, stopping each other, in a crowd, put into each
 other; and that one alone walks to a hair as before. `contact_tests`: each blow once, with the right speed
-at any frame rate, tipping over, asleep, removed, lifts, characters, a pile that is the same twice, and all of it in a scene. `falling_tests`: any frame rate, stacks, rolling, lifts, pushing. `rigid_body_tests`: the same in a scene. `drop_to_rest_tests`. `character_physics_tests`: walls, slopes, steps of 0.3 and 0.6 m, ceilings, lifts. `scene_serializer_tests` and `linked_copies_tests`
+at any frame rate, tipping over, asleep, removed, lifts, characters, a pile that is the same twice, and all of it in a scene. `contact_events_tests`: from how fast on, how loud, where, how often, by whom, whose blows, each thing it does. `contact_events_inspector_tests`. `falling_tests`: any frame rate, stacks, rolling, lifts, pushing. `rigid_body_tests`: the same in a scene. `drop_to_rest_tests`. `character_physics_tests`: walls, slopes, steps of 0.3 and 0.6 m, ceilings, lifts. `scene_serializer_tests` and `linked_copies_tests`
 for the new components. `editor_ui_tests` for the Inspector and the menus. `sample_project_tests`: the forest's trees are solid.
 
 ## Left out on purpose

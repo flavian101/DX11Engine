@@ -33,17 +33,11 @@ namespace DXEngine
 
     namespace
     {
-        // Jolt's layers are ours twice: for what never moved, and for what does (two things that never move are not looked at)
-        // and once more for the characters on them, which only searches meet: what falls passes through, as it always did
-        constexpr JPH::uint kWalkers = 2 * PhysicsLayers::kMost, kLayers = 3 * PhysicsLayers::kMost;
-        constexpr JPH::ObjectLayer Still(int layer)  { return static_cast<JPH::ObjectLayer>(2 * layer); }
-        constexpr JPH::ObjectLayer Moving(int layer) { return static_cast<JPH::ObjectLayer>(2 * layer + 1); }
-        constexpr JPH::ObjectLayer Walking(int layer) { return static_cast<JPH::ObjectLayer>(kWalkers + layer); }
         // Those of a mask
         struct OnLayers final : JPH::ObjectLayerFilter
         {
             explicit OnLayers(LayerMask m) : mask(m) {}
-            bool ShouldCollide(JPH::ObjectLayer layer) const override { return layer < kWalkers ? mask.Has(layer / 2) : mask.HasCharacters(static_cast<int>(layer - kWalkers)); }
+            bool ShouldCollide(JPH::ObjectLayer layer) const override { return layer < kWalkers ? mask.Has(OurLayer(layer)) : mask.HasCharacters(OurLayer(layer)); }
             LayerMask mask;
         };
         // Only what never moved, on any layer

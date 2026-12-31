@@ -34,6 +34,7 @@ namespace DXEngine
     //                         mouse look (its child camera or spring arm turns and tilts; the body turns with it or to where it goes)
     //   SpringArm             SpringArmComponent: keeps its camera child behind it, pulled in by what is solid, trailing a little
     //   Trigger               TriggerComponent: who is in it, who entered and who left (physics/Triggers.h)
+    //   Contact events        ContactEventsComponent: what a blow does by itself: a sound, dust, a signal, keyframes (physics/ContactEvents.h)
     //   Water ripples         WaterRipplesComponent: rings where characters, Rigid bodies and Water disturbers move in water (game/WaterRipples.h)
     //   Particles             ParticleEmitterComponent: held until somebody is in its Trigger; what is solid, for what bounces (particles/ParticleSim.h)
     //   Animation sources     AnimationStatesComponent: speed, on the ground, a key ... for the rules that choose the animation (game/AnimationSources.h)
@@ -73,6 +74,7 @@ namespace DXEngine
         Entity LookPivot(Scene& scene, Entity character);
 
         std::unique_ptr<IGameSystem> MakeTriggerSystem(std::shared_ptr<const ScenePhysics> physics = {});       // (whose layers a Trigger's 'only' names)
+        std::unique_ptr<IGameSystem> MakeContactEventsSystem(std::shared_ptr<const ScenePhysics> physics);
         std::unique_ptr<IGameSystem> MakeParticlesSystem(std::shared_ptr<ScenePhysics> physics);
         std::unique_ptr<IGameSystem> MakeSoundsSystem(std::shared_ptr<ScenePhysics> physics);
         std::unique_ptr<IGameSystem> MakeSpringArmSystem(std::shared_ptr<ScenePhysics> physics);

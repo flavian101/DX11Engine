@@ -71,6 +71,7 @@ dx_add_test(physics/characters_meet_tests)      # characters among themselves: r
 dx_add_test(physics/contact_tests)             # what hit what, and how hard: once for each blow, at any frame rate, asleep, removed, characters, in a scene
 dx_add_test(physics/collision_benchmark)       # not a test: what being solid costs each model of a scene, and how closely each way follows it (collision_benchmark <scene> <project root>)
 dx_add_test(physics/scatter_physics_tests)      # what a Scatter places as something solid: trunks, hulls, only near somebody, kept while nothing changes
+dx_add_test(game/contact_events_tests)         # what happens by itself on a blow: from how fast on, by whom, how often, how loud, where; each thing it can do
 dx_add_test(game/layers_in_game_tests)          # the project's physics layers in a game: asked at every start; Triggers, camera, sounds and particles go by them
 dx_add_test(game/trigger_tests)                 # who enters and leaves an area, and a door that opens for them
 dx_add_test(game/scene_changer_tests)           # Scene doors: walking into one, the fade, the other scene, the arrival, and back
@@ -221,6 +222,7 @@ dx_add_test(editor/animation_events_view_tests EDITOR) # animation events and ro
 dx_add_test(editor/scene_assets_tests EDITOR)   # the files a scene uses: the list, the Content Browser on it, "Find file..." and Undo; --look writes pictures
 dx_add_test(editor/asset_file_tools_tests EDITOR) # files renamed, moved and deleted in the Content Browser with a scene open: names, Undo, the dialogs, dragging; --look
 dx_add_test(editor/material_tools_tests EDITOR) # material files in the editor: made, put on objects, edited in the Inspector, renamed, deleted; --look
+dx_add_test(editor/contact_events_inspector_tests EDITOR) # the Inspector's Contact events: one more, taken away, a sound and dust made for them, what is not solid
 dx_add_test(editor/physics_layers_window_tests EDITOR)    # the project's physics layers: the window with the ticks, and the lists in the Inspector
 dx_add_test(editor/field_rows_tests EDITOR)     # the Inspector's rows of described components: one that only the test knows, and no section leaves out a new setting
 dx_add_test(editor/timeline_panel_tests EDITOR) # the Timeline with the mouse: scrub, record, keys moved, copied, deleted; Undo and saving see time 0; --look

@@ -51,6 +51,7 @@ namespace DXEngine
         editors.Add(MakeColliderEditor());
         editors.Add(MakeRigidBodyEditor());
         editors.Add(MakeTriggerEditor());
+        editors.Add(MakeContactEventsEditor());
         editors.Add(MakeSceneDoorEditor());
         for (auto& screen : MakeScreenEditors()) editors.Add(std::move(screen));
         for (auto& sound : MakeSoundEditors()) editors.Add(std::move(sound));

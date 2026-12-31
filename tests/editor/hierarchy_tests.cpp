@@ -192,9 +192,9 @@ static void TestDuplicateAnimationEvents()
         Entity rider = scene.CreateEntity("rider"), dust = scene.CreateEntity("dust", rider), bell = scene.CreateEntity("bell");
         std::vector<AnimationEvent>& events = rider.Add<AnimationEventsComponent>().events;
         events.resize(3);
-        events[0].does = AnimationEventDoes::Particles; events[0].target = scene.GetUuid(dust);
-        events[1].does = AnimationEventDoes::Sound;     events[1].target = scene.GetUuid(bell);
-        events[2].does = AnimationEventDoes::Particles;                             // its own, whichever that is
+        events[0].does = EventDoes::Particles; events[0].target = scene.GetUuid(dust);
+        events[1].does = EventDoes::Sound;     events[1].target = scene.GetUuid(bell);
+        events[2].does = EventDoes::Particles;                             // its own, whichever that is
         const auto targets = [&](Entity e) { std::vector<Uuid> t; for (const AnimationEvent& a : e.Get<AnimationEventsComponent>().events) t.push_back(a.target); return t; };
         const std::vector<Uuid> before = targets(rider);
 

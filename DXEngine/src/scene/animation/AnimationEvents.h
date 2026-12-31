@@ -1,6 +1,6 @@
 #pragma once
 #include "AnimationSpan.h"
-#include "core/Uuid.h"
+#include "core/EventAction.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -12,7 +12,7 @@ namespace DXEngine
     // with or without Animation states; the clips are named, so a model that is imported again keeps its events.
     //
     //   Without code   an event can do something by itself while the game runs: particles, a sound, a signal for the animation states, somebody's
-    //                  keyframes (game/AnimationEventsSystem.cpp)
+    //                  keyframes (EventAction)
     //   With code      a game system asks what happened since its last frame:
     //                      if (AnimationEvents::Happened(who.Runtime<AnimationEventsComponent>(), "Hit")) ...
     //
@@ -22,26 +22,11 @@ namespace DXEngine
     //     that is interrupted does not hit any more
     // A moment that is jumped to (the time is dragged, a state is entered in its middle) is not one that was played.
     // ==================================================================
-    enum class AnimationEventDoes
-    {
-        Nothing,            // it is there for the game's code
-        Particles,          // a Particle emitter gives off 'amount' particles at once
-        Signal,             // a signal of Animation states is fired
-        Keyframes,          // somebody's Keyframes play, from their start
-        Sound               // a Sound is heard: a footstep
-    };
-
-    struct AnimationEvent
+    struct AnimationEvent : EventAction
     {
         std::string clip;
         std::string name;                                   // several may have the same: "Footstep" four times in a gallop
         float       at = 0.0f;                              // 0 = the clip's start, 1 = its end
-        AnimationEventDoes does = AnimationEventDoes::Nothing;
-        Uuid        target{};                               // whose; none: the first there is on this entity or below it, or on its character's
-        std::string signal;                                 // Signal: which
-        int         amount = 10;                            // Particles: how many
-
-        static constexpr int kMostParticles = 1000;
     };
 
     struct AnimationHappened
