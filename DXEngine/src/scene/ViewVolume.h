@@ -1,4 +1,5 @@
 #pragma once
+#include "ConvexVolume.h"
 #include <DirectXCollision.h>
 #include <algorithm>
 #include <cmath>
@@ -50,6 +51,14 @@ namespace DXEngine
 
         // A BoundingSphere, BoundingBox or BoundingOrientedBox: DISJOINT = not in view.
         template<typename Shape> DirectX::ContainmentType Contains(const Shape& shape) const { return m_Perspective ? m_Frustum.Contains(shape) : m_Box.Contains(shape); }
+
+        // Its six sides, for a search in a tree of boxes (SceneIndex).
+        ConvexVolume Sides() const
+        {
+            ConvexVolume sides;
+            if (m_Perspective) sides.Add(m_Frustum); else sides.Add(m_Box);
+            return sides;
+        }
 
         bool IsPerspective() const { return m_Perspective; }
 

@@ -367,7 +367,7 @@ namespace DXEngine
             TransformComponent& t = entity.Get<TransformComponent>();
             if (!TransformEditing::ComputeLocalFromWorld(XMLoadFloat4x4(&world), parentWorld, t))
                 return false;
-            t.world = world;       // right until the next TransformSystem::Update, so the gizmo does not lag a frame
+            t.SetWorld(world);     // right until the next TransformSystem::Update, so the gizmo does not lag a frame
             return true;
         }
 

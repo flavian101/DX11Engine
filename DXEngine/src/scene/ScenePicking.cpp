@@ -2,6 +2,7 @@
 #include "ScenePicking.h"
 #include "EditorFlags.h"
 #include "Ray.h"
+#include "SceneIndex.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/terrain/CliffsComponent.h"
 #include "scene/terrain/Heightfield.h"
@@ -98,8 +99,8 @@ namespace DXEngine
             return sides;
         }
 
-        PickResult Raycast(Scene& scene, const Ray& worldRay, PickFilter filter, const std::function<bool(entt::entity)>& accept,
-                           bool waitForTriangles)
+        static PickResult Cast(Scene& scene, const SceneIndex& index, const Ray& worldRay, PickFilter filter, const std::function<bool(entt::entity)>& accept,
+                               bool waitForTriangles)
         {
             const auto skip = [&](entt::entity e)
             {
@@ -120,10 +121,15 @@ namespace DXEngine
 
             const XMVECTOR direction = XMVector3Normalize(worldRay.Direction);
 
-            // ---- 1. broad phase: the ray against each mesh's own box, in the mesh's own space ----
+            // ---- 1. broad phase: of what the ray may meet at all (the index), against each mesh's own box, in the mesh's own space ----
             std::vector<Candidate> candidates;
-            for (auto [entity, transform, renderer] : reg.view<TransformComponent, MeshRendererComponent>().each())
+            FoundInScene found;
+            std::vector<entt::entity> entities;
+            index.Find(worldRay, found);
+            index.List(found, entities);
+            for (const entt::entity entity : entities)
             {
+                const auto [transform, renderer] = reg.get<TransformComponent, MeshRendererComponent>(entity);
                 if (!renderer.visible || !renderer.mesh || !renderer.mesh->GetResource()) continue;
                 if (skip(entity)) continue;
                 if (reg.all_of<SkyboxComponent>(entity)) continue;
@@ -140,7 +146,7 @@ namespace DXEngine
                 const float entry = EnterBox(local, box.min, box.max);
                 if (entry >= 0.0f) candidates.push_back({ entity, entry });
             }
-            std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.entry < b.entry; });
+            std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.entry < b.entry; });
 
             // ---- 2. narrow phase: nearest box first; a candidate whose box starts beyond the best hit cannot beat it ----
             for (const Candidate& c : candidates)
@@ -260,9 +266,15 @@ namespace DXEngine
             return best;
         }
 
+        PickResult Raycast(Scene& scene, const Ray& worldRay, PickFilter filter, const std::function<bool(entt::entity)>& accept, bool waitForTriangles)
+        {
+            return Cast(scene, SceneIndex::UpToDate(scene), worldRay, filter, accept, waitForTriangles);
+        }
+
         PickResult Pick(Scene& scene, const Camera& camera, float screenX, float screenY, int screenWidth, int screenHeight, float tolerancePixels, PickFilter filter)
         {
-            PickResult hit = Raycast(scene, RayIntersection::ProjectRay(camera, screenX, screenY, screenWidth, screenHeight), filter);
+            const SceneIndex& index = SceneIndex::UpToDate(scene);          // (once for all the rays)
+            PickResult hit = Cast(scene, index, RayIntersection::ProjectRay(camera, screenX, screenY, screenWidth, screenHeight), filter, {}, false);
             if (hit || tolerancePixels <= 0.0f) return hit;
 
             // Nothing under the cursor itself: look on three rings around it, nearest ring first (16 rays on the outer one: a
@@ -276,8 +288,8 @@ namespace DXEngine
                 for (int k = 0; k < samples[r]; ++k)
                 {
                     const float angle = 6.2831853f * (float(k) + 0.5f * float(r)) / float(samples[r]);
-                    const PickResult hitOnRing = Raycast(scene, RayIntersection::ProjectRay(camera, screenX + radius * std::cos(angle),
-                                                                                           screenY + radius * std::sin(angle), screenWidth, screenHeight), filter);
+                    const PickResult hitOnRing = Cast(scene, index, RayIntersection::ProjectRay(camera, screenX + radius * std::cos(angle),
+                                                                                               screenY + radius * std::sin(angle), screenWidth, screenHeight), filter, {}, false);
                     if (hitOnRing && (!ring || hitOnRing.distance < ring.distance)) ring = hitOnRing;
                 }
                 if (ring) return ring;

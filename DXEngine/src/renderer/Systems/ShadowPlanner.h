@@ -21,8 +21,9 @@ namespace DXEngine
     //   3. the atlas           : every view needs a tile. A light gets ALL its tiles or none (a point light with five of
     //                            six faces would have a hole in its shadow). When they do not fit, the tiles shrink (down
     //                            to minTileResolution), then the light is dropped and counted in shadowLightsDropped.
-    //   4. casters             : the opaque casters are extracted ONCE (SceneExtraction::ExtractShadowCasters), then each
-    //                            view keeps the indices of the ones that can reach it.
+    //   4. casters             : each view finds the meshes that may reach it (SceneIndex). Those that some view found are
+    //                            extracted ONCE (SceneExtraction::ExtractShadowCasters), then each view keeps the indices of
+    //                            the ones that do reach it.
     //   5. draws               : each view's casters are grouped into instanced draws (BuildDraws) and their matrices
     //                            written to ShadowFrame::instances, so ShadowPass issues one draw per run of identical casters.
     //
@@ -58,6 +59,14 @@ namespace DXEngine
                 const DirectX::ContainmentType inside = box.Contains(s);
                 return inside == DirectX::CONTAINS && !sweep.Holds(s) ? DirectX::INTERSECTS : inside;
             }
+            ConvexVolume Sides() const                        // the same, to look for it in the index
+            {
+                ConvexVolume sides;
+                if (!isBox) { sides.Add(frustum); return sides; }
+                sides.Add(box);
+                for (uint32_t i = 0; i < sweep.count; ++i) sides.Add(sweep.planes[i]);
+                return sides;
+            }
         };
 
         struct LocalCandidate
@@ -83,5 +92,8 @@ namespace DXEngine
         std::vector<CullVolume>                 m_Volumes;      // parallel to ShadowFrame::views
         std::vector<DirectX::BoundingSphere>    m_CasterBounds;
         std::vector<LocalCandidate>             m_Candidates;
+        std::vector<FoundInScene>               m_Found;        // per view: the meshes that may reach it
+        FoundInScene                            m_FoundByAny;
+        std::vector<uint32_t>                   m_CasterPlaces; // parallel to m_CasterBounds: where in what was found
     };
 }

@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "TransformSystem.h"
 #include "Scene.h"
+#include <atomic>
 
 namespace DXEngine
 {
@@ -26,7 +27,7 @@ namespace DXEngine
 
             // Recomputes 'root' and everything below it, parents before children, by following the child links.
             // The parent of 'root' must be current (nothing above root changed). Returns the number of matrices written.
-            std::size_t RecomputeSubtree(entt::registry& reg, entt::entity root, std::vector<entt::entity>& stack)
+            std::size_t RecomputeSubtree(entt::registry& reg, entt::entity root, uint64_t number, std::vector<entt::entity>& stack)
             {
                 const std::size_t bound = reg.storage<TransformComponent>().size();   // a subtree cannot have more entities than exist
                 std::size_t written = 0;
@@ -47,6 +48,7 @@ namespace DXEngine
                             world = world * parent->World();                      // row vectors: child world = local * parent world
 
                     DirectX::XMStoreFloat4x4(&t.world, world);
+                    t.tracking.written = number;
                     ++written;
 
                     if (rel)
@@ -84,11 +86,14 @@ namespace DXEngine
 
             // 2. Recompute every topmost changed entity with its subtree. A changed entity below another changed one is
             //    skipped: its ancestor's subtree covers it, once.
+            // Each matrix is marked with the number of this Update (no other one has it, of whatever scene).
+            static std::atomic<uint64_t> updates{ 0 };
+            const uint64_t number = ++updates;
             std::size_t recomputed = 0;
             std::vector<entt::entity> stack;
             for (entt::entity e : changed)
                 if (!AncestorIsDirty(reg, e))
-                    recomputed += RecomputeSubtree(reg, e, stack);
+                    recomputed += RecomputeSubtree(reg, e, number, stack);
 
             // 3. All world matrices are current: remember what they were computed from.
             for (entt::entity e : changed)

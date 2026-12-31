@@ -69,7 +69,7 @@ frame. What moves is worked out so that it comes to the same place at any frame 
 
 ```
 CPU systems (fill the FrameContext)
-  SceneExtraction   scene + camera -> batches (background / opaque / transparent), culling, sorting, merging identical draws
+  SceneExtraction   scene + camera -> batches (background / opaque / transparent), culling (`SceneIndex` finds what may be in view), sorting, merging identical draws
   ParticleExtraction  scene + camera -> the living, visible particles of every emitter, packed into one array (after SceneExtraction: same camera)
   ShadowSystem      which lights cast, atlas tiles, casters per view (grouped into instanced draws)   (before LightSystem: light buffers point at its views)
   InstanceSystem    the world matrices of every draw -> the instance buffers (after extraction and shadows)
@@ -296,6 +296,15 @@ names: `struct MoverComponent { using Runtime = MoverRuntime; ... }`. It is a co
   (both are saved), the bed of a river, and the shared meshes and materials.
 * Tests: `runtime_tests`.
 
+**Where things are is asked of the index, not of every object** (`scene/SceneIndex.h`). Who wants what is in view, reaches into a shadow or is under the cursor calls
+`SceneIndex::UpToDate(scene)` and `Find(volume or ray)`; the picture, its shadows and the clicks do. It is a tree of world boxes round everything with a MeshRenderer.
+* It only narrows the choice, in the scene's own order: who asks still tests each object it is given. How the tree looks can change nothing in a picture.
+* Nobody has to tell it anything. It sees by itself that a matrix was written (`TransformTracking::written`), a mesh is another one or was made anew in place, an object came or went.
+  A world matrix set by hand goes through `TransformComponent::SetWorld`: writing `world` is what nobody would see.
+* Skinned meshes and the sky are in every answer: they are not where their entity is. Terrain, plants and water waves have trees and tiles of their own.
+* Lights, emitters, probes and water are few and are still walked over.
+* Tests: `scene_index_tests` (a scene that changes in every way, against walking over everything); `extraction_benchmark` says what it costs.
+
 **Systems fill the FrameContext, passes read it.** Deciding *what* to draw belongs in a system; creating a GPU object
 belongs in `ResourceCache` or a pass. `FrameContext` has typed fields only (no string-keyed bag).
 
@@ -324,7 +333,7 @@ the local transform, so the editor reparents through `SceneEditing::Reparent`.
 * One BRDF (`EvaluateDirectLight`), one place that finds lights (`ShadeLocalLights`), one surface evaluation
   (`EvaluateSurface` in `surface.hlsli`).
 * Shadows: one atlas texture, all views in one structured buffer; a light gets all its tiles or none; casters are not
-  culled by the camera.
+  culled by the camera, but found by each shadow view for itself.
 
 **Checklists**
 * *Add a pass:* GPU commands -> pass, data preparation -> system. Write `Reads:` / `Writes:` in its comment. If it writes
@@ -407,6 +416,7 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 | C6 | About 450 MB of textures and models are tracked in git, and every Editor build copied all of it next to the exe. | Fixed. Copy: only the engine's shaders and content now. Size: **fixed 2026-12-16**: the samples are a project outside the repository and the history was rewritten without them (513 MiB -> 7.7 MiB, see the C6 decision below); the commit guard stays |
 | C7 | The scene target was 8-bit and every pixel shader tone mapped and encoded its own output: no HDR, no exposure, blending and any later bloom or IBL worked on tone-mapped values. | Fixed in code (P4b step 1; GPU check pending): every `RenderView` has an RGBA16F scene target, shaders write linear HDR, `TonemapPass` does exposure (EV) + curve + display encoding in one place. Still open: HDR *images* are decoded to 8 bits (step 3) |
 | C8 | `Renderer` was a global static: no second view (material preview, second viewport), no headless instance. | Fixed. `Renderer` is an instance owned by `Application`; `RenderView` (target, size, clear colour, stats) + `Renderer::Render(view, scene, camera)` draw any scene through any number of views; `BeginScene/Submit/EndScene` remain as the main view's sequence. The editor's "View 2" panel is the first user. `Renderer::Get()` / `PrimaryDevice()` remain for code that cannot be handed a renderer (loaders) |
+| C9 | The picture, its shadows and every ray of a click walked over every mesh of the scene, and a caster was made and sorted for each, whether it reached a shadow or not. | Fixed (`SceneIndex`, section 2). `extraction_benchmark` with 50 000 objects, 9000 of them in view: view 10.7 -> 5.4 ms, shadows 21.8 -> 1.8 ms, a click 4.2 -> 0.75 ms; what is left of the view is the 9000 objects themselves |
 
 ### D. Architecture
 | ID | Problem | Status |
@@ -1855,6 +1865,9 @@ cameras, J hierarchy and Inspector. One commit per phase.
 * The editor panels are run through real ImGui frames headlessly (`editor_ui_tests`); that cannot say whether the UI looks right.
 
 ## 6. Deliberately not built yet
+
+A copy of the scene for the renderer to read (a "render world"): it is for drawing on a thread of its own while the game goes on, and everything here is on one thread.
+`SceneIndex` gives what such a copy would have given otherwise, that not every object is looked at.
 
 Deferred / GBuffer rendering, motion blur and depth of field, a command queue and multi-threaded recording, buffer
 pooling, cone-shaped light culling for spot lights, shadows from transparent

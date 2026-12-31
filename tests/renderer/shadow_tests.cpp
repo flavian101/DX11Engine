@@ -750,7 +750,7 @@ static void TestCastersReachViewsThatTheyShadow()
 
     ShadowSettings s; s.maxDistance = 60.0f;
     const Plan p = RunPlanner(scene, MakeCamera({ 0, 2, 0 }, { 0, 2, 10 }), s);
-    CHECK(p.frame.casters.size() == 4);
+    CHECK(p.frame.casters.size() == 2);                                        // the other two reach no shadow: nothing is made of them
 
     auto reached = [&](const XMFLOAT3& pos)
     {
@@ -1057,7 +1057,7 @@ static void TestPlannerTurnsSharedCastersIntoInstancedDraws()
     }
     const Plan p = RunPlanner(scene, MakeCamera({ 0, 3, 0 }, { 0, 0, 20 }), ShadowSettings());
 
-    CHECK(p.frame.casters.size() == 1000 && !p.frame.views.empty());
+    CHECK(p.frame.casters.size() > 300 && p.frame.casters.size() <= 1000 && !p.frame.views.empty());       // (those at the sides reach no shadow that is seen)
     size_t drawn = 0, draws = 0;
     for (const ShadowView& v : p.frame.views)
     {

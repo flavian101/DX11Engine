@@ -121,6 +121,7 @@ dx_add_test(scene/terrain_layer_arrays_tests)   # terrain layers packed into two
 dx_add_test(scene/terrain_rules_tests)          # layer rules from slope and height, applying them to the paint, saved with the scene
 dx_add_test(scene/path_tests)                   # paths: the line, the ground shaped and painted along it and put back, plants that keep off it, saved; --cost
 dx_add_test(scene/terrain_water_tests)          # seas and lakes cut to the ground, rivers carved and falling, saved with the scene
+dx_add_test(scene/scene_index_tests)            # where the meshes of a scene are, in a tree: whatever happens to it, the same picture, shadows and clicks as walking over all
 dx_add_test(scene/view_volume_tests)            # what a perspective and an orthographic camera see, against the projection itself
 dx_add_test(scene/water_shapes_tests)          # rivers, falls and the pattern squares as numbers: water that parts round stones, falls that leave the rock; --cost
 dx_add_test(scene/water_waves_tests)            # waves with a height as numbers: as high and long as asked, calm in the shallows, the height over a place, a grid without gaps; --cost
@@ -258,6 +259,7 @@ set_tests_properties(material_graph_render_tests_glass material_graph_render_tes
 dx_add_test(renderer/reflection_probe_tests GPU)        # Reflection probes: the right wall at the right place, blurred and summed as the exact sums say; no sky in a closed room; when they are taken
 dx_add_test(renderer/frame_benchmark GPU)      # not a test: where a big outdoor frame's time goes, CPU and GPU, printed (frame_benchmark [frames] [samples])
 dx_add_test(renderer/cliffs_render_tests GPU)      # the rock of steep ground in the picture: all over the wall, uneven, the ground beside it as it was
+dx_add_test(renderer/extraction_benchmark)     # not a test: what finding what a picture shows costs the CPU, with 1000 to 50000 objects (extraction_benchmark [objects ...])
 dx_add_test(renderer/scene_benchmark GPU)      # not a test: what the frames of a real project's scene cost, standing, turning and walking; writes the pictures
 dx_add_test(renderer/edit_benchmark EDITOR GPU)  # not a test: undo, Stop, an undo step, Shift+D on a rock, hover over a big model, timed (edit_benchmark [samples] [rocks] [segments])
 dx_add_test(assets/skeleton_import_tests)      # the skeleton of an imported model: the bones of all its meshes, the joints between them

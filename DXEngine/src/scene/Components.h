@@ -98,10 +98,12 @@ namespace DXEngine
         DirectX::XMFLOAT4 rotation{ 0.0f, 0.0f, 0.0f, 1.0f };
         DirectX::XMFLOAT3 scale{ 1.0f, 1.0f, 1.0f };
         bool dirty = true;
+        // Which TransformSystem::Update wrote 'world': the same number, the same matrix (SceneIndex goes by it). 0: none did.
+        uint64_t written = 0;
 
         TransformTracking() = default;
         TransformTracking(const TransformTracking&) {}                                   // a copy is dirty (see above)
-        TransformTracking& operator=(const TransformTracking&) { dirty = true; return *this; }
+        TransformTracking& operator=(const TransformTracking&) { dirty = true; written = 0; return *this; }
     };
 
     // ------------------------------------------------------------------
@@ -118,7 +120,7 @@ namespace DXEngine
         DirectX::XMFLOAT4 rotation{ 0.0f, 0.0f, 0.0f, 1.0f };   // quaternion x, y, z, w
         DirectX::XMFLOAT3 scale{ 1.0f, 1.0f, 1.0f };
 
-        DirectX::XMFLOAT4X4 world = Identity();                 // written by TransformSystem
+        DirectX::XMFLOAT4X4 world = Identity();                 // written by TransformSystem (or SetWorld)
 
         TransformTracking tracking;                              // TransformSystem's bookkeeping: do not touch
 
@@ -151,6 +153,9 @@ namespace DXEngine
                    XMMatrixRotationQuaternion(XMLoadFloat4(&rotation)) *
                    XMMatrixTranslation(position.x, position.y, position.z);
         }
+
+        // For who knows the matrix before TransformSystem::Update works it out. Not by writing 'world': nobody would see that it is another one.
+        void SetWorld(const DirectX::XMFLOAT4X4& matrix) { world = matrix; tracking.written = 0; }
 
         DirectX::XMMATRIX World() const { return DirectX::XMLoadFloat4x4(&world); }
         DirectX::XMFLOAT3 WorldPosition() const { return { world._41, world._42, world._43 }; }

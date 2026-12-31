@@ -1,4 +1,5 @@
 #pragma once
+#include "scene/SceneIndex.h"
 #include "scene/ViewVolume.h"
 #include "scene/terrain/TerrainQuadtree.h"
 #include "renderer/Systems/WavesGpu.h"
@@ -69,7 +70,7 @@ namespace DXEngine
     // SceneExtraction: Scene -> BatchQueue. Replaces CullingSystem + RenderBatcher, which worked on a flat list of
     // Models submitted every frame. This reads the persistent Scene:
     //
-    //   for every entity with Transform + MeshRenderer:
+    //   for every entity with Transform + MeshRenderer that may be in view (SceneIndex: the others are not even looked at):
     //     skip if hidden / mesh invalid,  frustum-cull by world bounding sphere,
     //     resolve one material per submesh, route to background / opaque / transparent,
     //     sort (opaque by material, mesh, submesh, then near-to-far; transparent far-to-near),
@@ -109,8 +110,11 @@ namespace DXEngine
         // material: the scene does, and they stay alive for the frame.
         // 'camera' is the view the shadows are seen in: terrain casts with the same level of detail it is drawn with there (a different
         // surface would shadow itself). Without one it casts in full detail.
+        // 'among' (when given): of the meshes only those, which are the ones that may reach a shadow view (SceneIndex::Find). 'places' (when asked for): where in
+        // the index each caster stands, kNoPlace for one that is no entity's mesh (ground, plants), which 'among' says nothing about.
+        static constexpr uint32_t kNoPlace = UINT32_MAX;
         void ExtractShadowCasters(Scene& scene, std::vector<ShadowCaster>& items, std::vector<DirectX::BoundingSphere>& bounds,
-                                  const ExtractionCamera* camera = nullptr) const;
+                                  const ExtractionCamera* camera = nullptr, const FoundInScene* among = nullptr, std::vector<uint32_t>* places = nullptr) const;
 
         // What the camera sees, in the world: a frustum, or the box of an orthographic one.
         static ViewVolume BuildFrustum(const ExtractionCamera& camera);
@@ -154,6 +158,7 @@ namespace DXEngine
             int                      cull;        // RHI::CullMode as an int (sort key)
             const Material*          cutout = nullptr;   // the caster's material when it is a cut-out (sort key: one run per picture)
             uint32_t                 order;       // original position: keeps the sort deterministic
+            uint32_t                 place = kNoPlace;       // in the index
         };
 
         ExtractionConfig m_Config;
@@ -165,6 +170,9 @@ namespace DXEngine
 
         // Scratch memory reused every call so extraction allocates nothing after warm-up. Not state: Extract and
         // ExtractShadowCasters fully rewrite them, which is why this class must not be called from two threads at once.
+        mutable FoundInScene                 m_FoundScratch;             // what may be in view, and who that is
+        mutable std::vector<entt::entity>    m_EntityScratch;
+        mutable std::vector<uint32_t>        m_PlaceOfScratch;
         mutable std::vector<Candidate>       m_OpaqueScratch;
         mutable std::vector<SeeThroughCandidate> m_TransparentScratch;
         mutable std::vector<SeeThrough::Place*>  m_PlaceScratch;

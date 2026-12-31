@@ -321,12 +321,29 @@ namespace DXEngine
         entt::registry& reg = scene.Registry();
         const ViewVolume frustum = BuildFrustum(camera);
 
-        for (auto [entity, transform, renderer] : reg.view<TransformComponent, MeshRendererComponent>().each())
+        // ---- who may be in view: the rest of the scene is not looked at. (It is counted as if it had been: 'submitted' is what the view would show of it
+        // without culling)
+        const SceneIndex& index = SceneIndex::UpToDate(scene);
+        if (m_Config.frustumCulling) index.Find(frustum.Sides(), m_Config.boundsMargin, m_FoundScratch);
+        else index.All(m_FoundScratch);
+        index.List(m_FoundScratch, m_EntityScratch);
+        uint32_t shown = index.Shown(), looked = 0;
+        if (m_Hidden)
+            for (const uint32_t id : *m_Hidden)
+            {
+                const entt::entity entity = static_cast<entt::entity>(id);
+                if (!reg.valid(entity) || !reg.all_of<TransformComponent, MeshRendererComponent>(entity)) continue;
+                const MeshRendererComponent& renderer = reg.get<MeshRendererComponent>(entity);
+                if (renderer.visible && renderer.mesh && renderer.mesh->IsValid()) --shown;
+            }
+
+        for (const entt::entity entity : m_EntityScratch)
         {
+            const auto [transform, renderer] = reg.get<TransformComponent, MeshRendererComponent>(entity);
             if (!renderer.visible || !renderer.mesh || !renderer.mesh->IsValid() || IsHidden(entity))
                 continue;
 
-            ++stats.objectsSubmitted;
+            ++looked;
 
             const bool isSky = reg.all_of<SkyboxComponent>(entity);
             const SkinBinding skin = FindSkin(scene, reg, entity);
@@ -494,6 +511,9 @@ namespace DXEngine
                 m_TransparentScratch.push_back(through);
             }
         }
+
+        stats.objectsSubmitted += shown;
+        stats.objectsCulled += shown - looked;
 
         // ---- terrain: ONE instanced draw of the patch per terrain, a quadtree node per instance (nearest first), raised by the height image
         // in TerrainPatch.vs.hlsl. A terrain whose ground is not on the GPU yet (no device: WorldSystems makes it) draws nothing.
@@ -925,15 +945,20 @@ namespace DXEngine
     }
 
     void SceneExtraction::ExtractShadowCasters(Scene& scene, std::vector<ShadowCaster>& items, std::vector<DirectX::BoundingSphere>& bounds,
-                                               const ExtractionCamera* camera) const
+                                               const ExtractionCamera* camera, const FoundInScene* among, std::vector<uint32_t>* places) const
     {
         items.clear();
         bounds.clear();
         m_CasterScratch.clear();
         entt::registry& reg = scene.Registry();
 
-        for (auto [entity, transform, renderer] : reg.view<TransformComponent, MeshRendererComponent>().each())
+        const SceneIndex& index = SceneIndex::UpToDate(scene);
+        if (!among) { index.All(m_FoundScratch); among = &m_FoundScratch; }
+        index.List(*among, m_EntityScratch, &m_PlaceOfScratch);
+        for (size_t found = 0; found < m_EntityScratch.size(); ++found)
         {
+            const entt::entity entity = m_EntityScratch[found];
+            const auto [transform, renderer] = reg.get<TransformComponent, MeshRendererComponent>(entity);
             if (!renderer.visible || !renderer.castsShadows || !renderer.mesh || !renderer.mesh->IsValid() || IsHidden(entity))
                 continue;
             if (reg.all_of<SkyboxComponent>(entity))
@@ -980,6 +1005,7 @@ namespace DXEngine
                 c.cull                = static_cast<int>(material->GetCullMode());
                 c.cutout              = c.caster.CutoutMaterial();
                 c.order               = static_cast<uint32_t>(m_CasterScratch.size());
+                c.place               = m_PlaceOfScratch[found];
                 m_CasterScratch.push_back(c);
             }
         }
@@ -1113,5 +1139,8 @@ namespace DXEngine
         items.reserve(m_CasterScratch.size());
         bounds.reserve(m_CasterScratch.size());
         for (const CasterCandidate& c : m_CasterScratch) { items.push_back(c.caster); bounds.push_back(c.sphere); }
+        if (!places) return;
+        places->clear();
+        for (const CasterCandidate& c : m_CasterScratch) places->push_back(c.place);
     }
 }

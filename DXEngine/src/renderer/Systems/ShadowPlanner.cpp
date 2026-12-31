@@ -116,9 +116,17 @@ namespace DXEngine
         stats.shadowViews = static_cast<uint32_t>(out.views.size());
         if (out.views.empty()) return;
 
-        // ---- 4. casters: extracted once, then assigned to every view they can reach
+        // ---- 4. casters: what may reach some view (the rest of the scene is not looked at) is extracted once, then assigned to every view it does reach
         // A group (a tile of plants) wholly inside a view is taken whole; one on the view's edge has its plants tested one by one.
-        extraction.ExtractShadowCasters(*scene, out.casters, m_CasterBounds, &camera);
+        const SceneIndex& index = SceneIndex::UpToDate(*scene);
+        if (m_Found.size() < out.views.size()) m_Found.resize(out.views.size());
+        m_FoundByAny.Clear(index.Size());
+        for (size_t v = 0; v < out.views.size(); ++v)
+        {
+            index.Find(m_Volumes[v].Sides(), extraction.GetConfig().boundsMargin, m_Found[v]);
+            m_FoundByAny.Add(m_Found[v]);
+        }
+        extraction.ExtractShadowCasters(*scene, out.casters, m_CasterBounds, &camera, &m_FoundByAny, &m_CasterPlaces);
         for (size_t v = 0; v < out.views.size(); ++v)
         {
             ShadowView& view = out.views[v];
@@ -126,6 +134,7 @@ namespace DXEngine
             {
                 if (!out.casters[c].instances)
                 {
+                    if (m_CasterPlaces[c] != SceneExtraction::kNoPlace && !m_Found[v].Has(m_CasterPlaces[c])) continue;
                     if (!m_Volumes[v].Reaches(m_CasterBounds[c])) continue;
                     view.casters.push_back(c);
                     if (!view.partial.empty()) view.partial.push_back(0);
