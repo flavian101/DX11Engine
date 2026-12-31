@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "SceneFileController.h"
+#include "assets/AssetIds.h"
 #include "assets/AssetNames.h"
 #include "assets/FileOps.h"
 #include "project/FileUsers.h"
@@ -237,7 +238,7 @@ namespace DXEngine
             m_KeepOriginal.clear();
         }
 
-        const SceneIO::IoResult io = SceneIO::WriteTextFile(path, saved.text);
+        const SceneIO::IoResult io = SceneIO::WriteTextFile(path, AssetIds(ctx.projectRoot).Stamp(saved.text, path));
         if (!io.ok) { Report("save failed: " + io.error, true); return false; }     // the old file, if any, is intact
 
         for (const std::string& w : saved.warnings) Report("save: " + w, true);
@@ -258,6 +259,12 @@ namespace DXEngine
         std::string text;
         const SceneIO::IoResult io = copy.empty() ? SceneIO::ReadTextFile(path, text) : SceneIO::IoResult{ true, {} };
         if (!io.ok) { Report("open failed: " + io.error, true); return false; }
+        if (copy.empty())
+        {
+            AssetIds ids(ctx.projectRoot);                       // files that were moved since are the same ones
+            text = ids.Read(text);
+            if (const std::string moved = ids.Describe(); !moved.empty()) Report("open: " + moved, false);
+        }
 
         auto bridge = m_Hooks.makeBridge();
         if (!bridge) return false;

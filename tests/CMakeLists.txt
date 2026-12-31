@@ -151,6 +151,7 @@ dx_add_test(assets/model_cache_tests)           # an imported model kept ready t
 dx_add_test(assets/asset_catalog_tests)         # which model files lie in the assets folder
 dx_add_test(assets/asset_index_tests)           # every asset kind, cube map folders, the folder tree, queries, thumbnail maths
 dx_add_test(assets/project_import_tests)        # a file copied into the project with what it needs: places, names, nothing twice, all or nothing
+dx_add_test(assets/asset_ids_tests)             # a file moved without the editor is still the one a scene means: ids beside the files, copies, merges, what is remembered
 dx_add_test(assets/file_moves_tests)            # files and folders renamed, moved and deleted: who names them, what goes along, all or nothing, taken back
 dx_add_test(assets/model_import_settings_tests) # the "<model>.import" settings: unit, up axis, texture cap; the size in metres
 

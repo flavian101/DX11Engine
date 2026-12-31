@@ -2,6 +2,7 @@
 #include "GameBuild.h"
 #include "GameProject.h"
 #include "SceneFiles.h"
+#include "assets/AssetIds.h"
 #include "assets/AssetNames.h"
 #include "assets/AssetReferences.h"
 #include "assets/AssetIndex.h"
@@ -141,7 +142,7 @@ namespace DXEngine
 
                     // ---- the start scene is checked before anything else
                     std::string text;
-                    if (!ReadBytes(m_Options.scene, text)) return Fail("the scene '" + m_Options.scene.generic_string() + "' cannot be read");
+                    if (!ReadDocument(m_Options.scene, text)) return Fail("the scene '" + m_Options.scene.generic_string() + "' cannot be read");
                     const Json::ParseResult parsed = Json::Parse(text);
                     if (!parsed.ok) return Fail("the scene is not valid: " + parsed.error);
                     if (!parsed.value.IsObject() || parsed.value["format"].AsString() != "dxengine.scene") return Fail("the file is not a scene");
@@ -181,7 +182,7 @@ namespace DXEngine
                     if (startScene.empty()) return Fail("the scene '" + m_Options.scene.generic_string() + "' cannot be used");
                     m_Result.startScene = m_Out / startScene;
                     const std::vector<SceneFiles::Reached> scenes = SceneFiles::From(start, [this](const std::string& stored, std::string& out)
-                        { return ReadBytes(fs::path(AssetNames::FromStoredPath(stored, m_Root.generic_string())), out); });
+                        { return ReadDocument(fs::path(AssetNames::FromStoredPath(stored, m_Root.generic_string())), out); });
                     for (const SceneFiles::Reached& scene : scenes)
                     {
                         m_Result.scenes += scene.found ? 1 : 0;
@@ -481,6 +482,14 @@ namespace DXEngine
                     return destination;
                 }
 
+                // With the names of now, and without their ids: nothing is moved in a built game.
+                bool ReadDocument(const fs::path& file, std::string& text) const
+                {
+                    if (!ReadBytes(file, text)) return false;
+                    text = AssetIds(m_Root.generic_string()).Read(text);
+                    return true;
+                }
+
                 static bool IsDocument(const fs::path& file)
                 {
                     const std::string e = ExtensionOf(file);
@@ -494,7 +503,7 @@ namespace DXEngine
                     m_Mapped[stored] = destination;                      // (known before what is in it is read: one inside itself, two scenes with doors to each other, end here)
                     if (!m_Documents.insert(Lower(destination)).second) return true;                 // (the same file, spelled otherwise)
                     std::string text;
-                    if (!ReadBytes(file, text)) { Warn("'" + stored + "' cannot be read"); return false; }
+                    if (!ReadDocument(file, text)) { Warn("'" + stored + "' cannot be read"); return false; }
                     const Json::ParseResult parsed = Json::Parse(text);
                     if (!parsed.ok) { Warn("'" + stored + "' is not valid: " + parsed.error); return false; }
                     Write(destination, Rewrite(parsed.value).Dump() + "\n");

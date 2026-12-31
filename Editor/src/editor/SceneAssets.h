@@ -10,6 +10,9 @@
 // prefabs it has copies of, and what could not be loaded is made. Others that are missing are looked for at the same place, too: a folder that was
 // moved is found with one of its files.
 //
+// One that was moved in the Explorer while the editor is open is found by its id (AssetIds): TakeMoved says it to the editor, which tells everything that
+// is open (OpenNames). Nobody has to ask for that.
+//
 // A file from outside the project's folder is copied into it with CopyIn (ProjectImport, on a thread of its own), and the scene then uses the copy.
 //
 // Either loads the scene's contents anew (as Undo does), so it is asked for by the panels and done by the
@@ -38,6 +41,7 @@ namespace DXEngine
         Assets::AssetKind kind = Assets::AssetKind::Other;
         uint64_t sizeBytes = 0;
         bool missing = false;               // there is no such file
+        std::string movedTo;                // ... since it lies here now, moved without the editor (AssetIds)
         bool notLoaded = false;             // there is, but the scene was opened without it
         bool unreadable = false;            // there is, and was, but it could not be read
         bool lacks = false;                 // it was read, but the scene asks for a part it does not have: it is not quite the same file
@@ -66,6 +70,7 @@ namespace DXEngine
         // Every frame: takes a list that is ready and starts the next one when it is time. 'watched': somebody looks at it.
         void Update(EditorContext& ctx, bool watched);
         void UpdateNow(EditorContext& ctx);                       // ... and waits for it
+        void LookSoon() { m_Soon = true; }                        // files may have come, gone or been moved: somebody was in another program
         void LookAgain() { m_HasState = false; m_Text.reset(); }  // files have come, gone or got other names
         void SceneReplaced();                                     // another scene was opened: nothing is known about it yet
         // How it is made: no scene, no thread. 'root': the project's folder.
@@ -78,6 +83,9 @@ namespace DXEngine
         void AskWhereIs(const SceneAsset& asset);
         void AskWhereIs(const std::string& stored);
         void Replace(const std::string& stored, const std::string& file);
+        // Files that lie elsewhere now: the old name and the new one of each. Once.
+        std::vector<std::pair<std::string, std::string>> TakeMoved() { return std::exchange(m_MovedAway, {}); }
+        bool HasMoved() const { return !m_MovedAway.empty(); }
         void LoadAgain();                                         // what is there by now and was not when the scene was opened
         // Copies what lies outside into the project, with what it needs, each into the assets folder for its kind. The scene names the copies when all
         // are there (one undo step); one that cannot be copied, or not read from there, stays as it is.
@@ -124,8 +132,10 @@ namespace DXEngine
         bool m_HasState = false;
         double m_LookAgain = 0.0;
         bool m_Stale = false;                                    // what is being made is about a scene that is not open any more
+        bool m_Soon = false;
         std::set<std::string> m_WasAway;                         // the keys of files that were missing at some time since the scene was loaded
 
+        std::vector<std::pair<std::string, std::string>> m_MovedAway;
         Picker m_Picker;
         std::vector<std::pair<std::string, std::string>> m_Moves;     // stored name -> the file chosen
         bool m_LoadAgain = false;

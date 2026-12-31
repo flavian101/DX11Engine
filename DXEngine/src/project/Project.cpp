@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "Project.h"
+#include "assets/AssetIds.h"
 #include "audio/SoundJson.h"
 #include "serialization/Json.h"
 #include <algorithm>
@@ -122,6 +123,7 @@ namespace DXEngine
             const fs::path file = fs::is_regular_file(folderOrFile, ec) ? fs::absolute(folderOrFile, ec).lexically_normal() : *FileIn(*folder);
             std::string text;
             if (!ReadText(file, text)) { r.error = "'" + file.generic_string() + "' cannot be read"; return r; }
+            text = AssetIds(folder->generic_string()).Read(text);
             if (!FromJson(text, r.info, &r.error)) { r.error = file.filename().generic_string() + ": " + r.error; return r; }
             if (r.info.name.empty()) r.info.name = file.stem().string();
             r.folder = *folder;
@@ -162,13 +164,14 @@ namespace DXEngine
         {
             std::string before;
             ReadText(file, before);
+            before = AssetIds::Strip(before);
             const std::string now = ToJson(info, before);
             if (now == before) return {};
             // whole or not at all: written beside it, then put in its place
             fs::path made = file;
             made += ".new";
             std::error_code ec;
-            if (WriteText(made, now)) fs::rename(made, file, ec);
+            if (WriteText(made, AssetIds(file.parent_path().generic_string()).Stamp(now, file.generic_string()))) fs::rename(made, file, ec);
             else ec = std::make_error_code(std::errc::io_error);
             if (!ec) return {};
             std::error_code ignored;

@@ -17,6 +17,7 @@
 #include "PlatformDialogs.h"
 #include "project/EngineAssetBridge.h"
 #include "assets/AssetNames.h"
+#include "assets/FileOps.h"
 #include "scene/material/MaterialLibrary.h"
 #include "scene/SceneMaterials.h"
 #include "scene/prefab/PrefabLibrary.h"
@@ -452,6 +453,10 @@ namespace DXEngine
         m_Ctx.canRedo = m_History.CanRedo();
         m_Assets.Update(m_Ctx);
         if (!editing) CommitEdits();
+        // Back from another program, the Explorer for one: the files may lie elsewhere now.
+        DWORD process = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &process);
+        if (const bool inFront = process == GetCurrentProcessId(); inFront != std::exchange(m_WasInFront, inFront) && inFront) m_Ctx.sceneAssets.LookSoon();
         m_Ctx.sceneAssets.Update(m_Ctx, m_Assets.ShowsUsed());
         if (m_Ctx.sceneAssets.TakeNewFiles() || std::exchange(m_Ctx.filesAdded, false)) m_Assets.Rescan();                 // they show in the Content Browser
     }
@@ -558,27 +563,8 @@ namespace DXEngine
             Notify("Nothing was changed: undo is off for the open scene. Open another one first");
             return;
         }
-        std::vector<Entity> keep;                           // (as ApplyHistory)
-        keep.push_back(m_StressTest);
-        if (m_Ctx.scene) for (Entity e : m_Hierarchy.Model().ExpandedEntities(*m_Ctx.scene)) keep.push_back(e);
-
         AssetFileTools::Outcome r = files.Apply(m_Ctx);
-        if (!r.renamed.Empty())
-        {
-            m_Views.Renamed(r.renamed);
-            m_ViewScene = r.renamed.Now(m_ViewScene);
-            m_Views.Save();
-            const OpenNames open{ m_Ctx, m_History, m_SceneFile.get(), m_Loaded.get(), &r.written };
-            const UndoHistory::Outcome told = open.Tell(r.renamed, keep);
-            if (!told.kept.empty())
-            {
-                m_StressTest = told.kept.front();
-                for (size_t i = 1; i < told.kept.size(); ++i) m_Hierarchy.Model().SetExpanded(told.kept[i], true);
-            }
-            for (const std::string& w : told.warnings) r.warnings.push_back(w);
-            if (!told.ok) r.warnings.push_back("the open scene could not take the new names: " + told.error);
-            if (const std::string last = r.renamed.Now(m_Prefs.lastScene); last != m_Prefs.lastScene) { m_Prefs.lastScene = last; SaveEditorPrefs(m_Prefs); }
-        }
+        if (!r.renamed.Empty()) TellNames(r.renamed, &r.written, r.warnings);
         if (!r.deleted.empty())
         {
             std::vector<std::string> paths;
@@ -590,13 +576,62 @@ namespace DXEngine
         }
         for (const std::string& w : r.warnings) LogLine("files: " + w, true);
         if (!r.message.empty()) { LogLine("files: " + r.message, !r.ok); Notify(r.message); }
-        if (!r.renamed.Empty() || !r.deleted.empty())
-        {
-            Fonts::Forget();
-            if (SoundEngine::Exists()) SoundEngine::Get().Library().Refresh();
-            if (Renderer::HasInstance()) Renderer::Get().ForgetSprites();
-        }
+        if (!r.renamed.Empty() || !r.deleted.empty()) ReadFilesAgain();
         m_Assets.FilesChanged(m_Ctx, r);
+        m_SceneBrowser.Refresh();
+        m_Ctx.sceneState = m_History.State();
+        CommitEdits();
+    }
+
+    bool Editor::TellNames(RenamedFiles& renamed, const std::vector<std::string>* written, std::vector<std::string>& warnings)
+    {
+        std::vector<Entity> keep;                           // (as ApplyHistory)
+        keep.push_back(m_StressTest);
+        if (m_Ctx.scene) for (Entity e : m_Hierarchy.Model().ExpandedEntities(*m_Ctx.scene)) keep.push_back(e);
+        m_Views.Renamed(renamed);
+        m_ViewScene = renamed.Now(m_ViewScene);
+        m_Views.Save();
+        const OpenNames open{ m_Ctx, m_History, m_SceneFile.get(), m_Loaded.get(), written };
+        const UndoHistory::Outcome told = open.Tell(renamed, keep);
+        if (!told.kept.empty())
+        {
+            m_StressTest = told.kept.front();
+            for (size_t i = 1; i < told.kept.size(); ++i) m_Hierarchy.Model().SetExpanded(told.kept[i], true);
+        }
+        for (const std::string& w : told.warnings) warnings.push_back(w);
+        if (!told.ok) warnings.push_back("the open scene could not take the new names: " + told.error);
+        if (const std::string last = renamed.Now(m_Prefs.lastScene); last != m_Prefs.lastScene) { m_Prefs.lastScene = last; SaveEditorPrefs(m_Prefs); }
+        return told.ok;
+    }
+
+    void Editor::ReadFilesAgain()
+    {
+        Fonts::Forget();
+        if (SoundEngine::Exists()) SoundEngine::Get().Library().Refresh();
+        if (Renderer::HasInstance()) Renderer::Get().ForgetSprites();
+    }
+
+    // Files the open scene uses were moved in the Explorer, or by another program, and are found by their ids (SceneAssets, AssetIds). The scene goes on with
+    // their new names, as after a move in the Content Browser; there is nothing to ask, and no undo step.
+    void Editor::FollowMovedFiles()
+    {
+        if (!m_Ctx.sceneAssets.HasMoved() || !m_Ctx.scene || !m_History.IsActive() || IsPlaying()) return;
+        if (m_Ctx.files.IsPending() || InAGesture() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) || m_Assets.IsReading() || m_Ctx.sceneAssets.CopyingCount() > 0) return;
+        CommitEdits();
+        m_Ctx.timeline.Rest(m_Ctx);
+        std::vector<std::pair<std::string, std::string>> moved = m_Ctx.sceneAssets.TakeMoved();
+        const auto isThere = [&](const std::string& file) { std::error_code ec; return std::filesystem::exists(FileOps::ToPath(AssetNames::FromStoredPath(file, ProjectRoot())), ec); };
+        std::erase_if(moved, [&](const auto& m) { return m_NotFollowed.count(m) || isThere(m.first) || !isThere(m.second); });
+        if (moved.empty()) return;
+        RenamedFiles renamed(ProjectRoot());
+        for (const auto& [was, now] : moved) renamed.Add(was, now);
+        std::vector<std::string> warnings;
+        if (!TellNames(renamed, nullptr, warnings)) m_NotFollowed.insert(moved.begin(), moved.end());
+        ReadFilesAgain();
+        for (const std::string& w : warnings) LogLine("files: " + w, true);
+        for (const auto& [was, now] : moved) LogLine("files: '" + was + "' is '" + now + "' now", false);
+        Notify(moved.size() == 1 ? "Found again: " + moved.front().second + " (it was moved)" : std::to_string(moved.size()) + " files were moved, and are found again");
+        m_Assets.Rescan();
         m_SceneBrowser.Refresh();
         m_Ctx.sceneState = m_History.State();
         CommitEdits();
@@ -1082,7 +1117,7 @@ namespace DXEngine
         { DX_CPU_SCOPE("Undo requests"); ApplyHistoryRequests(); }                             // before anything is drawn: undo replaces the scene's contents
         { DX_CPU_SCOPE("Prefab requests"); ApplyPrefabRequests(); }
         { DX_CPU_SCOPE("Files found again"); ApplyAssetRequests(); }
-        { DX_CPU_SCOPE("Files moved or deleted"); ApplyFileRequests(); }
+        { DX_CPU_SCOPE("Files moved or deleted"); ApplyFileRequests(); FollowMovedFiles(); }
         { DX_CPU_SCOPE("Models that arrived"); BringInModels(); }                              // also while the Content Browser is hidden
 
         { DX_CPU_SCOPE("Timeline (what is seen)"); m_Ctx.timeline.Update(m_Ctx, m_ShowTimeline && m_Timeline.IsSeen(), ImGui::GetIO().DeltaTime); }

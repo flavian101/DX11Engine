@@ -60,6 +60,10 @@ a project moves between machines as a whole; the engine's own files are named `e
 is. The sample models and textures are a project of their own, outside the repository: open it with File > Open Project, and set
 `-DDXENGINE_SAMPLES_DIR=<its folder>` when configuring so the tests that load its models find them.
 
+Files of a project may be moved and renamed, in the Content Browser or without the editor: a file that something names gets a small
+`<file>.id` beside it, and what names it finds it by that. Put the `.id` files into version control with the files they belong to
+(`.cache/` and `.editor/` stay out of it).
+
 The Editor watches the shader files (and the files they `#include`) under the engine root and rebuilds what depends on a saved one
 within about half a second; a compile error shows in the status bar, in the Console and in Renderer > Shaders, and the old version
 keeps drawing until the file compiles. After a CMake build the engine root is the executable's folder, so edit the copy of a shader

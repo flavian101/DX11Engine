@@ -3,6 +3,7 @@
 #include "EditorContext.h"
 #include "PlatformDialogs.h"
 #include "assets/AssetCatalog.h"
+#include "assets/AssetIds.h"
 #include "assets/AssetNames.h"
 #include "assets/AssetReferences.h"
 #include "core/LoadProgress.h"
@@ -147,6 +148,7 @@ namespace DXEngine
 
         // What a material file names is used by whoever uses the file. (Read from the disk: it is written with every change.)
         std::map<size_t, std::set<size_t>> inside;
+        AssetIds ids(root);
         const auto withInside = [&](std::set<size_t> files)
         {
             const std::set<size_t> named = files;
@@ -159,7 +161,7 @@ namespace DXEngine
                     std::ifstream in(ToPath(Whole(assets[f].stored, root)), std::ios::binary);
                     std::ostringstream text;
                     text << in.rdbuf();
-                    std::set<size_t> its = filesOf(Json::Parse(text.str()).value["material"]);
+                    std::set<size_t> its = filesOf(Json::Parse(ids.Read(text.str())).value["material"]);
                     for (const size_t i : its) assets[f].waits = assets[f].waits || (assets[i].missing && assets[i].kind == AssetKind::Model);
                     files.insert(its.begin(), its.end());
                     inside.emplace(f, std::move(its));
@@ -182,6 +184,12 @@ namespace DXEngine
             for (const size_t f : withInside(std::move(files))) assets[f].users.push_back(id);
         }
         for (const size_t f : filesOf(scene["environment"])) assets[f].environment = true;
+
+        // Those that are there are remembered as they are now; those that are not may have been moved.
+        std::vector<std::string> there;
+        for (const SceneAsset& a : assets) if (!a.missing && !a.engine && !a.outside && !a.ground) there.push_back(a.stored);
+        ids.Remember(there);
+        for (SceneAsset& a : assets) if (a.missing && !a.ground) a.movedTo = ids.WhereIs(a.stored);
         return assets;
     }
 
@@ -203,7 +211,7 @@ namespace DXEngine
 
         const bool another = !m_HasState || m_Scene != ctx.scene || m_State != ctx.sceneState;
         const double now = Seconds();
-        if (!another && (now < m_LookAgain || !(watched || m_Missing || m_NotLoaded || m_Unreadable || std::any_of(m_Assets.begin(), m_Assets.end(), [](const SceneAsset& a) { return a.lacks; })))) return;
+        if (!another && !m_Soon && (now < m_LookAgain || !(watched || m_Missing || m_NotLoaded || m_Unreadable || std::any_of(m_Assets.begin(), m_Assets.end(), [](const SceneAsset& a) { return a.lacks; })))) return;
         if (another || !m_Text)                                   // (files come and go: looking again needs no new text)
         {
             const std::string* text = ctx.sceneText ? ctx.sceneText() : nullptr;
@@ -216,6 +224,7 @@ namespace DXEngine
         m_State = ctx.sceneState;
         m_HasState = true;
         m_LookAgain = now + 4.0;
+        m_Soon = false;
         m_Next = std::async(std::launch::async, [text = m_Text, root = ctx.projectRoot] { return Scan(*text, root); });
     }
 
@@ -238,6 +247,7 @@ namespace DXEngine
         m_NotCopied.clear();
         m_Held = false;
         m_WasAway.clear();
+        m_MovedAway.clear();
         ++m_Version;
         m_Text.reset();
         m_HasState = false;
@@ -273,6 +283,8 @@ namespace DXEngine
             if (first && !away) (thing.lacks ? first->lacks : wasAway ? first->notLoaded : first->unreadable) = true;       // everything it needs is there
         }
         for (SceneAsset& a : assets) if (a.ground && !wanted.count(&a)) a.missing = false;     // sculpted and not saved yet: it is in memory
+        m_MovedAway.clear();
+        for (const SceneAsset& a : assets) if (!a.movedTo.empty()) m_MovedAway.push_back({ a.stored, a.movedTo });
 
         std::stable_sort(assets.begin(), assets.end(), [](const SceneAsset& a, const SceneAsset& b)
         {
@@ -289,7 +301,7 @@ namespace DXEngine
         if (assets.size() == m_Assets.size() && std::equal(assets.begin(), assets.end(), m_Assets.begin(), same)) return;
         std::set<std::string> known;
         for (const SceneAsset& a : m_Assets) if (a.missing) known.insert(a.stored);
-        const bool more = std::any_of(assets.begin(), assets.end(), [&](const SceneAsset& a) { return a.missing && !known.count(a.stored); });
+        const bool more = std::any_of(assets.begin(), assets.end(), [&](const SceneAsset& a) { return a.missing && a.movedTo.empty() && !known.count(a.stored); });
         m_Assets = std::move(assets);
         m_Missing = static_cast<size_t>(std::count_if(m_Assets.begin(), m_Assets.end(), [](const SceneAsset& a) { return a.missing; }));
         m_NotLoaded = static_cast<size_t>(std::count_if(m_Assets.begin(), m_Assets.end(), [](const SceneAsset& a) { return a.notLoaded; }));
@@ -330,7 +342,7 @@ namespace DXEngine
                 std::ostringstream text;
                 text << in.rdbuf();
                 bool names = false;
-                AssetReferences::ForEach(Json::Parse(text.str()).value, [&](const AssetReferences::Reference& r) { names = names || keys.count(KeyOf(r.file, ctx.projectRoot)) > 0; });
+                AssetReferences::ForEach(Json::Parse(AssetIds(ctx.projectRoot).Read(text.str())).value, [&](const AssetReferences::Reference& r) { names = names || keys.count(KeyOf(r.file, ctx.projectRoot)) > 0; });
                 if (!names) continue;
                 keys.insert(KeyOf(a.stored, ctx.projectRoot));
                 stored.push_back(a.stored);

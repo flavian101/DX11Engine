@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "project/FileMoves.h"
 #include "core/LoadProgress.h"
+#include "assets/AssetIds.h"
 #include "assets/FileOps.h"
 #include "assets/AssetIndex.h"
 #include "assets/SameBytes.h"
@@ -57,7 +58,7 @@ namespace DXEngine::FileMoves
         bool IsDocument(const std::string& name)
         {
             const std::string e = Lower(Utf8(ToPath(name).extension()));
-            return e == ".dxscene" || e == ".dxprefab" || e == ".dxmat" || e == ".dxgraph" || e == ".dxscatter" || e == ".dxfoliage" || e == ".dxrock" || e == ".dxproject" || e == ".terrain" || e == ".import" || e == ".bak";
+            return e == ".dxscene" || e == ".dxprefab" || e == ".dxmat" || e == ".dxgraph" || e == ".dxscatter" || e == ".dxfoliage" || e == ".dxrock" || e == ".dxproject" || e == ".terrain" || e == ".import" || e == AssetIds::kExtension || e == ".bak";
         }
         // A model and a picture may have settings beside them, "<file>.import" (ModelImportSettings, TextureSettings).
         bool HasSettings(const fs::path& file) { return ModelFiles::IsModel(file) || Assets::IsTextureExtension(Lower(Utf8(file.extension()))); }
@@ -145,6 +146,7 @@ namespace DXEngine::FileMoves
             else
             {
                 goes(from, target);
+                if (fs::is_regular_file(project.Whole(from + AssetIds::kExtension), ec)) goes(from + AssetIds::kExtension, target + AssetIds::kExtension);
                 if (HasSettings(source))
                 {
                     if (project.KeyOf(from) != project.KeyOf(target) && fs::exists(project.Whole(target + ".import"), ec)) no("There are import settings of another file at " + Quoted(target + ".import") + ".");
@@ -252,6 +254,8 @@ namespace DXEngine::FileMoves
                 if (shared.count(key)) plan.copies.push_back(m);
                 else if (to.emplace(key, m.to).second) plan.along.push_back(m);
             }
+            for (size_t i = 0, count = plan.along.size(); i < count; ++i)      // (its id with it; a copy is another file)
+                if (const Move id{ plan.along[i].from + AssetIds::kExtension, plan.along[i].to + AssetIds::kExtension }; fs::is_regular_file(project.Whole(id.from), ec)) plan.along.push_back(id);
             for (auto* list : { &plan.along, &plan.copies })             // (a picture's own settings, with it)
                 for (size_t i = 0, count = list->size(); i < count; ++i)
                 {
@@ -293,6 +297,8 @@ namespace DXEngine::FileMoves
         {
             const fs::path a = project.Whole(from), b = project.Whole(target);
             makeFolder(b.parent_path());
+            // (the id of a file that was there and is gone)
+            if (std::string left; AssetIds::IsIdFile(target) && Key(a) != Key(b) && FileOps::Read(b, left) && fs::remove(b, ec)) undo.push_back([b, left] { FileOps::Write(b, left); });
             std::error_code why;
             if (!FileOps::Move(a, b, why)) throw Failed{ Quoted(from) + " could not be moved: " + (why ? why.message() : std::string("it is in use")) + " (is it open in another program?)" };
             undo.push_back([a, b] { std::error_code e; fs::create_directories(a.parent_path(), e); FileOps::Move(b, a, e); });
@@ -321,14 +327,16 @@ namespace DXEngine::FileMoves
             // the documents as they are now, and as they will be
             struct Document { fs::path at; std::string name, before, after; };
             std::vector<Document> documents;
+            AssetIds ids(plan.root);
             for (const FileUsers::User& user : users)
             {
                 Document d;
                 d.name = result.renamed.Now(user.file);
                 d.at = project.Whole(d.name);
                 if (!FileOps::Read(project.Whole(user.file), d.before)) throw Failed{ user.file + " cannot be read any more" };
-                d.after = result.renamed.In(d.before);
-                if (d.after != d.before) documents.push_back(std::move(d));
+                const std::string says = ids.Read(d.before);              // (what was moved without the editor, too)
+                d.after = result.renamed.In(says);
+                if (d.after != says) documents.push_back(std::move(d));
             }
 
             std::set<std::string> inFolders;                             // files that move with their folder
@@ -380,7 +388,7 @@ namespace DXEngine::FileMoves
             for (const Document& d : documents)
             {
                 std::string why;
-                if (!FileOps::Write(d.at, d.after, &why)) throw Failed{ why };
+                if (!FileOps::Write(d.at, AssetIds::IsDocument(d.name) ? AssetIds(plan.root).Stamp(d.after, Utf8(d.at)) : d.after, &why)) throw Failed{ why };
                 undo.push_back([at = d.at, before = d.before] { FileOps::Write(at, before); });
                 result.changed.push_back(d.name);
             }
@@ -417,6 +425,7 @@ namespace DXEngine::FileMoves
             if (used.count(project.KeyOf(m.to)) || project.KeyOf(m.from) == project.KeyOf(m.to) || !SameBytes(project.Whole(m.from), project.Whole(m.to))) continue;
             std::error_code ec;
             if (fs::remove(project.Whole(m.to), ec)) gone.push_back(m.to);
+            fs::remove(project.Whole(m.to + AssetIds::kExtension), ec);
         }
         RemoveEmptied(root, gone, "assets");
     }
@@ -452,6 +461,7 @@ namespace DXEngine::FileMoves
             {
                 out.asked.push_back(file);
                 goes(file);
+                if (fs::is_regular_file(project.Whole(file + AssetIds::kExtension), ec)) goes(file + AssetIds::kExtension);
                 if (HasSettings(project.Whole(file)) && fs::is_regular_file(project.Whole(file + ".import"), ec)) goes(file + ".import");
             }
         }
@@ -509,7 +519,8 @@ namespace DXEngine::FileMoves
             if (const uintmax_t size = fs::file_size(project.Whole(name), ec); !ec) out.alongBytes += size;
         }
         for (size_t i = 0, count = out.along.size(); i < count; ++i)
-            if (const std::string settings = out.along[i] + ".import"; fs::is_regular_file(project.Whole(settings), ec)) out.along.push_back(settings);
+            for (const char* beside : { ".import", AssetIds::kExtension })
+                if (const std::string also = out.along[i] + beside; fs::is_regular_file(project.Whole(also), ec)) out.along.push_back(also);
         out.stopped = stopped();
         return out;
     }

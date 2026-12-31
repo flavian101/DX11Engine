@@ -2,6 +2,7 @@
 // a temp folder, rewrites the names to point there, and the scene loads from that folder alone (with the engine's own bridge too).
 // No GPU: the "Game.exe" is a stand-in file and textures are checked by name, not decoded.
 #include "audio/SoundComponents.h"
+#include "assets/AssetIds.h"
 #include "assets/AssetNames.h"
 #include "game/BuiltinComponents.h"
 #include "project/EngineAssetBridge.h"
@@ -613,6 +614,37 @@ static void TestScenesBehindDoors()
     (void)tower;
 }
 
+// Files that were moved without the editor since the scenes were saved (AssetIds): the game has them where they are now, and neither ids nor lists.
+static void TestMovedFiles()
+{
+    TestProject p;
+    MakeConnected(p);
+    WriteFile(p.root / "Fort.dxproject", "{ \"format\": \"dxengine.project\", \"version\": 1 }");
+    const std::string root = p.root.generic_string();
+    for (const char* file : { "assets/prefabs/gate.dxprefab", "assets/scenes/fort.dxscene", "assets/scenes/crypt.dxscene", "assets/scenes/cliff.dxscene" })
+        WriteFile(p.root / file, AssetIds(root).Stamp(ReadFile(p.root / file)));
+    const auto move = [&](const std::string& from, const std::string& to, bool with)
+    {
+        fs::create_directories((p.root / to).parent_path());
+        fs::rename(p.root / from, p.root / to);
+        if (with) fs::rename(p.root / (from + ".id"), p.root / (to + ".id"));
+    };
+    move("assets/textures/moss.png", "assets/pictures/green.png", true);
+    move("assets/textures/bones.png", "assets/pictures/white.png", false);           // (its .id stayed behind)
+    move("assets/prefabs/gate.dxprefab", "assets/gate.dxprefab", true);
+    move("assets/scenes/crypt.dxscene", "assets/scenes/deep/crypt.dxscene", true);
+    const GameBuild::Result r = GameBuild::Build(ConnectedOptions(p));
+    for (const std::string& w : r.warnings) std::printf("  warning: %s\n", w.c_str());
+    CHECK(r.ok && r.warnings.empty() && r.scenes == 4);
+    for (const char* file : { "assets/pictures/green.png", "assets/pictures/white.png", "assets/gate.dxprefab", "assets/scenes/deep/crypt.dxscene" }) CHECK(fs::is_regular_file(p.output / file));
+    for (const auto& e : fs::recursive_directory_iterator(p.output))
+    {
+        CHECK(e.path().extension() != ".id" && e.path().filename() != "asset_ids.json");
+        const std::string kind = e.path().extension().string();
+        if (kind == ".dxscene" || kind == ".dxprefab") CHECK(ReadFile(e.path()).find("assetIds") == std::string::npos && ReadFile(e.path()).find("moss.png") == std::string::npos);
+    }
+}
+
 static void TestBuildingAgain()
 {
     TestProject p;
@@ -904,6 +936,7 @@ int main(int argc, char** argv)
         { "refusals: the project itself, no runtime, bad scene", TestRefusals },
         { "where files go",                                    TestDestinations },
         { "every scene behind a door",                         TestScenesBehindDoors },
+        { "files that were moved without the editor",          TestMovedFiles },
         { "building again: only what changed",                 TestBuildingAgain },
         { "compiled shaders",                                  TestCompiledShaders },
         { "stopping it",                                       TestStopping },

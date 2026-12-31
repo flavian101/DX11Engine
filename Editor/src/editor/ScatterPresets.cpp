@@ -2,6 +2,7 @@
 #include "editor/ScatterPresets.h"
 #include "editor/AssetPicker.h"
 #include "editor/EditorContext.h"
+#include "assets/AssetIds.h"
 #include "assets/AssetNames.h"
 #include "core/Log.h"
 #include "scene/scatter/ScatterPreset.h"
@@ -61,8 +62,10 @@ namespace DXEngine
         const std::filesystem::path file = FileOf(ctx, stored);
         std::error_code ec;
         std::filesystem::create_directories(file.parent_path(), ec);
+        const std::u8string path = file.generic_u8string();
+        const std::string text = AssetIds(ctx.projectRoot).Stamp(written.text, std::string(path.begin(), path.end()));
         std::ofstream out(file, std::ios::binary | std::ios::trunc);
-        out << written.text;
+        out << text;
         out.close();
         if (!out)
         {

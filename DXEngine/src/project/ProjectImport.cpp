@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ProjectImport.h"
+#include "assets/AssetIds.h"
 #include "assets/AssetCatalog.h"
 #include "assets/AssetIndex.h"
 #include "assets/AssetReferences.h"
@@ -48,7 +49,7 @@ namespace DXEngine
         // different, and those files are the same.
         bool SamePrefab(const fs::path& original, const fs::path& copy, const std::atomic<bool>* stop, int depth = 0)
         {
-            const auto read = [](const fs::path& p) { std::ifstream in(p, std::ios::binary); std::ostringstream text; text << in.rdbuf(); return Json::Parse(text.str()); };
+            const auto read = [](const fs::path& p) { std::ifstream in(p, std::ios::binary); std::ostringstream text; text << in.rdbuf(); return Json::Parse(AssetIds::Strip(text.str())); };
             const Json::ParseResult one = read(original), other = read(copy);
             if (depth > 8 || !one.ok || !other.ok) return false;
             const auto names = [](const Json::Value& v, std::vector<std::string>& out)

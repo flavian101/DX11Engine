@@ -4,6 +4,7 @@
 #include "EditorTheme.h"
 #include "PropertyGrid.h"
 #include "SceneIO.h"
+#include "assets/AssetIds.h"
 #include "assets/AssetNames.h"
 #include "core/BusyWork.h"
 #include "game/GameProject.h"
@@ -99,7 +100,7 @@ namespace DXEngine
         // (read again every few seconds while the window is open: a door may lead elsewhere since. In the background: a scene can be large.)
         m_Looking = std::async(std::launch::async, [start, root = m_Root]
         {
-            return SceneFiles::From(start, [&root](const std::string& stored, std::string& text) { return SceneIO::ReadTextFile(AssetNames::FromStoredPath(stored, root), text).ok; });
+            return SceneFiles::From(start, [&root](const std::string& stored, std::string& text) { if (!SceneIO::ReadTextFile(AssetNames::FromStoredPath(stored, root), text).ok) return false; text = AssetIds(root).Read(text); return true; });
         });
     }
 

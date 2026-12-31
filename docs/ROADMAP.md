@@ -186,9 +186,18 @@ assets.
   material's name plus ONLY the keys that differ: `{"ref": "model/horse.fbx#material/0", "roughness": 0.35, "state": {..}, "textures":
   {"Normal": null}}` (a texture of `null` was taken away). Loading starts from a copy of the named material, so every key that is not
   there keeps following the model; a model that cannot be loaded drops the override with a warning (the entity falls back to the mesh's own
-  material). An override of a material the bridge has no name for is written in full; one whose shading was changed also says `"shading"`. Decision: names, like Godot's `res://`
-  paths, because they need no extra files; an asset id (a `.meta` file next to each asset) is the upgrade when moving or renaming files
-  becomes a daily pain.
+  material). An override of a material the bridge has no name for is written in full; one whose shading was changed also says `"shading"`. Files are said by name and
+  by id, as Godot does it since 4.0: see the next point.
+* **A file is the same one wherever it lies** (`assets/AssetIds`). The first time something names a file of the project, it gets an id: 16 hex digits in
+  `<file>.id` beside it, which belongs into version control. The names in a document stay readable and stand where they always did; at its end is a list, `"assetIds": {"assets/oak.glb": "9f3c..."}`.
+  Reading a document (`Read`) takes the list off and puts the names of now into the text, so nothing behind it knows about ids; writing one (`Stamp`) puts it there. Older documents have no list and work as before.
+  * So a file may be moved or renamed in the Explorer, by git or on another branch: scenes, prefabs, materials, scatter presets, foliage files and the `.dxproject` still find it, in the editor, in Build Game, and while the scene is open
+    (`SceneAssets::TakeMoved`, `Editor::FollowMovedFiles`: looked at when the editor comes to the front again). The document itself is rewritten when it is saved next.
+  * The `.id` need not be moved with it: `.cache/asset_ids.json` remembers the size and the time of change of each file, and one that is found by that gets its id back. Only on the same computer, and not when the file was changed as well.
+  * The first id is made of the name and the size, so two branches that name the same file for the first time agree. A copy that was made with its `.id` gets one of its own when something names it.
+  * The id counts, not the name: two files that change their names are followed. When no file has the id the name counts. When several could be meant, none is taken: "Find file...".
+  * Not covered: what a model names inside its own file, files outside the project, and a file that was moved AND changed without its `.id`.
+  * Tests: `asset_ids_tests`, `game_build_tests` "files that were moved without the editor", `asset_file_tools_tests` "moved by another program".
 * **A material file** (`*.dxmat`, `"format": "dxengine.material"`, `scene/material/MaterialLibrary`) is one material for many objects: the same keys as an
   entry of the `materials` table, below `"material"`, and its name is the file's name. A scene and a prefab write `{"ref": "assets/materials/Brass.dxmat"}`. One host has
   one `Material` object per file, so a change is seen everywhere at once; the editor writes the file at each undo step, and Undo and Play put the values back
@@ -1762,7 +1771,7 @@ cameras, J hierarchy and Inspector. One commit per phase.
   folder dropped on another folder (a tile, the tree, the path above the tiles), new folders (empty ones are shown). Every scene, prefab, scatter preset,
   foliage file and the project's start scene that names a file is updated with it, all of them or nothing; "Take back" undoes the last one. Deleting
   goes to the Recycle Bin and first says who uses the file; what uses it keeps the name, so a file that is put back is found again.
-  * Names are rewritten (as Godot does), no ids and no redirectors: a project's files stay readable text, and nothing is left behind.
+  * Names are rewritten, and no redirectors are left behind: a project's files stay readable text. The `.id` of a file goes with it.
   * `FileMoves` (engine, no window): `Look` finds who names the files and what is in the way, `Do` moves, rewrites and checks that every model still finds
     its pictures; when anything fails everything goes back. A model's import settings go with it, and so do the files it needs when it goes to another
     folder (copied when others need them). What a model names inside its own file cannot be changed: such a picture keeps its name and place, and the
@@ -1772,7 +1781,7 @@ cameras, J hierarchy and Inspector. One commit per phase.
   * `AssetFileTools` (editor) asks, looks on a thread and does it between two frames, not while a file is being loaded; the Scenes window uses the same one.
   * File names are UTF-8 in every program of the engine (`cmake/Utf8.manifest`), so any letters work whatever the system's language is.
   * Tests: `file_moves_tests`, `asset_file_tools_tests` (`--look <folder>` writes pictures). *Not in C3:* renaming a model means it is prepared once more
-    when it is loaded next; changes made in the Explorer are seen as missing files (C1's "Find file...").
+    when it is loaded next. (Changes made in the Explorer are followed by the ids of the files since `AssetIds`, see "Scene files".)
 * C4 (done, tested natively): **faster daily use.** The left column also has *Favourites* (files and folders with a star: on the tile, in the menu, or
   dropped there) and *Recent* (the last 40 files that were added to a scene, opened, imported or chosen for something). The lists of the asset fields show
   both first. The folder, the view, the filter, list or tiles and the sizes are as they were left at the next start; what was typed into the search is not.

@@ -16,6 +16,7 @@
 #include "assets/model/ModelLoader.h"
 #include <optional>
 #include <filesystem>
+#include <set>
 #include "AnimationStatesPanel.h"
 #include "TimelinePanel.h"
 #include "MaterialGraphPanel.h"
@@ -188,6 +189,12 @@ namespace DXEngine
         void ApplyPrefabRequests();                     // what the panels asked of PrefabTools: before anything is drawn, as undo
         void ApplyAssetRequests();                      // ... and of SceneAssets
         void ApplyFileRequests();                       // ... and of AssetFileTools
+        void FollowMovedFiles();                        // files that were moved without the editor
+        // Tells everything that is open that files have other names. 'written': the documents that say so on the disk (null: whoever reads them is told).
+        bool TellNames(RenamedFiles& renamed, const std::vector<std::string>* written, std::vector<std::string>& warnings);
+        std::set<std::pair<std::string, std::string>> m_NotFollowed;      // (said once)
+        bool m_WasInFront = true;
+        void ReadFilesAgain();                          // what is kept by the name of its file, and is quickly made
         std::unique_ptr<IAssetBridge> MakeBridge();      // names and finds assets, as scene files do
         std::string ProjectRoot() const;                  // what stored asset and scene paths are relative to (the working directory: Main.h entered the root)
         void SetPlayView(bool editorView);                // Tools > Play from (remembered)

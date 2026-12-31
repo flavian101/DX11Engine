@@ -1,4 +1,5 @@
 #pragma once
+#include "assets/AssetIds.h"
 #include "assets/ImportLog.h"
 #include "assets/model/ModelImporter.h"
 #include "assets/model/ModelLibrary.h"
@@ -88,6 +89,7 @@ namespace DXEngine
         ModelImporter&     m_Importer;
         Assets::ImportLog& m_Log;
         std::string        m_Root;
+        AssetIds           m_Ids{ m_Root };         // files a document names may have been moved since
         std::set<std::string> m_Used;
         std::unordered_map<std::string, std::filesystem::file_time_type> m_Unreadable;   // models that could not be, and how old the file was then
         std::unordered_map<std::string, std::shared_ptr<RHI::ITexture>> m_Textures;   // by name + colour space

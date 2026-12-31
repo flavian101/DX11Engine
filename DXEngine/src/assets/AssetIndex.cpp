@@ -228,7 +228,7 @@ namespace DXEngine::Assets
             }
             if (!it->is_regular_file(itemEc) || itemEc) continue;
             if (!leaf.empty() && leaf[0] == '.') continue;
-            if (it->path().extension() == ".import") continue;                     // a model's or a picture's settings: part of it
+            if (const fs::path e = it->path().extension(); e == ".import" || e == ".id") continue;      // a model's or a picture's settings, a file's id: part of it
 
             RawFile f;
             const fs::path relative = it->path().lexically_relative(root);

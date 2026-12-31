@@ -1,6 +1,7 @@
 // AssetFileTools and OpenNames: files and folders renamed, moved, deleted and made in the Content Browser while a scene that uses them is open. The
 // scene, what is not saved, Undo and Redo, the prefabs, the dialogs, dragging. "--look <folder>" also writes pictures.
 #include "FilesBench.h"
+#include "assets/AssetIds.h"
 #include "game/BuiltinComponents.h"
 
 static void InTheOpenScene()
@@ -401,6 +402,54 @@ static void NotTheProjectsOwn()
     b.LookAt("refused");
 }
 
+// Moved in the Explorer while the scene is open: found by its id, and everything that is open says the new name, as after a move in the browser.
+static void MovedByAnotherProgram()
+{
+    for (const bool with : { true, false })
+    {
+        Files b;
+        b.File(b.root + "/Game.dxproject");
+        b.OpenAndSave();
+        CHECK(fs::exists(P(b.root + "/assets/wall.png.id")) && b.OnDisk("assets/scenes/Main.dxscene").find("\"assetIds\"") != std::string::npos && b.Now().find("assetIds") == std::string::npos);
+        CHECK(b.history.Text() && b.history.Text()->find("assetIds") == std::string::npos);
+        b.ctx.sceneAssets.UpdateNow(b.ctx);
+        CHECK(!b.ctx.sceneAssets.HasMoved() && b.ctx.sceneAssets.MissingCount() == 0);
+        CHECK(!b.history.CanUndo());
+
+        const auto move = [&](const std::string& from, const std::string& to) { fs::create_directories(P(b.root + "/" + to).parent_path()); fs::rename(P(b.root + "/" + from), P(b.root + "/" + to)); };
+        move("assets/wall.png", "assets/pictures/brick.png");
+        if (with) move("assets/wall.png.id", "assets/pictures/brick.png.id");
+        b.ctx.notice.clear();
+        b.ctx.sceneAssets.LookSoon();                                // (the editor is in front again)
+        for (int i = 0; i < 2000 && !b.ctx.sceneAssets.HasMoved(); ++i) { b.ctx.sceneAssets.Update(b.ctx, false); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        const auto moved = b.ctx.sceneAssets.TakeMoved();
+        CHECK(moved.size() == 1 && moved[0].first == "assets/wall.png" && moved[0].second == "assets/pictures/brick.png" && b.ctx.notice.empty() && !b.ctx.sceneAssets.HasMoved());
+        if (moved.empty()) continue;
+        RenamedFiles renamed(b.root);
+        renamed.Add(moved[0].first, moved[0].second);
+        const auto rekey = [&](auto& map) { std::remove_reference_t<decltype(map)> now; for (auto& [name, thing] : map) now[renamed.Now(name)] = thing; map = std::move(now); };
+        rekey(b.disk->textures);
+        for (auto& [name, texture] : b.disk->textures) if (texture) texture->SetDebugName(name);
+        CHECK((OpenNames{ b.ctx, b.history, b.file.get(), nullptr, nullptr }.Tell(renamed, {}).ok));
+        b.ctx.sceneAssets.UpdateNow(b.ctx);
+        CHECK(b.ctx.sceneAssets.MissingCount() == 0 && !b.ctx.sceneAssets.HasMoved() && Files::Says(b.Now(), "assets/pictures/brick.png") && !Files::Says(b.Now(), "assets/wall.png"));
+        CHECK(!b.Modified() && !b.history.CanUndo());              // the file is as good as it was: it is read with the new name
+        // opened again without being saved, and saved: the same scene
+        const std::string text = AssetIds(b.root).Read(b.OnDisk("assets/scenes/Main.dxscene"));
+        CHECK(Files::Says(text, "assets/pictures/brick.png") && !Files::Says(text, "assets/wall.png") && b.file->Save(b.ctx));
+        CHECK(AssetIds::Strip(b.OnDisk("assets/scenes/Main.dxscene")) == text && AssetIds(b.root).Read(b.OnDisk("assets/scenes/Main.dxscene")) == text);
+        // renamed in the browser afterwards: the id goes along
+        const auto id = AssetIds(b.root).Of("assets/pictures/brick.png");
+        CHECK(id && b.Go("assets/pictures/brick.png", "assets/props").ok && AssetIds(b.root).Of("assets/props/brick.png") == id && !fs::exists(P(b.root + "/assets/pictures/brick.png.id")));
+        // deleted: so does it then
+        b.panel.SelectPath("props/brick.png");
+        b.ctx.files.AskDelete(b.ctx, b.panel.SelectedTarget(b.ctx));
+        b.Settle();
+        Press(b);
+        CHECK(b.Apply().ok && !fs::exists(P(b.root + "/assets/props/brick.png")) && !fs::exists(P(b.root + "/assets/props/brick.png.id")));
+    }
+}
+
 int main(int argc, char** argv)
 {
     UseBuiltinComponents();
@@ -415,7 +464,8 @@ int main(int argc, char** argv)
     struct { const char* name; void (*run)(); } tests[] = { { "in the open scene", InTheOpenScene }, { "a prefab", Prefab }, { "what is missing", WhatIsMissing }, { "the dialogs", Dialogs },
         { "dragged onto a folder", Dragged }, { "deleted", Deleted }, { "what the open scene uses", WhatTheOpenSceneUses }, { "one after the other", OneAfterTheOther },
         { "a file that came in", AFileThatCameIn }, { "without a history", WithoutAHistory }, { "only in a prefab", OnlyInAPrefab },
-        { "a scene from elsewhere", ASceneFromElsewhere }, { "a copy of a missing prefab", ACopyOfAMissingPrefab }, { "not the project's own", NotTheProjectsOwn } };
+        { "a scene from elsewhere", ASceneFromElsewhere }, { "a copy of a missing prefab", ACopyOfAMissingPrefab }, { "not the project's own", NotTheProjectsOwn },
+        { "moved by another program", MovedByAnotherProgram } };
     for (const auto& t : tests)
     {
         const int before = g_failed;

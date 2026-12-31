@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "SceneNames.h"
 #include "SceneIO.h"
+#include "assets/AssetIds.h"
 #include "game/SceneFiles.h"
 #include "serialization/Json.h"
 #include <chrono>
@@ -37,7 +38,7 @@ namespace DXEngine
             if (!fresh && known.answer.found && time == known.time) return known.answer;
             known.time = time;
             std::string text;
-            known.answer = SceneIO::ReadTextFile(path, text).ok ? In(text) : Answer{};
+            known.answer = SceneIO::ReadTextFile(path, text).ok ? In(AssetIds("").Read(text)) : Answer{};
             return known.answer;
         }
     }

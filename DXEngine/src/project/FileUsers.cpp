@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "project/FileUsers.h"
+#include "assets/AssetIds.h"
 #include "assets/AssetNames.h"
 #include "assets/AssetReferences.h"
 #include "assets/FileOps.h"
@@ -103,6 +104,7 @@ namespace DXEngine::FileUsers
     {
         std::vector<User> users;
         if (files.empty()) return users;
+        AssetIds ids(root);
         for (const std::string& document : documents)
         {
             if (stop && *stop) break;
@@ -112,6 +114,7 @@ namespace DXEngine::FileUsers
             user.file = document;
             KindOf(Utf8(path.filename()), user.kind);
             if (!FileOps::Read(path, text)) { unreadable.push_back(document); continue; }
+            text = ids.Read(text);
             if (!NamesIn(text, root, files, user.names)) { if (!user.names.empty()) unreadable.push_back(document); continue; }
             if (user.names.empty()) continue;
             user.readOnly = FileOps::IsReadOnly(path);

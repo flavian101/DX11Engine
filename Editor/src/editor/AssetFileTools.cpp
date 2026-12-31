@@ -6,6 +6,7 @@
 #include "PathPayload.h"
 #include "PlatformDialogs.h"
 #include "ProjectScenes.h"
+#include "assets/AssetIds.h"
 #include "assets/AssetIndex.h"
 #include "assets/AssetNames.h"
 #include "assets/FileOps.h"
@@ -30,6 +31,14 @@ namespace DXEngine
 
     namespace
     {
+        // "oak.glb" of "oak.glb.import" and "oak.glb.id"; "" of others.
+        std::string OwnerOf(const std::string& file)
+        {
+            for (const std::string_view beside : { std::string_view(".import"), std::string_view(AssetIds::kExtension) })
+                if (file.ends_with(beside)) return file.substr(0, file.size() - beside.size());
+            return {};
+        }
+
         constexpr const char* kPopup = "Files###assetFiles";
 
         std::string NameOf(const std::string& path) { return path.substr(path.rfind('/') + 1); }
@@ -521,8 +530,8 @@ namespace DXEngine
                 {
                     m_Delete = m_Users.asked;
                     const std::unordered_set<std::string> asked(m_Users.asked.begin(), m_Users.asked.end());
-                    for (const std::string& f : m_Users.files)       // (import settings, which lie beside the model)
-                        if (f.ends_with(".import") && asked.count(f.substr(0, f.size() - 7))) m_Delete.push_back(f);
+                    for (const std::string& f : m_Users.files)       // (import settings and the id, which lie beside the file)
+                        if (const std::string owner = OwnerOf(f); !owner.empty() && asked.count(owner)) m_Delete.push_back(f);
                     m_DeleteTargets = m_Targets;
                     m_DeleteAlong = m_WithTheirs ? m_Users.along : std::vector<std::string>{};
                     m_Do = What::Delete;
@@ -620,7 +629,7 @@ namespace DXEngine
             for (const std::string& path : m_Delete)
             {
                 next();
-                if (path.ends_with(".import") && stays.count(path.substr(0, path.size() - 7))) continue;      // a model that stays keeps its settings
+                if (const std::string owner = OwnerOf(path); !owner.empty() && stays.count(owner)) continue;      // a file that stays keeps its settings and its id
                 remove(path);
             }
             if (left.empty()) for (const std::string& path : m_DeleteAlong) { next(); remove(path); }

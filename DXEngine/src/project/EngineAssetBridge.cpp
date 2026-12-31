@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "EngineAssetBridge.h"
+#include "assets/AssetIds.h"
 #include "assets/AssetReferences.h"
 #include "assets/model/ModelAsset.h"
 #include "scene/Scene.h"
@@ -246,6 +247,12 @@ namespace DXEngine
         std::ostringstream text;
         text << in.rdbuf();
         bytes = text.str();
+        if (AssetIds::IsDocument(name))                                             // (the names it says are the ones of now)
+        {
+            const size_t before = m_Ids.Followed().size();
+            bytes = m_Ids.Read(bytes);
+            for (size_t i = before; i < m_Ids.Followed().size(); ++i) m_Log.Info("'" + m_Ids.Followed()[i].first + "' is '" + m_Ids.Followed()[i].second + "' now");
+        }
         return true;
     }
 
@@ -255,6 +262,7 @@ namespace DXEngine
         namespace fs = std::filesystem;
         const std::string path = AssetNames::FromStoredPath(name, m_Root);          // (UTF-8, as every stored name)
         const fs::path target(std::u8string(path.begin(), path.end()));
+        const std::string text = AssetIds::IsDocument(name) ? m_Ids.Stamp(bytes, path) : bytes;
         fs::path temporary = target;
         temporary += ".tmp";
         std::error_code ec;
@@ -262,7 +270,7 @@ namespace DXEngine
         bool written = false;
         {
             std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-            out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            out.write(text.data(), static_cast<std::streamsize>(text.size()));
             out.flush();
             written = static_cast<bool>(out);
         }
