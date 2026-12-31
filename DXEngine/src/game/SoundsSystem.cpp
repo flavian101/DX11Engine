@@ -37,9 +37,9 @@ namespace DXEngine
                         const DirectX::XMFLOAT3 way{ at.x - ear->at.x, at.y - ear->at.y, at.z - ear->at.z };
                         const float distance = std::sqrt(way.x * way.x + way.y * way.y + way.z * way.z);
                         PhysicsHit hit;
-                        // (what it sits on or in is not in its way: the last half metre)
+                        // (what it sits on or in is not in its way: the last half metre. Nor is anybody who stands between)
                         rt.blocked = distance > 0.5f && distance < s.farthest * 1.05f
-                            && m_Physics->Raycast(ear->at, { way.x / distance, way.y / distance, way.z / distance }, distance - 0.5f, hit, m_Physics->Layers().MetBy(PhysicsLayers::kCamera));
+                            && m_Physics->Raycast(ear->at, { way.x / distance, way.y / distance, way.z / distance }, distance - 0.5f, hit, m_Physics->Layers().MetBy(PhysicsLayers::kCamera).WithoutCharacters());
                     }
                     rt.behind += ((rt.blocked ? 1.0f : 0.0f) - rt.behind) * (1.0f - std::exp(-std::max(seconds, 0.0f) * 8.0f));
                 }

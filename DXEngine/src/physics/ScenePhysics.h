@@ -17,6 +17,8 @@
 // The things of a Scatter whose items are solid are there near characters and near the spring arms that stop at things, not everywhere
 // (ScatterPhysics). They do not ask for physics either.
 //
+// A character can be found by rays and sweeps from its first MoveCharacter on. Two whose layers meet stop each other.
+//
 // Who meets whom is the project's to say (Use, before the game starts). A Collider, a character and a Scatter's item name their layer; a Rigid body is on that of
 // its first Collider; the ground is World.
 //
@@ -58,8 +60,11 @@ namespace DXEngine
 
         // The nearest solid thing along a line, or for a sphere (see PhysicsWorld). Nothing is hit while it does not run.
         // 'what': the layers that stop it:  physics.Layers().Mask({ "world", "barrier" }), or whatever a layer meets:  physics.Layers().MetBy(...)
-        bool Raycast(const DirectX::XMFLOAT3& origin, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what = {}) const;
-        bool SweepSphere(const DirectX::XMFLOAT3& origin, float radius, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what = {}) const;
+        // Characters are found by one that names their layer, not by one that names none.
+        // 'except': goes through that one, or through what it hangs on: who strikes does not hit themselves.
+        //     if (physics.SweepSphere(hand, 0.2f, forward, 1.5f, hit, physics.Layers().Mask({ "enemies" }), me)) Hurt(physics.EntityOf(scene, hit));
+        bool Raycast(const DirectX::XMFLOAT3& origin, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what = {}, Entity except = {}) const;
+        bool SweepSphere(const DirectX::XMFLOAT3& origin, float radius, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what = {}, Entity except = {}) const;
         // Whose surface was hit.
         static Entity EntityOf(Scene& scene, const PhysicsHit& hit);
 
@@ -104,6 +109,7 @@ namespace DXEngine
 
         std::vector<Falling::Part> PartsNow(Scene& scene, Entity body) const;
         void MoveWhatFalls(Scene& scene, float seconds);
+        PhysicsWorld::Body BodyOf(Entity entity) const;          // its own, or that of the nearest it hangs on
         int  LayerOf(const std::string& id, int usual, const Scene& scene, entt::entity owner);
 
         PhysicsLayers m_Next, m_Layers;

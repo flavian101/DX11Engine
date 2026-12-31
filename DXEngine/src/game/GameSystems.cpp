@@ -242,11 +242,11 @@ namespace DXEngine
                     // a ball as large as the margin, so the camera keeps its distance from what it passes as well
                     PhysicsHit hit;
                     const float margin = (std::max)(a->probeMargin, 0.0f);
-                    const LayerMask stops = physics.Layers().MetBy(PhysicsLayers::kCamera);
-                    if (physics.SweepSphere(rt.origin, margin, direction, reach, hit, stops))
+                    const LayerMask stops = physics.Layers().MetBy(PhysicsLayers::kCamera);      // (the character it hangs on never does)
+                    if (physics.SweepSphere(rt.origin, margin, direction, reach, hit, stops, arm))
                     {
                         if (hit.distance > 1e-3f) allowed = hit.distance;
-                        else if (physics.Raycast(rt.origin, direction, reach + margin, hit, stops)) allowed = std::clamp(hit.distance - margin, 0.0f, reach);   // the arm itself is that close
+                        else if (physics.Raycast(rt.origin, direction, reach + margin, hit, stops, arm)) allowed = std::clamp(hit.distance - margin, 0.0f, reach);   // the arm itself is that close
                     }
                 }
             }

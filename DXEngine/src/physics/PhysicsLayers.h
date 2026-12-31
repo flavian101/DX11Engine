@@ -11,7 +11,8 @@
 // World        Colliders, the ground, scattered things
 // Things       Rigid bodies
 // Characters   Character controllers. At first they pass each other
-// Camera       nothing is on it: a spring arm asks as this one what stops it, and so does a sound what is between it and who listens. At first characters do not
+// Camera       nothing is on it: a spring arm asks as this one what stops it (never the character it hangs on), and so does a sound what is between it and who
+//              listens (no character is). At first characters do not
 //
 // A layer is known by its id, which stands in scene files and never changes; its name is for people. An object that chose none ("") is on the one that fits
 // what it is, and so is one whose layer the project does not have (any more).
@@ -25,11 +26,16 @@
 
 namespace DXEngine
 {
-    // Some of the layers, for a ray or a sweep. As it is made: all of them.
+    // Some of the layers, for a ray or a sweep. As it is made: all of them, but no characters: who asks what is solid does not mean who walks there. One that names
+    // its layers (PhysicsLayers::Mask, MetBy) finds the characters on them, too.
     struct LayerMask
     {
-        uint32_t bits = 0xffffffffu;
+        static constexpr uint32_t kSolid = 0xffffu, kWalkers = 0xffff0000u;                      // a bit for every layer, for what is solid on it and for its characters
+        uint32_t bits = kSolid;
         bool Has(int layer) const { return (bits >> layer & 1u) != 0; }
+        bool HasCharacters(int layer) const { return (bits >> (layer + 16) & 1u) != 0; }
+        LayerMask WithoutCharacters() const { return { bits & kSolid }; }
+        LayerMask OnlyCharacters() const { return { bits & kWalkers }; }                         // through walls
         LayerMask operator|(LayerMask o) const { return { bits | o.bits }; }
         bool operator==(const LayerMask&) const = default;
     };
@@ -57,7 +63,7 @@ namespace DXEngine
         // Both ways: a meets b as b meets a.
         bool Meets(int a, int b) const { return (m_Meets[static_cast<size_t>(a)] >> b & 1u) != 0; }
         void SetMeets(int a, int b, bool meets);
-        LayerMask MetBy(int layer) const { return { m_Meets[static_cast<size_t>(layer)] }; }
+        LayerMask MetBy(int layer) const { return Named(m_Meets[static_cast<size_t>(layer)]); }
         LayerMask Mask(std::initializer_list<const char*> ids) const;    // those of them that there are
         LayerMask Mask(const std::vector<std::string>& ids) const;
 
@@ -75,6 +81,7 @@ namespace DXEngine
         static PhysicsLayers FromJson(const Json::Value& from);
 
     private:
+        static LayerMask Named(uint32_t layers) { return { layers | layers << 16 }; }
         bool Put(const std::string& id, const std::string& name, int like);
 
         std::vector<Layer> m_Layers;

@@ -67,6 +67,7 @@ dx_add_test(physics/drop_to_rest_tests)         # things of a scene fall, tumble
 dx_add_test(physics/scene_physics_tests)        # what is solid in a scene: Colliders, terrain and its holes, a staircase of stones, a cave, lifts
 dx_add_test(physics/convex_pieces_tests)       # a model cut into tight pieces that follow it (a table, a statue, a ring), and what falls because of it
 dx_add_test(physics/collider_detail_tests)     # how closely a Collider follows its model: fewer triangles within a distance, more wraps, what a shape costs
+dx_add_test(physics/characters_meet_tests)      # characters among themselves: rays find them when asked, two whose layers meet stop each other, a crowd, one put into another
 dx_add_test(physics/collision_benchmark)       # not a test: what being solid costs each model of a scene, and how closely each way follows it (collision_benchmark <scene> <project root>)
 dx_add_test(physics/scatter_physics_tests)      # what a Scatter places as something solid: trunks, hulls, only near somebody, kept while nothing changes
 dx_add_test(game/layers_in_game_tests)          # the project's physics layers in a game: asked at every start; Triggers, camera, sounds and particles go by them

@@ -154,9 +154,9 @@ static void TestTheWindow()
     CHECK(window.Of(folder.Root()) == folder.Kept());
     CHECK(ui.Click(title, tick(L::kWorld, L::kThings)) && folder.Kept() == L());
     CHECK(!ui.Find(title, tick(L::kThings, L::kWorld)) && !ui.Find(title, tick(L::kCamera, L::kCamera)));             // each two in one place only
-    ui.Click(title, tick(L::kCharacters, L::kCharacters));                // (not yet)
-    ui.Click(title, tick(L::kCharacters, L::kCamera));
-    CHECK(folder.Kept() == L());
+    CHECK(ui.Click(title, tick(L::kCharacters, L::kCharacters)) && folder.Kept().Meets(L::kCharacters, L::kCharacters) && !folder.Kept().Meets(L::kCharacters, L::kCamera));
+    CHECK(ui.Click(title, tick(L::kCharacters, L::kCamera)) && folder.Kept().Meets(L::kCharacters, L::kCamera));
+    CHECK(ui.Click(title, tick(L::kCharacters, L::kCharacters)) && ui.Click(title, tick(L::kCharacters, L::kCamera)) && folder.Kept() == L());
 
     // a new one: typed and Enter, or the button; no second one of a name
     CHECK(ui.Type(title, ui.In(top, "##new"), "Barrier") && folder.Kept().Count() == 5 && folder.Kept().Find("barrier") == 4);

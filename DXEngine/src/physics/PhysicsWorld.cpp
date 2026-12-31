@@ -33,20 +33,21 @@ namespace DXEngine
     namespace
     {
         // Jolt's layers are ours twice: for what never moved, and for what does (two things that never move are not looked at)
-        constexpr JPH::uint kLayers = 2 * PhysicsLayers::kMost;
+        // and once more for the characters on them, which only searches meet: what falls passes through, as it always did
+        constexpr JPH::uint kWalkers = 2 * PhysicsLayers::kMost, kLayers = 3 * PhysicsLayers::kMost;
         constexpr JPH::ObjectLayer Still(int layer)  { return static_cast<JPH::ObjectLayer>(2 * layer); }
         constexpr JPH::ObjectLayer Moving(int layer) { return static_cast<JPH::ObjectLayer>(2 * layer + 1); }
-        constexpr bool IsMoving(JPH::ObjectLayer layer) { return (layer & 1) != 0; }
+        constexpr JPH::ObjectLayer Walking(int layer) { return static_cast<JPH::ObjectLayer>(kWalkers + layer); }
         // Those of a mask
         struct OnLayers final : JPH::ObjectLayerFilter
         {
             explicit OnLayers(LayerMask m) : mask(m) {}
-            bool ShouldCollide(JPH::ObjectLayer layer) const override { return mask.Has(layer / 2); }
+            bool ShouldCollide(JPH::ObjectLayer layer) const override { return layer < kWalkers ? mask.Has(layer / 2) : mask.HasCharacters(static_cast<int>(layer - kWalkers)); }
             LayerMask mask;
         };
         // Only what never moved, on any layer
-        struct OnlyStill final : JPH::ObjectLayerFilter { bool ShouldCollide(JPH::ObjectLayer layer) const override { return !IsMoving(layer); } };
-        const JPH::BroadPhaseLayer kStillPhase(0), kMovingPhase(1);
+        struct OnlyStill final : JPH::ObjectLayerFilter { bool ShouldCollide(JPH::ObjectLayer layer) const override { return layer < kWalkers && layer % 2 == 0; } };
+        const JPH::BroadPhaseLayer kStillPhase(0), kMovingPhase(1), kWalkingPhase(2);
         constexpr JPH::uint kMostBodies = 65536;
         constexpr float kStickDown = 0.5f;           // metres: walking down a slope or a step keeps the feet on it instead of hopping
         constexpr float kFar = 100000.0f;            // metres: "at any depth"
@@ -76,6 +77,7 @@ namespace DXEngine
         {
             std::unique_ptr<Footing> footing;        // (before 'body', which knows it)
             JPH::Ref<JPH::CharacterVirtual> body;
+            JPH::BodyID found;                       // the same capsule once more, for whoever searches: rays, sweeps, other characters. It goes along
             CharacterShape shape;
             LayerMask meets;                         // the layers that stop it
             bool  grounded = false;
@@ -90,8 +92,8 @@ namespace DXEngine
         struct Falling { Place before, after, last, shown; bool settled = false; };
 
         explicit Impl(const PhysicsLayers& whoMeetsWhom)
-            : layers(whoMeetsWhom), phases(kLayers, 2), pairs(kLayers),
-              versusPhase((Setup(), phases), 2, pairs, kLayers),
+            : layers(whoMeetsWhom), phases(kLayers, 3), pairs(kLayers),
+              versusPhase((Setup(), phases), 3, pairs, kLayers),
               temp(8 * 1024 * 1024), alone(JPH::cMaxPhysicsJobs)
         {
             system.Init(kMostBodies, 0, 32768, 16384, phases, versusPhase, pairs);
@@ -106,6 +108,7 @@ namespace DXEngine
             {
                 phases.MapObjectToBroadPhaseLayer(Still(a), kStillPhase);
                 phases.MapObjectToBroadPhaseLayer(Moving(a), kMovingPhase);
+                phases.MapObjectToBroadPhaseLayer(Walking(a), kWalkingPhase);
                 for (int b = 0; b < layers.Count(); ++b)
                     if (a < layers.Count() && layers.Meets(a, b)) { pairs.EnableCollision(Moving(a), Still(b)); pairs.EnableCollision(Moving(a), Moving(b)); }
             }
@@ -201,6 +204,13 @@ namespace DXEngine
             return false;
         }
 
+        // Where others find it: where it is
+        void Follow(const Walker& w)
+        {
+            if (!w.found.IsInvalid() && Bodies().GetPosition(w.found) != w.body->GetPosition())
+                Bodies().SetPositionAndRotation(w.found, w.body->GetPosition(), w.body->GetRotation(), JPH::EActivation::DontActivate);
+        }
+
         // What rests on it, or leans on it, notices that it goes
         void WakeAround(JPH::BodyID id)
         {
@@ -230,7 +240,7 @@ namespace DXEngine
             const JPH::RVec3 above = c.GetGroundPosition() + out / across * kPastEdge + JPH::Vec3(0, kPastEdge, 0);
             const JPH::RRayCast down(above, JPH::Vec3(0, -2.0f * kPastEdge, 0));
             JPH::RayCastResult hit;
-            if (!system.GetNarrowPhaseQueryNoLock().CastRay(down, hit, {}, OnLayers(walker.meets))) return false;
+            if (!system.GetNarrowPhaseQueryNoLock().CastRay(down, hit, {}, OnLayers(walker.meets), JPH::IgnoreSingleBodyFilter(walker.found))) return false;
             const JPH::BodyLockRead lock(system.GetBodyLockInterfaceNoLock(), hit.mBodyID);
             return lock.Succeeded() && !c.IsSlopeTooSteep(lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, down.GetPointOnRay(hit.mFraction)));
         }
@@ -244,7 +254,7 @@ namespace DXEngine
             const JPH::RMat44 at = JPH::RMat44::sRotationTranslation(c.GetRotation(), feet).PreTranslated(c.GetShape()->GetCenterOfMass());
             const JPH::RShapeCast lift(c.GetShape(), JPH::Vec3::sReplicate(kSlimmer), at, up);
             JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
-            system.GetNarrowPhaseQueryNoLock().CastShape(lift, {}, feet, hit, {}, OnLayers(walker.meets));
+            system.GetNarrowPhaseQueryNoLock().CastShape(lift, {}, feet, hit, {}, OnLayers(walker.meets), JPH::IgnoreSingleBodyFilter(walker.found));
             return hit.HadHit() ? hit.mHit.mFraction * height : height;
         }
 
@@ -315,7 +325,11 @@ namespace DXEngine
     }
 
     void PhysicsWorld::OptimizeAfterAdding() { m->system.OptimizeBroadPhase(); }
-    size_t PhysicsWorld::BodyCount() const { return m->system.GetNumBodies(); }
+    size_t PhysicsWorld::BodyCount() const
+    {
+        const auto walking = std::count_if(m->walkers.begin(), m->walkers.end(), [](const auto& w) { return !w.second.found.IsInvalid(); });
+        return m->system.GetNumBodies() - static_cast<size_t>(walking);
+    }
 
     void PhysicsWorld::MoveTo(Body body, const XMFLOAT3& position, const XMFLOAT4& rotation)
     {
@@ -472,7 +486,7 @@ namespace DXEngine
         } deep;
         const JPH::IgnoreSingleBodyFilter others(id);
         const OnlyStill onlyStill;
-        const JPH::ObjectLayerFilter any;
+        const OnLayers any{ LayerMask() };
         m->system.GetNarrowPhaseQueryNoLock().CollideShape(lock.GetBody().GetShape(), JPH::Vec3::sOne(), lock.GetBody().GetCenterOfMassTransform(), JPH::CollideShapeSettings(),
                                                            lock.GetBody().GetCenterOfMassPosition(), deep, {}, still ? static_cast<const JPH::ObjectLayerFilter&>(onlyStill) : any, others);
         return deep.found;
@@ -502,11 +516,11 @@ namespace DXEngine
         return true;
     }
 
-    bool PhysicsWorld::SweepSphere(const XMFLOAT3& origin, float radius, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what) const
+    bool PhysicsWorld::SweepSphere(const XMFLOAT3& origin, float radius, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what, Body except) const
     {
         const JPH::Vec3 along = ToJolt(direction).NormalizedOr(JPH::Vec3::sZero());
         if (along.IsNearZero() || !(maxDistance > 0.0f)) return false;
-        if (!(radius > 1e-4f)) return Raycast(origin, direction, maxDistance, hit, what);
+        if (!(radius > 1e-4f)) return Raycast(origin, direction, maxDistance, hit, what, except);
         const JPH::SphereShape sphere(radius);
         sphere.SetEmbedded();
         const JPH::RVec3 from(ToJolt(origin));
@@ -514,7 +528,7 @@ namespace DXEngine
         JPH::ShapeCastSettings settings;
         settings.mBackFaceModeTriangles = settings.mBackFaceModeConvex = JPH::EBackFaceMode::CollideWithBackFaces;
         JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> nearest;
-        m->system.GetNarrowPhaseQueryNoLock().CastShape(cast, settings, from, nearest, {}, OnLayers(what));
+        m->system.GetNarrowPhaseQueryNoLock().CastShape(cast, settings, from, nearest, {}, OnLayers(what), JPH::IgnoreSingleBodyFilter(JPH::BodyID(except)));
         if (!nearest.HadHit()) return false;
         hit.distance = nearest.mHit.mFraction * maxDistance;
         hit.point = FromJolt(JPH::Vec3(from + nearest.mHit.mContactPointOn2));
@@ -523,7 +537,7 @@ namespace DXEngine
         return true;
     }
 
-    PhysicsWorld::Character PhysicsWorld::AddCharacter(const CharacterShape& shape, const XMFLOAT3& feet, int layer)
+    PhysicsWorld::Character PhysicsWorld::AddCharacter(const CharacterShape& shape, const XMFLOAT3& feet, int layer, uint64_t user)
     {
         CharacterShape s = shape;
         s.radius = std::clamp(s.radius, 0.05f, 10.0f);
@@ -544,16 +558,37 @@ namespace DXEngine
 
         Impl::Walker walker;
         walker.shape = s;
-        walker.meets = m->layers.MetBy(std::clamp(layer, 0, m->layers.Count() - 1));
+        layer = std::clamp(layer, 0, m->layers.Count() - 1);
+        walker.meets = m->layers.MetBy(layer);
         walker.floor = feet.y;
         walker.body = new JPH::CharacterVirtual(settings, JPH::RVec3(ToJolt(feet)), JPH::Quat::sIdentity(), 0, &m->system);
         walker.footing = std::make_unique<Impl::Footing>();
         walker.body->SetListener(walker.footing.get());
+        JPH::BodyCreationSettings found(upright, walker.body->GetPosition(), JPH::Quat::sIdentity(), JPH::EMotionType::Static, Walking(layer));
+        found.mUserData = user;
+        if (JPH::Body* body = m->Bodies().CreateBody(found))
+        {
+            walker.found = body->GetID();
+            m->Bodies().AddBody(walker.found, JPH::EActivation::DontActivate);
+        }
+        else Log::Error("Physics", "the world is full (" + std::to_string(kMostBodies) + " bodies): nothing finds one of the characters");
         m->walkers.emplace(m->nextWalker, std::move(walker));
         return m->nextWalker++;
     }
 
-    void PhysicsWorld::RemoveCharacter(Character character) { m->walkers.erase(character); }
+    void PhysicsWorld::RemoveCharacter(Character character)
+    {
+        const auto gone = m->walkers.find(character);
+        if (gone == m->walkers.end()) return;
+        if (const JPH::BodyID found = gone->second.found; !found.IsInvalid()) { m->Bodies().RemoveBody(found); m->Bodies().DestroyBody(found); }
+        m->walkers.erase(gone);
+    }
+
+    PhysicsWorld::Body PhysicsWorld::BodyOf(Character character) const
+    {
+        const auto w = m->walkers.find(character);
+        return w == m->walkers.end() || w->second.found.IsInvalid() ? kNone : w->second.found.GetIndexAndSequenceNumber();
+    }
 
     void PhysicsWorld::PlaceCharacter(Character character, const XMFLOAT3& feet)
     {
@@ -561,6 +596,7 @@ namespace DXEngine
         if (found == m->walkers.end()) return;
         Impl::Walker& w = found->second;
         w.body->SetPosition(JPH::RVec3(ToJolt(feet)));
+        m->Follow(w);
         w.grounded = false;
         w.verticalSpeed = 0.0f;
         w.carried = JPH::Vec3::sZero();
@@ -612,16 +648,16 @@ namespace DXEngine
         const JPH::RVec3 before = c.GetPosition();
         const JPH::BroadPhaseLayerFilter phases;
         const OnLayers layers(w.meets);
-        const JPH::BodyFilter anyBody;
+        const JPH::IgnoreSingleBodyFilter others(w.found);
         const JPH::ShapeFilter anyShape;
         JPH::CharacterVirtual::ExtendedUpdateSettings how;
         how.mStickToFloorStepDown = JPH::Vec3::sZero();                  // (done below: over a hilltop as well)
         how.mWalkStairsStepUp = JPH::Vec3::sZero();                      // (the same)
-        c.ExtendedUpdate(seconds, JPH::Vec3(0, -std::max(move.gravity, 0.0f), 0), how, phases, layers, anyBody, anyShape, m->temp);
+        c.ExtendedUpdate(seconds, JPH::Vec3(0, -std::max(move.gravity, 0.0f), 0), how, phases, layers, others, anyShape, m->temp);
 
         const auto standing = [&] { return m->Standing(c, w, stood && !jumps); };
         if (stood && !jumps && !standing())
-            c.StickToFloor(JPH::Vec3(0, -kStickDown, 0), phases, layers, anyBody, anyShape, m->temp);
+            c.StickToFloor(JPH::Vec3(0, -kStickDown, 0), phases, layers, others, anyShape, m->temp);
 
         // A step: something low took a part of the way. The whole way once more, lifted over it and set down again. Whoever climbs a flight
         // touches the edge of the next step with the round of the foot nearly all the time, from the side. To Jolt's own WalkStairs that is a
@@ -642,10 +678,10 @@ namespace DXEngine
                 {
                     c.SetPosition(before + JPH::Vec3(0, room, 0));
                     c.SetLinearVelocity(walk + under);
-                    c.Update(seconds, JPH::Vec3::sZero(), phases, layers, anyBody, anyShape, m->temp);
+                    c.Update(seconds, JPH::Vec3::sZero(), phases, layers, others, anyShape, m->temp);
                     // (what holds the foot may be no higher than a step, wherever the round of the foot comes to rest on it)
                     over = got() > plain + 0.05f * wanted * seconds
-                        && c.StickToFloor(JPH::Vec3(0, -room - kStickDown, 0), phases, layers, anyBody, anyShape, m->temp) && standing()
+                        && c.StickToFloor(JPH::Vec3(0, -room - kStickDown, 0), phases, layers, others, anyShape, m->temp) && standing()
                         && static_cast<float>(c.GetGroundPosition().GetY() - before.GetY()) < w.shape.stepHeight + kSinks;
                 }
                 if (!over)
@@ -655,7 +691,7 @@ namespace DXEngine
                     // On the slanted front of something low there is no footing yet, but a little farther on there is: that Jolt looks for
                     if (c.CanWalkStairs(walk + under))
                         c.WalkStairs(seconds, JPH::Vec3(0, w.shape.stepHeight, 0), ahead * std::max(kLeastStep, wanted * seconds - std::max(plain, 0.0f)), ahead * kFootingAhead,
-                                     JPH::Vec3::sZero(), phases, layers, anyBody, anyShape, m->temp);
+                                     JPH::Vec3::sZero(), phases, layers, others, anyShape, m->temp);
                 }
                 c.SetLinearVelocity(speed);
             }
@@ -679,13 +715,14 @@ namespace DXEngine
             const JPH::RVec3 at = c.GetPosition();
             PhysicsHit hit;
             if (at.GetY() <= w.floor && !(jumps && rose > 0.0f)
-                && !Raycast(FromJolt(JPH::Vec3(at) + JPH::Vec3(0, w.shape.height * 0.5f, 0)), { 0, -1, 0 }, kFar, hit, w.meets))
+                && !Raycast(FromJolt(JPH::Vec3(at) + JPH::Vec3(0, w.shape.height * 0.5f, 0)), { 0, -1, 0 }, kFar, hit, w.meets.WithoutCharacters()))      // (somebody down there is no ground)
             {
                 c.SetPosition(JPH::RVec3(at.GetX(), w.floor, at.GetZ()));
                 w.verticalSpeed = 0.0f;
                 w.grounded = true;
             }
         }
+        m->Follow(w);
         const float jumpInHeight = static_cast<float>(c.GetPosition().GetY() - before.GetY()) - speed.GetY() * seconds;
         CharacterState now = state(stood && w.grounded && !jumps && std::fabs(jumpInHeight) > kStepNoticed ? jumpInHeight : 0.0f);
         const JPH::Vec3 went = JPH::Vec3(c.GetPosition() - before) / seconds - w.carried;

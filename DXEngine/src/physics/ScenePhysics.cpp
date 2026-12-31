@@ -395,14 +395,27 @@ namespace DXEngine
         MoveWhatFalls(scene, seconds);
     }
 
-    bool ScenePhysics::Raycast(const XMFLOAT3& origin, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what) const
+    PhysicsWorld::Body ScenePhysics::BodyOf(Entity entity) const
     {
-        return m_World && m_World->Raycast(origin, direction, maxDistance, hit, what);
+        for (; entity.IsValid(); entity = entity.GetScene()->GetParent(entity))
+        {
+            const entt::entity id = entity.Id();
+            if (const auto w = m_Walkers.find(id); w != m_Walkers.end()) return m_World->BodyOf(w->second.character);
+            if (const auto f = m_Falling.find(id); f != m_Falling.end()) return f->second.body;
+            if (const auto s = m_Solids.find(id); s != m_Solids.end()) return s->second.body;
+            if (const auto g = m_Grounds.find(id); g != m_Grounds.end()) return g->second.body;
+        }
+        return PhysicsWorld::kNone;
     }
 
-    bool ScenePhysics::SweepSphere(const XMFLOAT3& origin, float radius, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what) const
+    bool ScenePhysics::Raycast(const XMFLOAT3& origin, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what, Entity except) const
     {
-        return m_World && m_World->SweepSphere(origin, radius, direction, maxDistance, hit, what);
+        return m_World && m_World->Raycast(origin, direction, maxDistance, hit, what, BodyOf(except));
+    }
+
+    bool ScenePhysics::SweepSphere(const XMFLOAT3& origin, float radius, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what, Entity except) const
+    {
+        return m_World && m_World->SweepSphere(origin, radius, direction, maxDistance, hit, what, BodyOf(except));
     }
 
     Entity ScenePhysics::EntityOf(Scene& scene, const PhysicsHit& hit)
@@ -426,7 +439,7 @@ namespace DXEngine
             found = m_Walkers.end();
         }
         if (found == m_Walkers.end())
-            found = m_Walkers.emplace(id, Walker{ m_World->AddCharacter(shape, feet, layer), shape, layer, feet }).first;
+            found = m_Walkers.emplace(id, Walker{ m_World->AddCharacter(shape, feet, layer, static_cast<uint64_t>(entt::to_integral(id))), shape, layer, feet }).first;
         Walker& w = found->second;
         if (std::fabs(feet.x - w.feet.x) + std::fabs(feet.y - w.feet.y) + std::fabs(feet.z - w.feet.z) > 1e-3f)
             m_World->PlaceCharacter(w.character, feet);

@@ -62,16 +62,16 @@ namespace DXEngine
 
     LayerMask PhysicsLayers::Mask(std::initializer_list<const char*> ids) const
     {
-        LayerMask mask{ 0 };
-        for (const char* id : ids) if (const int layer = Find(id); layer >= 0) mask.bits |= 1u << layer;
-        return mask;
+        uint32_t bits = 0;
+        for (const char* id : ids) if (const int layer = Find(id); layer >= 0) bits |= 1u << layer;
+        return Named(bits);
     }
 
     LayerMask PhysicsLayers::Mask(const std::vector<std::string>& ids) const
     {
-        LayerMask mask{ 0 };
-        for (const std::string& id : ids) if (const int layer = Find(id); layer >= 0) mask.bits |= 1u << layer;
-        return mask;
+        uint32_t bits = 0;
+        for (const std::string& id : ids) if (const int layer = Find(id); layer >= 0) bits |= 1u << layer;
+        return Named(bits);
     }
 
     bool PhysicsLayers::Put(const std::string& id, const std::string& name, int like)

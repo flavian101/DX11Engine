@@ -16,7 +16,8 @@
 // little ahead of the game, less than a step, and shows where things are between the last two: after Step everything (rays, characters)
 // meets the bodies where they are seen.
 //
-// Bodies and characters are on layers, and only what the table lets meet does (PhysicsLayers). A ray or a sweep says which layers it is stopped by.
+// Bodies and characters are on layers, and only what the table lets meet does (PhysicsLayers). A ray or a sweep says which layers it is stopped by; characters
+// it finds only when it names their layer.
 // ============================================================================
 #include "physics/PhysicsLayers.h"
 #include "physics/PhysicsShape.h"
@@ -70,7 +71,7 @@ namespace DXEngine
         float distance = 0.0f;               // metres from the origin (for a sphere: that its middle went)
         DirectX::XMFLOAT3 point{ 0, 0, 0 };
         DirectX::XMFLOAT3 normal{ 0, 1, 0 };
-        uint64_t user = 0;                   // the body's
+        uint64_t user = 0;                   // the body's, or the character's
     };
 
     class PhysicsWorld
@@ -118,7 +119,7 @@ namespace DXEngine
         void Remove(Body body);
         // Sorts the world for quick searches. Call it once after the first many bodies, not every frame.
         void OptimizeAfterAdding();
-        size_t BodyCount() const;
+        size_t BodyCount() const;                                        // (characters are none)
 
         // The body is somewhere else this frame (a lift, a door). A character that stands on it goes along by as much at its next
         // MoveCharacter, up to FinishMoves, which ends the frame: what moved is still again.
@@ -138,13 +139,15 @@ namespace DXEngine
         bool Overlaps(Body body, bool still = false) const;
 
         // ---- the nearest solid thing along a line, from either side of its surface. 'direction' need not be a unit vector; 'except': one that
-        // it goes through. 'what': the layers that stop it.
+        // it goes through (of a character: BodyOf). 'what': the layers that stop it.
         bool Raycast(const DirectX::XMFLOAT3& origin, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what = {}, Body except = kNone) const;
         // The same for a sphere: how far it can go before it touches (distance 0: it touches where it is).
-        bool SweepSphere(const DirectX::XMFLOAT3& origin, float radius, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what = {}) const;
+        bool SweepSphere(const DirectX::XMFLOAT3& origin, float radius, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what = {}, Body except = kNone) const;
 
-        // ---- characters: they are stopped by bodies, push the ones that fall and are carried by moving ones; they pass each other
-        Character AddCharacter(const CharacterShape& shape, const DirectX::XMFLOAT3& feet, int layer = PhysicsLayers::kCharacters);
+        // ---- characters: they are stopped by bodies, push the ones that fall and are carried by moving ones. Two whose layers meet stop each other, and neither
+        // pushes the other. What falls is not stopped by them. 'user': handed back by what hits it.
+        Character AddCharacter(const CharacterShape& shape, const DirectX::XMFLOAT3& feet, int layer = PhysicsLayers::kCharacters, uint64_t user = 0);
+        Body BodyOf(Character character) const;                                      // what rays and sweeps find of it; only for their 'except'
         void RemoveCharacter(Character character);
         void PlaceCharacter(Character character, const DirectX::XMFLOAT3& feet);     // put elsewhere, not walked there; it stands still
         // One step: walks (along a slope as fast as on the flat), climbs steps, slides along walls, falls. Where nothing that its layer meets is

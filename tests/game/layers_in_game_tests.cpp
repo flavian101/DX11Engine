@@ -187,6 +187,63 @@ static void TestTheCamera()
     }
 }
 
+// Somebody between the camera and the player stops it when the table says so; the player themselves never do. Nobody muffles a sound, nor stops particles.
+static void TestPeopleInBetween()
+{
+    for (const bool ticked : { false, true })
+    {
+        L table;
+        table.SetMeets(L::kCharacters, L::kCamera, ticked);
+        table.SetMeets(L::kCharacters, table.Add("Post"), false);        // (it does not push the player away)
+        for (const auto& [other, post] : { std::pair(false, false), std::pair(true, false), std::pair(false, true) })
+        {
+            GameRuntime game;
+            GameSystems::RegisterWithGame(game, {}, nullptr, {}, [&] { return table; });
+            Scene scene;
+            Solid(scene, "floor", { 0, -0.5f, 0 }, { 40, 1, 40 });
+            Entity player = SceneFactory::CreateThirdPersonPlayer(scene, { 0, 0.05f, 0 });
+            Entity arm = GameSystems::LookPivot(scene, player);
+            SpringArmComponent& a = arm.Get<SpringArmComponent>();
+            a.length = 5.0f; a.offset = { 0, 0, 0 }; a.probeMargin = 0.2f;
+            arm.Get<TransformComponent>().rotation = { 0, 0, 0, 1 };
+            if (other)
+            {
+                Entity e = scene.CreateEntity("other");
+                e.Get<TransformComponent>().position = { 0.4f, 0, -3 };       // (a ball as large as the margin touches them, the arm itself does not)
+                e.Add<CharacterControllerComponent>();
+                e.Get<CharacterControllerComponent>().driver = CharacterDriver::Nobody;
+            }
+            TransformSystem::Update(scene);
+            const XMFLOAT4X4& pivot = arm.Get<TransformComponent>().world;
+            if (post) Solid(scene, "post", { pivot._41 + 0.25f, pivot._42, pivot._43 }, { 0.2f, 0.2f, 0.2f }, "post");      // (it touches the ball at the start: the arm itself is asked for)
+            // a bell behind the other one, and drops that fall on the player's head
+            Entity bell = scene.CreateEntity("bell");
+            bell.Get<TransformComponent>().position = { 1.2f, 1, -10 };          // (in line with them)
+            SoundComponent s;
+            s.walls = true; s.farthest = 50;
+            bell.Add<SoundComponent>(s);
+            scene.Registry().ctx().emplace<SoundEar>().at = { 0, 1, 0 };
+            Entity drops = scene.CreateEntity("drops");
+            drops.Get<TransformComponent>().position = { 0, 3, 0 };
+            ParticleEmitterComponent p;
+            p.settings.spawnRate = 60.0f; p.settings.lifetimeMin = p.settings.lifetimeMax = 3.0f;
+            p.settings.gravity = { 0.0f, -9.81f, 0.0f }; p.settings.startVelocity = { 0, 0, 0 };
+            p.settings.ground.on = true;
+            drops.Add<ParticleEmitterComponent>(p);
+            TransformSystem::Update(scene);
+            CHECK(game.Start(scene));
+            for (int i = 0; i < 240; ++i) { game.Update(scene, kFrame); ParticleSystem::Update(scene, kFrame); }
+            const float length = -SpringArm::CameraOf(scene, arm).Get<TransformComponent>().position.z;
+            CHECK(ticked && other ? length < 2.9f && length > 2.0f : Near(length, 5.0f));
+            CHECK(bell.Runtime<SoundComponent>().behind == 0.0f);
+            float lowest = 99.0f;
+            for (const Particles::Float3& at : drops.Runtime<ParticleEmitterComponent>().emitter->Positions()) lowest = std::min(lowest, at.y);
+            CHECK(lowest < 0.2f && lowest > -0.05f);                            // (they lie as high as they are thick)
+            game.Stop(scene);
+        }
+    }
+}
+
 static void TestSoundsBehindIt()
 {
     const auto behind = [](const L& table)
@@ -324,6 +381,7 @@ int main()
         { "the table is asked at every start",      TestAskedAtEveryStart },
         { "a Trigger for some only",                TestTriggersForSome },
         { "the camera of a Spring arm",             TestTheCamera },
+        { "people between: only the camera minds",  TestPeopleInBetween },
         { "sounds behind it",                       TestSoundsBehindIt },
         { "particles that bounce",                  TestParticlesThatBounce },
         { "Drop to rest",                           TestDropToRest },

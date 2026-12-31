@@ -14,13 +14,6 @@ namespace DXEngine
 {
     namespace
     {
-        // Characters are not found by each other nor by the camera so far: a tick there would promise what does not happen
-        bool NotYet(int a, int b)
-        {
-            const auto one = [](int layer) { return layer == PhysicsLayers::kCharacters || layer == PhysicsLayers::kCamera; };
-            return one(a) && one(b);
-        }
-
         const char* WhatIsOnIt(int layer)
         {
             switch (layer)
@@ -28,7 +21,7 @@ namespace DXEngine
             case PhysicsLayers::kWorld:      return "Colliders, the ground and scattered things that chose no other layer";
             case PhysicsLayers::kThings:     return "What has a Rigid Body and chose no other layer. Particles that bounce meet what it meets";
             case PhysicsLayers::kCharacters: return "Character Controllers that chose no other layer";
-            default:                         return "Nothing is on it. Its ticks say what stops the camera of a Spring Arm, and what muffles a sound behind it";
+            default:                         return "Nothing is on it. Its ticks say what stops the camera of a Spring Arm, and what muffles a sound behind it (a character never does)";
             }
         }
     }
@@ -121,15 +114,11 @@ namespace DXEngine
                 if (c < r || (r == PhysicsLayers::kCamera && c == PhysicsLayers::kCamera)) continue;
                 const std::string& other = layers.All()[static_cast<size_t>(c)].name;
                 bool meets = layers.Meets(r, c);
-                const bool notYet = NotYet(r, c);
                 ImGui::PushID(c);
-                ImGui::BeginDisabled(notYet);
                 if (ImGui::Checkbox("##meets", &meets)) m_Layers.Change().SetMeets(r, c, meets);
-                ImGui::EndDisabled();
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                if (ImGui::IsItemHovered())
                 {
-                    if (notYet) ImGui::SetTooltip("Characters do not stop each other, nor the camera, so far");
-                    else if (r == c) ImGui::SetTooltip(meets ? "%s: they collide with each other" : "%s: they pass through each other", layer.name.c_str());
+                    if (r == c) ImGui::SetTooltip(meets ? "%s: they collide with each other" : "%s: they pass through each other", layer.name.c_str());
                     else ImGui::SetTooltip(meets ? "%s and %s collide" : "%s and %s pass through each other", layer.name.c_str(), other.c_str());
                 }
                 ImGui::PopID();
