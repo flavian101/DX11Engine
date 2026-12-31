@@ -29,6 +29,7 @@ enum class LampMood { Calm, Wild };
 struct LampRuntime { int lit = 0; };
 struct LampComponent
 {
+    using Runtime = LampRuntime;
     float glow = 2.0f, swing = 0.25f, free = 1.0f;
     int   wicks = 3;
     bool  on = true;
@@ -38,7 +39,6 @@ struct LampComponent
     std::string says = "Hum", picture;
     Uuid  waits;
     int   secret = 7;
-    LampRuntime runtime;
 };
 
 static void DescribeLamp()
@@ -184,7 +184,7 @@ static void TestAComponentOnlyThisTestKnows()
 
     // each writes to its own setting, within its limits
     LampComponent& lamp = e.Get<LampComponent>();
-    lamp.runtime.lit = 5;
+    e.Runtime<LampComponent>().lit = 5;
     const ImGuiID grid = ImHashStr("the rest", 0, ImHashStr("Lamp", 0, ImHashStr("Lamp", 0, w->ID)));
     const auto item = [&](const char* row, const char* id = "##v") { return ImHashStr(id, 0, ImHashStr(row, 0, grid)); };
     CHECK(Drag(draw, "Inspector", item("Glow"), 20.0f) && std::fabs(lamp.glow - 4.0f) < 0.2f);
@@ -210,16 +210,16 @@ static void TestAComponentOnlyThisTestKnows()
     CHECK(Has(Frame(draw), "Waits for { Plate }"));
     plate.Remove<TriggerComponent>();
     CHECK(Has(Frame(draw), "Waits for { (missing) }"));
-    CHECK(lamp.tint.x == 1.0f && lamp.tint.y == 0.5f && lamp.says == "Hum" && lamp.picture.empty() && lamp.secret == 7 && lamp.runtime.lit == 5);
+    CHECK(lamp.tint.x == 1.0f && lamp.tint.y == 0.5f && lamp.says == "Hum" && lamp.picture.empty() && lamp.secret == 7 && e.Runtime<LampComponent>().lit == 5);
 
     // Copy, Paste and Reset: every setting, and what runs stays
     IComponentEditor& editor = *panel.Editors().Find("Lamp");
     CHECK(editor.CanCopy() && editor.CanReset());
     const std::shared_ptr<const void> values = editor.CopyValues(e);
-    lamp.runtime.lit = 8;
+    e.Runtime<LampComponent>().lit = 8;
     editor.Reset(ctx, e);
-    CHECK(lamp.glow == 2.0f && lamp.wicks == 3 && lamp.on && !lamp.waits && lamp.runtime.lit == 8);
-    CHECK(editor.PasteValues(ctx, e, values.get()) && lamp.glow == 10.0f && lamp.wicks == 1 && !lamp.on && lamp.runtime.lit == 8);
+    CHECK(lamp.glow == 2.0f && lamp.wicks == 3 && lamp.on && !lamp.waits && e.Runtime<LampComponent>().lit == 8);
+    CHECK(editor.PasteValues(ctx, e, values.get()) && lamp.glow == 10.0f && lamp.wicks == 1 && !lamp.on && e.Runtime<LampComponent>().lit == 8);
     Entity other = scene.CreateEntity("Other");
     CHECK(!editor.PasteValues(ctx, other, values.get()) && !editor.CopyValues(other));
 

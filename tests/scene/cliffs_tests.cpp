@@ -204,14 +204,14 @@ static void TestTheSystem()
     CliffSystem::Finish(scene);
     e.Add<CliffsComponent>();
     CliffSystem::Finish(scene);
-    const auto first = e.Get<CliffsComponent>().runtime.skin;
+    const auto first = e.Runtime<CliffsComponent>().skin;
     CHECK(first && first->Triangles() > 0);
-    CHECK(!CliffSystem::Update(scene, nullptr) && e.Get<CliffsComponent>().runtime.skin == first);
+    CHECK(!CliffSystem::Update(scene, nullptr) && e.Runtime<CliffsComponent>().skin == first);
     auto changed = std::make_shared<Heightfield>(*e.Get<TerrainComponent>().heightfield);
     changed->At(64, 64) = 14.0f;
     e.Get<TerrainComponent>().heightfield = changed;
     CliffSystem::Finish(scene);
-    const auto second = e.Get<CliffsComponent>().runtime.skin;
+    const auto second = e.Runtime<CliffsComponent>().skin;
     CHECK(second != first);
     size_t kept = 0;
     for (const auto& t : second->Tiles()) kept += first->TileAt(t->x, t->z) == t;
@@ -219,7 +219,7 @@ static void TestTheSystem()
     CHECK(kept > 0 && kept < second->Tiles().size());
     e.Get<CliffsComponent>().settings.steep = 85.0f;
     CliffSystem::Finish(scene);
-    CHECK(!e.Get<CliffsComponent>().runtime.skin);
+    CHECK(!e.Runtime<CliffsComponent>().skin);
 }
 
 static Entity WallTerrain(Scene& scene, const XMFLOAT3& at = { 0, 0, 0 }, const XMFLOAT3& scale = { 1, 1, 1 })
@@ -240,7 +240,7 @@ static void TestItIsSolidAndClicked()
     {
         Scene scene;
         Entity e = WallTerrain(scene, { 100, 5, -30 }, { turned, 1, 1 });
-        const auto skin = e.Get<CliffsComponent>().runtime.skin;
+        const auto skin = e.Runtime<CliffsComponent>().skin;
         ScenePhysics physics;
         physics.Begin(scene);
         float worst = 0.0f;
@@ -272,7 +272,7 @@ static void TestThingsStandOnTheLedges()
 {
     Scene scene;
     Entity e = WallTerrain(scene);
-    const auto skin = e.Get<CliffsComponent>().runtime.skin;
+    const auto skin = e.Runtime<CliffsComponent>().skin;
     Entity plants = scene.CreateEntity("Plants");
     ScatterComponent& s = plants.Add<ScatterComponent>();
     s.surfaces.push_back(scene.GetUuid(e));
@@ -285,7 +285,7 @@ static void TestThingsStandOnTheLedges()
     const auto look = [&]
     {
         onRock = all = 0;
-        for (const auto& draw : plants.Get<ScatterComponent>().runtime.draws)
+        for (const auto& draw : plants.Runtime<ScatterComponent>().draws)
             for (const auto* tiles : draw.patch->All())
                 for (const auto& tile : *tiles)
                     for (const auto& matrices : tile->matrices)
@@ -293,7 +293,7 @@ static void TestThingsStandOnTheLedges()
                         {
                             ++all;
                             float height = 0; XMFLOAT3 n;
-                            const auto now = e.Get<CliffsComponent>().runtime.skin;
+                            const auto now = e.Runtime<CliffsComponent>().skin;
                             const CliffSkin::Above above = now ? now->At(m._41, m._43, height, n) : CliffSkin::Above::Ground;
                             CHECK(above != CliffSkin::Above::Broken);
                             if (above == CliffSkin::Above::Rock) { ++onRock; CHECK(std::fabs(m._42 - height) < 0.02f); }
@@ -326,7 +326,7 @@ static void TestItIsSavedAndUndone()
     e.Add<CliffsComponent>().settings = s;
     TransformSystem::Update(scene);
     CliffSystem::Finish(scene);
-    const auto skin = e.Get<CliffsComponent>().runtime.skin;
+    const auto skin = e.Runtime<CliffsComponent>().skin;
     CHECK(skin != nullptr);
     SceneSnapshot snapshot;
     EngineAssetBridge take(nullptr, models, importer, log, root);
@@ -342,11 +342,11 @@ static void TestItIsSavedAndUndone()
         ++found;
         CHECK(c.settings == s);
         CliffSystem::Update(scene, nullptr);
-        CHECK(c.runtime.skin != nullptr);                    // shown at once, not made again first
+        CHECK(RuntimeOf<CliffsComponent>(scene.Registry(), id).skin != nullptr);                    // shown at once, not made again first
         CliffSystem::Finish(scene);
-        CHECK(c.runtime.skin && c.runtime.skin->Triangles() == skin->Triangles());
+        CHECK(RuntimeOf<CliffsComponent>(scene.Registry(), id).skin && RuntimeOf<CliffsComponent>(scene.Registry(), id).skin->Triangles() == skin->Triangles());
         size_t kept = 0;
-        for (const auto& t : c.runtime.skin->Tiles()) kept += skin->TileAt(t->x, t->z) == t;
+        for (const auto& t : RuntimeOf<CliffsComponent>(scene.Registry(), id).skin->Tiles()) kept += skin->TileAt(t->x, t->z) == t;
         CHECK(kept == skin->Tiles().size());
     }
     CHECK(found == 1);

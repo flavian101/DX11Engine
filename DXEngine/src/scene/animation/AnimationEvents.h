@@ -14,7 +14,7 @@ namespace DXEngine
     //   Without code   an event can do something by itself while the game runs: particles, a sound, a signal for the animation states, somebody's
     //                  keyframes (game/AnimationEventsSystem.cpp)
     //   With code      a game system asks what happened since its last frame:
-    //                      if (AnimationEvents::Happened(events, "Hit")) ...
+    //                      if (AnimationEvents::Happened(who.Runtime<AnimationEventsComponent>(), "Hit")) ...
     //
     // Which clip counts, when several are seen:
     //   - of clips blended in one state the one that is seen the most. (A walk and a run each have their footsteps; two sounds a step are wrong)
@@ -58,27 +58,21 @@ namespace DXEngine
         // Asked for again in every frame ('part' below 0: not).
         std::string lookClip;
         float       lookPart = -1.0f;
-
-        AnimationEventsRuntime() = default;
-        AnimationEventsRuntime(const AnimationEventsRuntime&) {}
-        AnimationEventsRuntime& operator=(const AnimationEventsRuntime&) { happened.clear(); lookPart = -1.0f; return *this; }
-        AnimationEventsRuntime(AnimationEventsRuntime&&) = default;
-        AnimationEventsRuntime& operator=(AnimationEventsRuntime&&) = default;
     };
 
     struct AnimationEventsComponent
     {
-        std::vector<AnimationEvent> events;
+        using Runtime = AnimationEventsRuntime;
 
-        AnimationEventsRuntime runtime;
+        std::vector<AnimationEvent> events;
     };
 
     namespace AnimationEvents
     {
         // How often an event of this name happened since the frame before.
-        int Happened(const AnimationEventsComponent& events, const std::string& name);
+        int Happened(const AnimationEventsRuntime& now, const std::string& name);
 
         // What the clips that played went past (AnimationSystem's): 'happened' is made anew.
-        void Collect(AnimationEventsComponent& events, const std::vector<AnimationPlayed>& heard);
+        void Collect(const AnimationEventsComponent& events, AnimationEventsRuntime& now, const std::vector<AnimationPlayed>& heard);
     }
 }

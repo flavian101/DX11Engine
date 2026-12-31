@@ -131,7 +131,7 @@ namespace
         const auto step = [&](float softness)
         {
             puff.Get<ParticleEmitterComponent>().settings.render.softness = softness;
-            puff.Get<ParticleEmitterComponent>().MarkChanged();
+            puff.Runtime<ParticleEmitterComponent>().MarkChanged();
             s.Run(0.05f);
             const Pixels p = s.Draw();
             float most = 0.0f;
@@ -151,7 +151,7 @@ namespace
         const auto draw = [&](float lighting)
         {
             puff.Get<ParticleEmitterComponent>().settings.render.lighting = lighting;
-            puff.Get<ParticleEmitterComponent>().MarkChanged();
+            puff.Runtime<ParticleEmitterComponent>().MarkChanged();
             s.Run(0.05f);
             return s.Draw();
         };
@@ -243,7 +243,7 @@ namespace
             embers.trail.seconds = 0.15f; embers.trail.width = 0.5f;
             embers.ground.on = true;                       // (no game and no terrain here: the floor is said)
             Entity sparks = s.Effect({ 0, 0.4f, 0 }, plain(embers));
-            sparks.Get<ParticleEmitterComponent>().runtime.solid = [](const Particles::Float3& from, const Particles::Float3& to, Particles::SolidPlane& hit)
+            sparks.Runtime<ParticleEmitterComponent>().solid = [](const Particles::Float3& from, const Particles::Float3& to, Particles::SolidPlane& hit)
             { if (from.y < 0.0f || to.y >= 0.0f) return false; hit.point = { from.x, 0, from.z }; hit.normal = { 0, 1, 0 }; return true; };
             s.Run(6.0f);
             Save(folder / (now ? "with.ppm" : "without.ppm"), s.Draw(4), w, h);
@@ -254,7 +254,7 @@ namespace
                                                       std::tuple{ "rain", Particles::RainEffect(), XMFLOAT3{ 0, 6, 0 } } })
             {
                 Entity e = s.Effect(at, settings);
-                e.Get<ParticleEmitterComponent>().runtime.solid = sparks.Get<ParticleEmitterComponent>().runtime.solid;
+                e.Runtime<ParticleEmitterComponent>().solid = sparks.Runtime<ParticleEmitterComponent>().solid;
                 s.Run(12.0f);
                 Save(folder / (std::string(name) + ".ppm"), s.Draw(4), w, h);
                 s.scene.DestroyEntity(e);

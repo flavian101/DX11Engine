@@ -276,7 +276,7 @@ static void TestParticles()
     {
         for (float t = 0.0f; t < seconds - 0.01f; t += 0.05f) { game.Update(scene, 0.05f); TransformSystem::Update(scene); ParticleSystem::Update(scene, 0.05f); }
     };
-    const auto alive = [](Entity e) { return ParticleSystem::AliveCount(e.Get<ParticleEmitterComponent>()); };
+    const auto alive = [](Entity e) { return ParticleSystem::AliveCount(e.Runtime<ParticleEmitterComponent>()); };
     run(0.9f);
     CHECK(alive(fire) == 0 && alive(burst) == 0);
     run(0.75f);
@@ -390,13 +390,13 @@ static void TestEditing()
     CHECK(k.tracks[0].keys.size() == 3 && k.length == 4.0f);
 
     // shown at another time it is no edit; at rest it is where it starts
-    k.runtime.previewed = true;
+    e.Runtime<KeyframesComponent>().previewed = true;
     Keyframes::Apply(e, 1.5f);
     CHECK(Near(t.position.y, 2.0f) && !Keyframes::FollowEdits(e));
     // a copy made just then stands where the door starts, not where it is seen
     Entity copy = scene.CreateEntity("copy");
     ComponentRegistry::Get().CopyComponents(scene, e.Id(), scene, copy.Id());
-    CHECK(copy.Get<TransformComponent>().position.y == 0.0f && !copy.Get<KeyframesComponent>().runtime.previewed && copy.Get<KeyframesComponent>().tracks.size() == 1);
+    CHECK(copy.Get<TransformComponent>().position.y == 0.0f && !copy.Runtime<KeyframesComponent>().previewed && copy.Get<KeyframesComponent>().tracks.size() == 1);
     Keyframes::Rest(e);
     CHECK(t.position.y == 0.0f && t.position.x == 1.0f && !Keyframes::FollowEdits(e));
 

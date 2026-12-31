@@ -118,7 +118,7 @@ namespace DXEngine
             for (auto [id, other] : ctx.scene->Registry().view<RockComponent>().each())
             {
                 if (id == from.Id() || other.asset != stored) continue;
-                const uint32_t version = other.runtime.sculptVersion + 1;     // (what its mesh was built from is not this)
+                const uint32_t version = RuntimeOf<RockComponent>(ctx.scene->Registry(), id).sculptVersion + 1;     // (what its mesh was built from is not this)
                 other.shape = rock.shape;
                 other.look = rock.look;
                 other.sculpt = rock.sculpt;
@@ -277,8 +277,9 @@ namespace DXEngine
             return false;
         }
         RockComponent& r = rock.Get<RockComponent>();
-        if (!r.runtime.surface) RockSystem::Build(rock, ctx.device);
-        if (!r.runtime.surface) return false;
+        const RockRuntime& now = rock.Runtime<RockComponent>();
+        if (!now.surface) RockSystem::Build(rock, ctx.device);
+        if (!now.surface) return false;
         const TransformComponent& transform = rock.Get<TransformComponent>();
         const XMMATRIX world = transform.World();
         XMVECTOR determinant;
@@ -305,7 +306,7 @@ namespace DXEngine
             XMStoreFloat3(&localOrigin, XMVector3TransformCoord(XMLoadFloat3(&origin), inverse));
             XMStoreFloat3(&localDirection, XMVector3Normalize(XMVector3TransformNormal(XMLoadFloat3(&direction), inverse)));
             float distance = 0.0f;
-            if (r.runtime.surface->Raycast(localOrigin, localDirection, distance, hitNormal))
+            if (now.surface->Raycast(localOrigin, localDirection, distance, hitNormal))
             {
                 hit = true;
                 XMStoreFloat3(&hitPoint, XMLoadFloat3(&localOrigin) + XMLoadFloat3(&localDirection) * distance);
@@ -325,7 +326,7 @@ namespace DXEngine
             m_Dab.radius = localRadius;
             m_Dab.strength = strength;
             m_Dab.invert = io.KeyShift;
-            if (tool == Tool::Flatten || tool == Tool::Chisel) RockSculpting::ChoosePlane(*r.runtime.surface, m_Dab);
+            if (tool == Tool::Flatten || tool == Tool::Chisel) RockSculpting::ChoosePlane(*now.surface, m_Dab);
             XMStoreFloat3(&m_GrabPoint, XMVector3TransformCoord(XMLoadFloat3(&hitPoint), world));
             const XMFLOAT3 forward = ctx.camera->GetCamera()->GetForwardVector();
             m_GrabNormal = { -forward.x, -forward.y, -forward.z };
@@ -366,7 +367,7 @@ namespace DXEngine
                 dab.normal = hitNormal;
                 apply = true;
             }
-            if (apply && RockSculpting::Apply(*r.runtime.surface, r.sculpt, dab))
+            if (apply && RockSculpting::Apply(*now.surface, r.sculpt, dab))
             {
                 m_Changed = true;
                 RockSystem::Build(rock, ctx.device);                     // the next dab works on what this one made

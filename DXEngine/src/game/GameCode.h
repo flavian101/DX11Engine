@@ -16,6 +16,8 @@
 // The editor and Game.exe both call it once, as they start (GameSystems::RegisterWithGame), before a scene is read. The ones that come with the engine
 // have an empty one (Game/src/NoGameCode.cpp).
 //
+// What a component keeps while the game runs (how long it burns already) is a struct of its own beside it, which is never saved: core/Runtime.h.
+//
 // A key in the scene file ("myGame.lamp") is the game's for good. One that begins with the game's name is never taken by a component the engine gets later.
 // ============================================================================
 #include "input/PlayerInput.h"

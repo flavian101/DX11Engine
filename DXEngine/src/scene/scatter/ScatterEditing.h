@@ -42,11 +42,11 @@ namespace DXEngine
             bool byHand = false;                             // not as the rules put it
         };
         // Where it stands, its latest edit included. False when it does not (a rule took it away, it was removed, its surface is gone).
-        bool Find(Scene& scene, const ScatterComponent& scatter, const ScatterThing& thing, Standing& out);
+        bool Find(Entity scatter, const ScatterThing& thing, Standing& out);
 
         // Which of the matrices that are drawn now is its (the result shown may be a frame older than the last edit). Null tile: none.
         struct Drawn { const ScatterTile* tile = nullptr; uint32_t variant = 0, index = 0; };
-        Drawn DrawnAs(const ScatterComponent& scatter, const ScatterThing& thing);
+        Drawn DrawnAs(const ScatterComponent& scatter, const ScatterRuntime& now, const ScatterThing& thing);
 
         // Its edit, or null.
         const ScatterEdit* EditOf(const ScatterComponent& scatter, const ScatterThing& thing);
@@ -57,15 +57,15 @@ namespace DXEngine
         // ---- changing it. False (and nothing changed) when it does not stand; 'thing' goes on naming it.
         // (One that was planted and is removed is gone for good: no edit remembers it.)
         // Puts it at 'world'. 'on' (may be null: the one it is on): the surface it goes along with from now on, one that is the Scatter's.
-        bool Place(Scene& scene, ScatterComponent& scatter, ScatterThing& thing, const DirectX::XMFLOAT4X4& world, Uuid on = {});
-        bool SetVariant(Scene& scene, ScatterComponent& scatter, ScatterThing& thing, uint32_t variant);
-        bool Remove(Scene& scene, ScatterComponent& scatter, ScatterThing& thing);
+        bool Place(Entity scatter, ScatterThing& thing, const DirectX::XMFLOAT4X4& world, Uuid on = {});
+        bool SetVariant(Entity scatter, ScatterThing& thing, uint32_t variant);
+        bool Remove(Entity scatter, ScatterThing& thing);
         // One more, standing where it does; 'thing' names the new one.
-        bool Duplicate(Scene& scene, ScatterComponent& scatter, ScatterThing& thing);
+        bool Duplicate(Entity scatter, ScatterThing& thing);
 
         // One where the rules did not put it, on a surface of the Scatter, standing as the item's things do. 'point', 'normal': of the surface,
         // world. 'thing' names it.
-        bool Add(Scene& scene, ScatterComponent& scatter, uint32_t item, Uuid surface, const DirectX::XMFLOAT3& point, const DirectX::XMFLOAT3& normal, ScatterThing& thing);
+        bool Add(Entity scatter, uint32_t item, Uuid surface, const DirectX::XMFLOAT3& point, const DirectX::XMFLOAT3& normal, ScatterThing& thing);
 
         // ---- back to the rules, one that was planted (ScatterPlanted) to where that was (what was added goes)
         bool Reset(ScatterComponent& scatter, const ScatterThing& thing);

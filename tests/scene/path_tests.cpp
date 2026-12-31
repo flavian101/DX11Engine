@@ -551,7 +551,7 @@ static void TestPlantsKeepOffAPath()
     {
         ScatterSystem::Finish(scene);
         std::vector<DirectX::XMFLOAT3> at;
-        for (const auto& draw : plants.Get<ScatterComponent>().runtime.draws)
+        for (const auto& draw : plants.Runtime<ScatterComponent>().draws)
             for (const auto* tiles : draw.patch->All())
                 for (const auto& tile : *tiles)
                     for (size_t v = 0; tile && v < tile->matrices.size(); ++v)

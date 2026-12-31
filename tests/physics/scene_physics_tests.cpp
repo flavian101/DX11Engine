@@ -242,7 +242,7 @@ struct Played
     PlayerInput input;
     Entity player;
     TransformComponent& At() { return player.Get<TransformComponent>(); }
-    CharacterRuntime& Now() { return player.Get<CharacterControllerComponent>().runtime; }
+    CharacterRuntime& Now() { return player.Runtime<CharacterControllerComponent>(); }
     void Start(const XMFLOAT3& feet)
     {
         player = SceneFactory::CreatePlayer(scene, feet);

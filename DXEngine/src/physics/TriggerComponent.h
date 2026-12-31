@@ -12,23 +12,21 @@ namespace DXEngine
         std::vector<entt::entity> inside;                // everybody who is in it now
         std::vector<entt::entity> entered;               // who was not in it a frame ago
         std::vector<entt::entity> left;                  // who was. Somebody quick enough to be through in one frame is in both
-
-        TriggerRuntime() = default;
-        TriggerRuntime(const TriggerRuntime&) {}
-        TriggerRuntime& operator=(const TriggerRuntime&) { inside.clear(); entered.clear(); left.clear(); return *this; }
     };
 
     // ------------------------------------------------------------------
     // Trigger: an area that is not solid and notices the characters, the things that fall (Rigid bodies), or both, that enter and leave it while the game runs. A Mover can wait for one
-    // (a door that opens when somebody comes near); a game's own systems read 'runtime':
+    // (a door that opens when somebody comes near); a game's own systems read its runtime:
     //
     //     for (auto [id, trigger] : scene.Registry().view<TriggerComponent>().each())
-    //         for (const entt::entity who : trigger.runtime.entered) ...
+    //         for (const entt::entity who : RuntimeOf<TriggerComponent>(scene.Registry(), id).entered) ...
     //
     // Whoever has a Trigger on itself or under it (an area it carries along) is not noticed by that one.
     // ------------------------------------------------------------------
     struct TriggerComponent
     {
+        using Runtime = TriggerRuntime;
+
         ColliderShape shape = ColliderShape::Box;        // Box, Sphere or Capsule
         // in the entity's own space, as a Collider's are
         DirectX::XMFLOAT3 offset{ 0.0f, 1.0f, 0.0f };    // the middle: it stands on the entity
@@ -38,8 +36,6 @@ namespace DXEngine
 
         bool characters = true;                          // whom it notices
         bool things = false;                             // what falls and is pushed: a plate that a crate holds down
-
-        TriggerRuntime runtime;
 
         // Its shape as a Collider's, for everything that draws, drags or makes one.
         ColliderComponent AsCollider() const

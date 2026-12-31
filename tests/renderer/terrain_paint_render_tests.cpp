@@ -249,7 +249,7 @@ int main()
             dab.radius = brush.radius;
             TransformSystem::Update(scene);
             ScatterSystem::Finish(scene, shapes, device);                       // (what it covers)
-            CHECK(ScatterPainting::Apply(scene, s, std::vector<uint32_t>{ item }, dab));
+            CHECK(ScatterPainting::Apply(cover, std::vector<uint32_t>{ item }, dab));
         }
         const Pixel rocky = draw(kCentre);
         Print("rocks", rocky);
@@ -265,7 +265,7 @@ int main()
         size_t scatters = 0;
         for (auto [id, s] : scene.Registry().view<ScatterComponent>().each())
         {
-            CHECK(s.Count() > 0 && s.items[0].maxScale == 5.0f && !s.masks.empty());      // the rules and the paint are saved with the scene
+            CHECK(RuntimeOf<ScatterComponent>(scene.Registry(), id).Count() > 0 && s.items[0].maxScale == 5.0f && !s.masks.empty());      // the rules and the paint are saved with the scene
             ++scatters;
         }
         CHECK(scatters == 1);

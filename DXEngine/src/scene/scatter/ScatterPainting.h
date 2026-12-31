@@ -32,10 +32,10 @@ namespace DXEngine
 
         // One dab, for the items with these ids. True when it changed something. Erase also takes away what was put there by hand or
         // planted, once the paint there says less than half.
-        bool Apply(Scene& scene, ScatterComponent& scatter, std::span<const uint32_t> items, const Dab& dab);
+        bool Apply(Entity scatter, std::span<const uint32_t> items, const Dab& dab);
 
         // Whether the Scatter covers this entity itself (as last worked out).
-        bool Covers(Scene& scene, const ScatterComponent& scatter, Entity surface);
+        bool Covers(Entity scatter, Entity surface);
         // What was painted for an item (0: for any) on every surface goes. True when there was anything.
         bool ClearAll(ScatterComponent& scatter, uint32_t item);
         bool Painted(const ScatterComponent& scatter, uint32_t item);

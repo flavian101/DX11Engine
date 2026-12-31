@@ -38,10 +38,10 @@ static Entity MakeGround(Scene& scene, const char* name, Entity parent = {})
     return e;
 }
 static void Settle(Scene& scene) { TransformSystem::Update(scene); ScatterSystem::Finish(scene); }
-static size_t On(Scene& scene, const ScatterComponent& s, Entity surface, uint32_t item = 0)
+static size_t On(Scene& scene, Entity scatter, Entity surface, uint32_t item = 0)
 {
     size_t n = 0;
-    for (const Where& w : ScatterSelection::All(scene, s)) n += w.on == scene.GetUuid(surface) && (item == 0 || w.thing.item == item);
+    for (const Where& w : ScatterSelection::All(scatter)) n += w.on == scene.GetUuid(surface) && (item == 0 || w.thing.item == item);
     return n;
 }
 
@@ -72,11 +72,11 @@ struct Field
         Settle(scene);
         ScatterThing thing{ s.surfaces[0], stone, ScatterPlanted::IdOf(1), 0 };
         ScatterEditing::Standing at;
-        CHECK(ScatterEditing::Find(scene, s, thing, at));
+        CHECK(ScatterEditing::Find(e, thing, at));
         at.world._42 += 4.0f;
-        CHECK(ScatterEditing::Place(scene, s, thing, at.world));
+        CHECK(ScatterEditing::Place(e, thing, at.world));
         ScatterThing added;
-        CHECK(ScatterEditing::Add(scene, s, stone, s.surfaces[0], { 25, 0, 25 }, { 0, 1, 0 }, added));
+        CHECK(ScatterEditing::Add(e, stone, s.surfaces[0], { 25, 0, 25 }, { 0, 1, 0 }, added));
         Settle(scene);
     }
 };
@@ -84,14 +84,14 @@ struct Field
 static void TestACopiedTerrain()
 {
     Field f;
-    CHECK(f.S().Count(f.stone) == 101 && f.S().Count(f.grass) > 30);
+    CHECK(f.e.Runtime<ScatterComponent>().Count(f.stone) == 101 && f.e.Runtime<ScatterComponent>().Count(f.grass) > 30);
     Entity copy = SceneEditing::Duplicate(f.scene, f.ground);
     CHECK(copy.IsValid() && f.S().surfaces == (std::vector<Uuid>{ f.scene.GetUuid(f.ground), f.scene.GetUuid(copy) }));
     copy.Get<TransformComponent>().position.x += 300.0f;
     Settle(f.scene);
     // every stone, the moved one and the added one too; the grass is the rules'
-    CHECK(On(f.scene, f.S(), f.ground, f.stone) == 101 && On(f.scene, f.S(), copy, f.stone) == 101 && On(f.scene, f.S(), copy, f.grass) > 30);
-    const auto all = ScatterSelection::All(f.scene, f.S(), std::vector<uint32_t>{ f.stone });
+    CHECK(On(f.scene, f.e, f.ground, f.stone) == 101 && On(f.scene, f.e, copy, f.stone) == 101 && On(f.scene, f.e, copy, f.grass) > 30);
+    const auto all = ScatterSelection::All(f.e, std::vector<uint32_t>{ f.stone });
     for (const Where& w : all)
         if (w.on == f.scene.GetUuid(f.ground))
             CHECK(std::any_of(all.begin(), all.end(), [&](const Where& o)
@@ -107,9 +107,9 @@ static void TestACopiedTerrain()
     CHECK(numbers.size() == 4 && std::adjacent_find(numbers.begin(), numbers.end()) == numbers.end());
     ScatterSelection::Set there;
     for (const Where& w : all) if (w.on == f.scene.GetUuid(copy)) there.insert(w.thing);
-    ScatterSelection::Remove(f.scene, f.S(), there);
+    ScatterSelection::Remove(f.e, there);
     Settle(f.scene);
-    CHECK(On(f.scene, f.S(), f.ground, f.stone) == 101 && On(f.scene, f.S(), copy, f.stone) == 0);
+    CHECK(On(f.scene, f.e, f.ground, f.stone) == 101 && On(f.scene, f.e, copy, f.stone) == 0);
     // a thing that is no terrain is not covered because its original was
     Entity box = SceneFactory::CreateCube(f.scene, nullptr, "Box", 4.0f, MaterialFactory::CreateLitMaterial("stone"));
     f.S().surfaces.push_back(f.scene.GetUuid(box));
@@ -133,7 +133,7 @@ static void TestCopiedTogether()
     if (children.size() != 2) return;
     const ScatterComponent& s = children[1].Get<ScatterComponent>();
     CHECK(f.S().surfaces == std::vector<Uuid>{ f.scene.GetUuid(f.ground) } && s.surfaces == std::vector<Uuid>{ f.scene.GetUuid(children[0]) });
-    CHECK(f.S().Count(f.stone) == 101 && s.Count(f.stone) == 101 && On(f.scene, s, children[0], f.stone) == 101);
+    CHECK(f.e.Runtime<ScatterComponent>().Count(f.stone) == 101 && children[1].Runtime<ScatterComponent>().Count(f.stone) == 101 && On(f.scene, children[1], children[0], f.stone) == 101);
 
     // a Scatter that names the group covers what is copied within it, and a copy of the whole group as well
     Scene other;
@@ -146,8 +146,8 @@ static void TestCopiedTogether()
     CHECK(scatter.Get<ScatterComponent>().surfaces.size() == 1);
     Entity whole = SceneEditing::Duplicate(other, both);
     Settle(other);
-    CHECK(On(other, scatter.Get<ScatterComponent>(), inside) > 0);
-    for (Entity e : other.GetChildren(whole)) CHECK(On(other, scatter.Get<ScatterComponent>(), e) > 0);
+    CHECK(On(other, scatter, inside) > 0);
+    for (Entity e : other.GetChildren(whole)) CHECK(On(other, scatter, e) > 0);
 }
 
 static void TestANeighbour()
@@ -156,9 +156,9 @@ static void TestANeighbour()
     Entity made = TerrainStitch::AddNeighbour(f.scene, f.ground, TerrainStitch::Side::East, 0.0f, nullptr);
     CHECK(made.IsValid() && f.S().surfaces.size() == 2 && f.S().surfaces[1] == f.scene.GetUuid(made));
     Settle(f.scene);
-    CHECK(On(f.scene, f.S(), made, f.grass) > 30 && On(f.scene, f.S(), made, f.stone) == 0 && On(f.scene, f.S(), f.ground, f.stone) == 101);
+    CHECK(On(f.scene, f.e, made, f.grass) > 30 && On(f.scene, f.e, made, f.stone) == 0 && On(f.scene, f.e, f.ground, f.stone) == 101);
     // no two closer than the spacing across the seam
-    const auto grass = ScatterSelection::All(f.scene, f.S(), std::vector<uint32_t>{ f.grass });
+    const auto grass = ScatterSelection::All(f.e, std::vector<uint32_t>{ f.grass });
     float least = 100.0f;
     for (const Where& a : grass) for (const Where& b : grass) if (a.on != b.on) least = std::min(least, std::hypot(a.world._41 - b.world._41, a.world._43 - b.world._43));
     std::printf("    across the seam the nearest two are %.2f m apart\n", least);
@@ -174,13 +174,13 @@ static void TestDeleted()
     Entity copy = SceneEditing::Duplicate(f.scene, f.ground);
     ScatterPainting::Dab dab;
     dab.radius = 10.0f;
-    CHECK(ScatterPainting::Apply(f.scene, f.S(), std::vector<uint32_t>{ f.stone }, dab));
+    CHECK(ScatterPainting::Apply(f.e, std::vector<uint32_t>{ f.stone }, dab));
     Settle(f.scene);
-    const size_t count = f.S().Count();
+    const size_t count = f.e.Runtime<ScatterComponent>().Count();
     // one that was carried off to the copy stays there
     ScatterThing moved{ f.scene.GetUuid(f.ground), f.stone, ScatterPlanted::IdOf(5), 0 };
     ScatterEditing::Standing at;
-    CHECK(ScatterEditing::Find(f.scene, f.S(), moved, at) && ScatterEditing::Place(f.scene, f.S(), moved, at.world, f.scene.GetUuid(copy)));
+    CHECK(ScatterEditing::Find(f.e, moved, at) && ScatterEditing::Place(f.e, moved, at.world, f.scene.GetUuid(copy)));
     SceneSnapshot before;
     CHECK(before.Take(f.scene, bridge).ok);
     const Uuid ground = f.scene.GetUuid(f.ground), scatter = f.scene.GetUuid(f.e);
@@ -189,12 +189,12 @@ static void TestDeleted()
     CHECK(f.S().surfaces == std::vector<Uuid>{ f.scene.GetUuid(copy) } && f.S().planted.size() == 1);
     for (const ScatterMask& m : f.S().masks) CHECK(m.surface == f.scene.GetUuid(copy));
     Settle(f.scene);
-    CHECK(On(f.scene, f.S(), copy, f.stone) == 102);
+    CHECK(On(f.scene, f.e, copy, f.stone) == 102);
 
     CHECK(before.Restore(f.scene, bridge).ok);
     f.e = f.scene.FindByUuid(scatter);
     Settle(f.scene);
-    CHECK(f.S().surfaces.size() == 2 && f.S().planted.size() == 2 && f.S().Count() == count && f.scene.FindByUuid(ground).IsValid());
+    CHECK(f.S().surfaces.size() == 2 && f.S().planted.size() == 2 && f.e.Runtime<ScatterComponent>().Count() == count && f.scene.FindByUuid(ground).IsValid());
 }
 
 static void TestLayersMoved()

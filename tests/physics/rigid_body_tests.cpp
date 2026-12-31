@@ -85,7 +85,7 @@ static void TestFallsWhateverItHangsOn()
     CHECK(plain.Get<TransformComponent>().position.y < 3.0f && plain.Get<TransformComponent>().position.y > 2.98f);
     const XMFLOAT3 soon = WorldOf(scene, under);
     CHECK(Near(soon.x, startsAt.x, 1e-3f) && Near(soon.z, startsAt.z, 1e-3f) && soon.y < startsAt.y && soon.y > startsAt.y - 0.02f);
-    CHECK(plain.Get<RigidBodyComponent>().runtime.velocity.y < 0.0f && !plain.Get<RigidBodyComponent>().runtime.resting);
+    CHECK(plain.Runtime<RigidBodyComponent>().velocity.y < 0.0f && !plain.Runtime<RigidBodyComponent>().resting);
     Run(physics, scene, 4.0f);
     XMFLOAT3 forward;
     XMStoreFloat3(&forward, XMVector3Rotate(XMVectorSet(0, 0, 1, 0), XMLoadFloat4(&plain.Get<TransformComponent>().rotation)));
@@ -94,8 +94,8 @@ static void TestFallsWhateverItHangsOn()
     CHECK(Near(WorldOf(scene, under).y, 0.5f, 0.03f));                            // half a metre large, twice as large by its parent
     CHECK(Near(table.Get<TransformComponent>().position.y, 2.0f) && Near(under.Get<TransformComponent>().scale.x, 0.5f));
     CHECK(WorldOf(scene, still).y == 3.0f && WorldOf(scene, empty).y == 7.0f);
-    CHECK(plain.Get<RigidBodyComponent>().runtime.resting && under.Get<RigidBodyComponent>().runtime.resting);
-    CHECK(plain.Get<RigidBodyComponent>().runtime.velocity.y == 0.0f);
+    CHECK(plain.Runtime<RigidBodyComponent>().resting && under.Runtime<RigidBodyComponent>().resting);
+    CHECK(plain.Runtime<RigidBodyComponent>().velocity.y == 0.0f);
 
     // at rest nothing changes any more, and what it hangs on may go: it stays where it is in the world
     const XMFLOAT3 rested = WorldOf(scene, under);
@@ -158,12 +158,12 @@ static void TestChangesWhileItRuns()
     CHECK(Near(a.Get<TransformComponent>().position.y, 0.5f, 0.02f) && physics.SolidCount() == 2);
     a.Get<TransformComponent>().position = { 3, 4, 0 };                            // put elsewhere: falls from there
     physics.Update(scene, kFrame);
-    CHECK(Near(a.Get<TransformComponent>().position.x, 3.0f) && a.Get<TransformComponent>().position.y > 3.9f && a.Get<RigidBodyComponent>().runtime.velocity.y > -0.5f);
+    CHECK(Near(a.Get<TransformComponent>().position.x, 3.0f) && a.Get<TransformComponent>().position.y > 3.9f && a.Runtime<RigidBodyComponent>().velocity.y > -0.5f);
     Run(physics, scene, 3.0f);
     CHECK(Near(a.Get<TransformComponent>().position.y, 0.5f, 0.02f) && Near(a.Get<TransformComponent>().position.x, 3.0f, 0.02f));
-    a.Get<RigidBodyComponent>().runtime.push = { 0, 5 * 300, 0 };                  // a game throws it up: five metres a second
+    a.Runtime<RigidBodyComponent>().push = { 0, 5 * 300, 0 };                  // a game throws it up: five metres a second
     physics.Update(scene, kFrame);
-    CHECK(a.Get<RigidBodyComponent>().runtime.push.y == 0.0f && a.Get<RigidBodyComponent>().runtime.velocity.y > 4.0f);
+    CHECK(a.Runtime<RigidBodyComponent>().push.y == 0.0f && a.Runtime<RigidBodyComponent>().velocity.y > 4.0f);
     Run(physics, scene, 0.4f);
     CHECK(a.Get<TransformComponent>().position.y > 1.4f);
     Run(physics, scene, 3.0f);
@@ -176,7 +176,7 @@ static void TestChangesWhileItRuns()
     CHECK(a.Get<TransformComponent>().position.y == 8.0f);
     a.Get<RigidBodyComponent>().lockY = false;
     Run(physics, scene, 3.0f);
-    CHECK(Near(a.Get<TransformComponent>().position.y, 1.0f, 0.05f) && a.Get<RigidBodyComponent>().runtime.resting);
+    CHECK(Near(a.Get<TransformComponent>().position.y, 1.0f, 0.05f) && a.Runtime<RigidBodyComponent>().resting);
     scene.DestroyEntity(floor);                                                    // the ground goes from under it
     Run(physics, scene, 0.5f);
     CHECK(a.Get<TransformComponent>().position.y < 0.5f);
@@ -230,7 +230,7 @@ static void TestInAGame()
     {
         CHECK(game.Update(scene, 0.01f));
         worst = std::max(worst, std::fabs(load.Get<TransformComponent>().position.y - lift.Get<TransformComponent>().position.y - 0.6f));
-        const auto& inside = plate.Get<TriggerComponent>().runtime.inside;
+        const auto& inside = plate.Runtime<TriggerComponent>().inside;
         if (inside.size() == 1 && inside[0] == crate.Id()) openedByCrate = true;
         CHECK(inside.empty() || inside[0] == crate.Id());                       // the one who pushes does not count
         if (openedByCrate) keys.moveZ = 0.0f;

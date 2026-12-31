@@ -72,7 +72,7 @@ struct Game
     void Run(float seconds, float dt = 1.0f / 60.0f) { for (int i = 0, n = static_cast<int>(std::lround(seconds / dt)); i < n; ++i) Frame(dt); }
 };
 
-static const RippleField* Field(Entity water) { return water.Get<WaterRipplesComponent>().runtime.field.get(); }
+static const RippleField* Field(Entity water) { return water.Runtime<WaterRipplesComponent>().field.get(); }
 
 static float Highest(const RippleField* f, float x0, float z0, float x1, float z1)
 {
@@ -150,11 +150,11 @@ static void TestWhoMakesRings()
         // none of these is at the surface
         for (int i = 0; i < 30; ++i) { high.Get<TransformComponent>().position.x += 0.05f; deep.Get<TransformComponent>().position.x += 0.05f; g.Frame(); }
         CHECK(Field(pond)->Calm());
-        const uint64_t rest = pond.Get<WaterRipplesComponent>().runtime.version;
+        const uint64_t rest = pond.Runtime<WaterRipplesComponent>().version;
         g.Run(0.2f);
-        CHECK(pond.Get<WaterRipplesComponent>().runtime.version == rest);               // nothing to upload
+        CHECK(pond.Runtime<WaterRipplesComponent>().version == rest);               // nothing to upload
         for (int i = 0; i < 60; ++i) { boat.Get<TransformComponent>().position.x += 0.05f; g.Frame(); }
-        CHECK(Highest(Field(pond), 1, 0.7f, 4, 3) > 0.004f && pond.Get<WaterRipplesComponent>().runtime.version > rest);
+        CHECK(Highest(Field(pond), 1, 0.7f, 4, 3) > 0.004f && pond.Runtime<WaterRipplesComponent>().version > rest);
         g.Run(20.0f);
         CHECK(Field(pond)->Calm());
         // put elsewhere, not moved there
@@ -223,7 +223,7 @@ static void TestAnyFrameRate()
         const int n = static_cast<int>(std::lround(1.5f / dt));
         for (int i = 1; i <= n; ++i) { boat.Get<TransformComponent>().position.x = -3.0f + 4.0f * 1.5f * i / n; g->Frame(dt); }
         std::vector<float> h;
-        for (float x = -3; x < 3; x += 0.2f) for (float z = 0.6f; z < 3; z += 0.2f) h.push_back(Field(pond)->HeightAt(x, z, pond.Get<WaterRipplesComponent>().runtime.between));
+        for (float x = -3; x < 3; x += 0.2f) for (float z = 0.6f; z < 3; z += 0.2f) h.push_back(Field(pond)->HeightAt(x, z, pond.Runtime<WaterRipplesComponent>().between));
         return h;
     };
     const std::vector<float> usual = walk(1.0f / 60.0f), slow = walk(1.0f / 25.0f), quick = walk(1.0f / 144.0f);
@@ -327,10 +327,12 @@ static void TestSavedAndCopied()
     boat.Get<WaterDisturberComponent>().strength = 0.25f;
     g.Start();
     g.Run(0.3f);
-    CHECK(r.runtime.field);
+    CHECK(pond.Runtime<WaterRipplesComponent>().field);
 
-    const WaterRipplesComponent copy = r;
-    CHECK(!copy.runtime.field && copy.fade == 6.0f && copy.detail == RippleDetail::Coarse);
+    Entity copy = g.scene.CreateEntity("Copy");
+    ComponentRegistry::CopyValue<WaterRipplesComponent>(g.scene, pond.Id(), g.scene, copy.Id());
+    CHECK(!copy.Runtime<WaterRipplesComponent>().field && copy.Get<WaterRipplesComponent>().fade == 6.0f && copy.Get<WaterRipplesComponent>().detail == RippleDetail::Coarse);
+    copy.Remove<WaterRipplesComponent>();
     Scene other;
     Entity twin = other.CreateEntity("twin");
     ComponentRegistry::Get().CopyComponents(g.scene, pond.Id(), other, twin.Id());
@@ -354,7 +356,7 @@ static void TestSavedAndCopied()
     CHECK(SceneSnapshot::RestoreText(taken.Text(), back, bridge).ok);
     int found = 0;
     for (auto [id, w] : back.Registry().view<WaterRipplesComponent>().each())
-        found += w.strength == 1.5f && w.fade == 6.0f && w.rain == 0.5f && w.detail == RippleDetail::Coarse && !w.runtime.field;
+        found += w.strength == 1.5f && w.fade == 6.0f && w.rain == 0.5f && w.detail == RippleDetail::Coarse && !RuntimeOf<WaterRipplesComponent>(back.Registry(), id).field;
     for (auto [id, d] : back.Registry().view<WaterDisturberComponent>().each()) found += d.radius == 0.7f && d.strength == 0.25f;
     CHECK(found == 2);
     std::string text = taken.Text();

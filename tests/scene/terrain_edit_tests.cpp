@@ -375,7 +375,7 @@ static void TestRebuildingTakesOverWhatDidNotChange()
     Scene scene;
     Entity ground = MakeFlatTerrain(scene);
     TerrainComponent& t = ground.Get<TerrainComponent>();
-    const auto replaced = [&] { return std::vector<TerrainPrevious>{ { t.settings, TerrainBuild{ t.heightfield, t.splat, t.splatTextures, {} } } }; };
+    const auto replaced = [&] { return std::vector<TerrainPrevious>{ { t.settings, TerrainBuild{ t.heightfield, t.splat, ground.Runtime<TerrainComponent>().splatTextures, {} } } }; };
 
     TerrainEditing::MakeSculptable(scene, ground);
     const TerrainSettings flat = t.settings;

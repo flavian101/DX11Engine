@@ -59,9 +59,9 @@ namespace DXEngine
         std::vector<Source> sources;
         std::vector<const ScatterItem*> items;                       // of each source
         std::vector<const FoliageModels*> shapes;
-        EachScatter(registry, [&](entt::entity id, const ScatterComponent& scatter)
+        EachScatter(registry, [&](entt::entity id, const ScatterComponent& scatter, const ScatterRuntime& now)
         {
-            for (const ScatterComponent::Runtime::Draw& draw : scatter.runtime.draws)
+            for (const ScatterRuntime::Draw& draw : now.draws)
             {
                 if (draw.item >= scatter.items.size()) continue;
                 const ScatterItem& item = scatter.items[draw.item];
@@ -70,11 +70,11 @@ namespace DXEngine
                 bool onACharacter = false;                           // it must not run into what grows on it
                 for (Entity e = scene.Wrap(surface); e.IsValid() && !onACharacter; e = scene.GetParent(e)) onACharacter = e.Has<CharacterControllerComponent>();
                 if (onACharacter) continue;
-                Source s{ id, surface, scatter.runtime.placed, draw.patch, item.id, item.solid, item.trunkWidth, item.trunkHeight, {}, draw.world };
-                for (size_t v = 0; v < item.variants.size(); ++v) s.models.push_back(item.ModelOf(v, scatter.runtime.shapes.get()));
+                Source s{ id, surface, now.placed, draw.patch, item.id, item.solid, item.trunkWidth, item.trunkHeight, {}, draw.world };
+                for (size_t v = 0; v < item.variants.size(); ++v) s.models.push_back(item.ModelOf(v, now.shapes.get()));
                 sources.push_back(std::move(s));
                 items.push_back(&item);
-                shapes.push_back(scatter.runtime.shapes.get());
+                shapes.push_back(now.shapes.get());
             }
         });
 

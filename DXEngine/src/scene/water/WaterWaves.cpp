@@ -16,9 +16,9 @@ namespace DXEngine
         std::unordered_map<Uuid, Kept> kept;
         for (const entt::entity id : waters)
         {
-            const Entity water = scene.Wrap(id);
-            WaterWavesComponent& component = waters.get<WaterWavesComponent>(id);
-            WaterWavesRuntime& rt = component.runtime;
+            Entity water = scene.Wrap(id);
+            const WaterWavesComponent& component = waters.get<WaterWavesComponent>(id);
+            WaterWavesRuntime& rt = RuntimeOf<WaterWavesComponent>(scene.Registry(), id);
 
             // the bed changes with the mesh: both are made from the ground
             const uint64_t stamp = water.Has<LakeComponent>() || water.Has<SeaComponent>() ? WaterQuery::StampOf(water) : 0;
@@ -47,11 +47,12 @@ namespace DXEngine
 
     float WaterWaves::LiftAt(Entity water, float x, float z, double ahead)
     {
-        const WaterWavesComponent* w = water.IsValid() ? water.TryGet<WaterWavesComponent>() : nullptr;
-        if (!w || !w->runtime.bed) return 0.0f;
-        const WaterBed& bed = *w->runtime.bed;
+        if (!water.Has<WaterWavesComponent>()) return 0.0f;
+        const WaterWavesRuntime& rt = water.Runtime<WaterWavesComponent>();
+        if (!rt.bed) return 0.0f;
+        const WaterBed& bed = *rt.bed;
         const auto depth = [&](float px, float pz) { return bed.DepthAt(px, pz); };
-        return ahead == 0.0 ? w->runtime.waves.HeightAt(w->runtime.now, x, z, depth)
-                            : w->runtime.waves.HeightAt(w->runtime.waves.At(w->runtime.time + ahead), x, z, depth);
+        return ahead == 0.0 ? rt.waves.HeightAt(rt.now, x, z, depth)
+                            : rt.waves.HeightAt(rt.waves.At(rt.time + ahead), x, z, depth);
     }
 }

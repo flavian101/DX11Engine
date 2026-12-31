@@ -3,6 +3,7 @@
 #include "particles/ParticleDemoEffects.h"
 #include "renderer/Systems/ParticleExtraction.h"
 #include "scene/ParticleSystem.h"
+#include "scene/ComponentRegistry.h"
 #include "scene/Scene.h"
 #include "scene/TransformSystem.h"
 #include <algorithm>
@@ -19,9 +20,10 @@ static int g_failed = 0;
 static bool Near(double a, double b, double e = 1e-5) { return std::fabs(a - b) <= e; }
 
 // An emitter that is easy to reason about: 100 particles a second that live 10 s and are never dropped (maxParticles is large).
-static ParticleEmitterComponent SteadyEmitter()
+struct Effect : ParticleEmitterComponent { ParticleEmitterRuntime runtime; };       // one without an entity
+static Effect SteadyEmitter()
 {
-    ParticleEmitterComponent c;
+    Effect c;
     c.settings = Particles::EmitterSettings();
     c.settings.spawnRate = 100.0f;
     c.settings.lifetimeMin = c.settings.lifetimeMax = 10.0f;
@@ -33,10 +35,10 @@ static ParticleEmitterComponent SteadyEmitter()
 
 
 // Runs 'seconds' of simulation as frames of 0.05 s (a real frame; one long frame would be cut by kMaxFrameSeconds, which TestAHitch... checks).
-static void Advance(ParticleEmitterComponent& c, float seconds, DirectX::XMFLOAT3 at = { 0.0f, 0.0f, 0.0f })
+static void Advance(Effect& c, float seconds, DirectX::XMFLOAT3 at = { 0.0f, 0.0f, 0.0f })
 {
     const int frames = static_cast<int>(std::lround(seconds / 0.05f));
-    for (int i = 0; i < frames; ++i) ParticleSystem::UpdateEmitter(c, at, 0.05f);
+    for (int i = 0; i < frames; ++i) ParticleSystem::UpdateEmitter(c, c.runtime, at, 0.05f);
 }
 static void AdvanceScene(Scene& scene, float seconds)
 {
@@ -47,11 +49,11 @@ static void AdvanceScene(Scene& scene, float seconds)
 // ------------------------------------------------------------------------------------------------ ParticleSystem
 static void TestFirstUpdateBuildsTheEmitterAtTheEntity()
 {
-    ParticleEmitterComponent c = SteadyEmitter();
-    CHECK(!c.runtime.emitter && ParticleSystem::AliveCount(c) == 0);
+    Effect c = SteadyEmitter();
+    CHECK(!c.runtime.emitter && ParticleSystem::AliveCount(c.runtime) == 0);
     Advance(c, 0.5f, { 1.0f, 2.0f, 3.0f });
     CHECK(c.runtime.emitter != nullptr);
-    CHECK(ParticleSystem::AliveCount(c) == 50);                                      // 100 /s for half a second
+    CHECK(ParticleSystem::AliveCount(c.runtime) == 50);                                      // 100 /s for half a second
     const Particles::Float3 o = c.runtime.emitter->Origin();
     CHECK(Near(o.x, 1.0) && Near(o.y, 2.0) && Near(o.z, 3.0));
     for (const Particles::Float3& p : c.runtime.emitter->Positions())                // born where the entity is
@@ -60,48 +62,48 @@ static void TestFirstUpdateBuildsTheEmitterAtTheEntity()
 
 static void TestPausedAndTimeScale()
 {
-    ParticleEmitterComponent a = SteadyEmitter(), b = SteadyEmitter(), frozen = SteadyEmitter();
+    Effect a = SteadyEmitter(), b = SteadyEmitter(), frozen = SteadyEmitter();
     a.timeScale = 2.0f;
     frozen.playing = false;
     Advance(a, 0.25f);
     Advance(b, 0.5f);
     Advance(frozen, 1.0f);
-    CHECK(ParticleSystem::AliveCount(a) == ParticleSystem::AliveCount(b));          // half a second at 2x = one second at 1x
-    CHECK(ParticleSystem::AliveCount(frozen) == 0);                                  // paused: nothing is born
+    CHECK(ParticleSystem::AliveCount(a.runtime) == ParticleSystem::AliveCount(b.runtime));          // half a second at 2x = one second at 1x
+    CHECK(ParticleSystem::AliveCount(frozen.runtime) == 0);                                  // paused: nothing is born
     frozen.playing = true;
     Advance(frozen, 0.5f);
-    CHECK(ParticleSystem::AliveCount(frozen) == 50);                                 // and it goes on from where it stopped
+    CHECK(ParticleSystem::AliveCount(frozen.runtime) == 50);                                 // and it goes on from where it stopped
 
-    ParticleEmitterComponent still = SteadyEmitter();
+    Effect still = SteadyEmitter();
     still.timeScale = 0.0f;
     Advance(still, 1.0f);
-    CHECK(ParticleSystem::AliveCount(still) == 0);
+    CHECK(ParticleSystem::AliveCount(still.runtime) == 0);
 }
 
 static void TestAHitchDoesNotMakeAThousandParticles()
 {
-    ParticleEmitterComponent c = SteadyEmitter();
-    ParticleSystem::UpdateEmitter(c, {}, 30.0f);                                     // a breakpoint
-    CHECK(ParticleSystem::AliveCount(c) == static_cast<size_t>(100 * ParticleSystem::kMaxFrameSeconds));
+    Effect c = SteadyEmitter();
+    ParticleSystem::UpdateEmitter(c, c.runtime, {}, 30.0f);                                     // a breakpoint
+    CHECK(ParticleSystem::AliveCount(c.runtime) == static_cast<size_t>(100 * ParticleSystem::kMaxFrameSeconds));
 
-    ParticleEmitterComponent bad = SteadyEmitter();
-    ParticleSystem::UpdateEmitter(bad, {}, std::numeric_limits<float>::quiet_NaN());
-    ParticleSystem::UpdateEmitter(bad, {}, -1.0f);
-    ParticleSystem::UpdateEmitter(bad, {}, std::numeric_limits<float>::infinity());   // inf is not finite: nothing happens, nothing breaks
-    CHECK(ParticleSystem::AliveCount(bad) == 0);
+    Effect bad = SteadyEmitter();
+    ParticleSystem::UpdateEmitter(bad, bad.runtime, {}, std::numeric_limits<float>::quiet_NaN());
+    ParticleSystem::UpdateEmitter(bad, bad.runtime, {}, -1.0f);
+    ParticleSystem::UpdateEmitter(bad, bad.runtime, {}, std::numeric_limits<float>::infinity());   // inf is not finite: nothing happens, nothing breaks
+    CHECK(ParticleSystem::AliveCount(bad.runtime) == 0);
 }
 
 static void TestSettingsChangeAppliesWithoutRestarting()
 {
-    ParticleEmitterComponent c = SteadyEmitter();
+    Effect c = SteadyEmitter();
     Advance(c, 0.5f);
-    const size_t before = ParticleSystem::AliveCount(c);
+    const size_t before = ParticleSystem::AliveCount(c.runtime);
     c.settings.spawnRate = 200.0f;
     c.settings.seed = 999;                                                           // a seed only applies at a restart
-    c.MarkChanged();
+    c.runtime.MarkChanged();
     Advance(c, 0.5f);
-    CHECK(!c.settingsChanged);
-    CHECK(ParticleSystem::AliveCount(c) == before + 100);                            // the old ones stayed, the new rate applied
+    CHECK(!c.runtime.settingsChanged);
+    CHECK(ParticleSystem::AliveCount(c.runtime) == before + 100);                            // the old ones stayed, the new rate applied
     CHECK(c.runtime.emitter->Settings().spawnRate == 200.0f);
 
     // without MarkChanged an edit of the component is NOT seen (the contract: write, then MarkChanged)
@@ -112,29 +114,28 @@ static void TestSettingsChangeAppliesWithoutRestarting()
 
 static void TestRestart()
 {
-    ParticleEmitterComponent c = SteadyEmitter();
+    Effect c = SteadyEmitter();
     Advance(c, 0.5f);
-    CHECK(ParticleSystem::AliveCount(c) == 50);
+    CHECK(ParticleSystem::AliveCount(c.runtime) == 50);
     c.settings.spawnRate = 10.0f;
-    c.Restart();
+    c.runtime.Restart();
     Advance(c, 0.5f);
-    CHECK(!c.restartRequested);
-    CHECK(ParticleSystem::AliveCount(c) == 5);                                       // the old particles are gone, the new settings are in
+    CHECK(!c.runtime.restartRequested);
+    CHECK(ParticleSystem::AliveCount(c.runtime) == 5);                                       // the old particles are gone, the new settings are in
     CHECK(c.runtime.emitter->Spawned() == 5);
 }
 
 static void TestACopyStartsWithoutParticles()
 {
-    ParticleEmitterComponent a = SteadyEmitter();
-    Advance(a, 0.5f);
-    ParticleEmitterComponent b = a;                                                  // what Duplicate does
-    CHECK(!b.runtime.emitter);                                                       // its own simulation, from the start
-    CHECK(b.settings.spawnRate == a.settings.spawnRate && b.playing == a.playing);
-    Advance(b, 0.25f);
-    CHECK(ParticleSystem::AliveCount(b) == 25 && ParticleSystem::AliveCount(a) == 50);   // not the same Emitter
-    ParticleEmitterComponent c;
-    c = a;
-    CHECK(!c.runtime.emitter);
+    Scene scene;
+    Entity a = scene.CreateEntity("A"), b = scene.CreateEntity("B");
+    a.Add<ParticleEmitterComponent>(SteadyEmitter());
+    AdvanceScene(scene, 0.5f);
+    ComponentRegistry::CopyValue<ParticleEmitterComponent>(scene, a.Id(), scene, b.Id());       // what Duplicate does
+    CHECK(!b.Runtime<ParticleEmitterComponent>().emitter);                                      // its own simulation, from the start
+    CHECK(b.Get<ParticleEmitterComponent>().settings.spawnRate == 100.0f && b.Get<ParticleEmitterComponent>().playing);
+    AdvanceScene(scene, 0.25f);
+    CHECK(ParticleSystem::AliveCount(b.Runtime<ParticleEmitterComponent>()) == 25 && ParticleSystem::AliveCount(a.Runtime<ParticleEmitterComponent>()) == 75);   // not the same Emitter
 }
 
 static void TestTheSceneUpdateFollowsTheTransformHierarchy()
@@ -150,8 +151,8 @@ static void TestTheSceneUpdateFollowsTheTransformHierarchy()
     TransformSystem::Update(scene);
     ParticleSystem::Update(scene, 0.1f);
     const ParticleEmitterComponent& c = child.Get<ParticleEmitterComponent>();
-    CHECK(c.runtime.emitter && Near(c.runtime.emitter->Origin().x, 10.0) && Near(c.runtime.emitter->Origin().y, 2.0));
-    CHECK(ParticleSystem::AliveCount(c) == 10);
+    CHECK(child.Runtime<ParticleEmitterComponent>().emitter && Near(child.Runtime<ParticleEmitterComponent>().emitter->Origin().x, 10.0) && Near(child.Runtime<ParticleEmitterComponent>().emitter->Origin().y, 2.0));
+    CHECK(ParticleSystem::AliveCount(child.Runtime<ParticleEmitterComponent>()) == 10);
 }
 
 static void TestTheEmitterFollowsTheEntitysRotation()
@@ -162,7 +163,7 @@ static void TestTheEmitterFollowsTheEntitysRotation()
     Entity fire = scene.CreateEntity("fire", parent);
     XMStoreFloat4(&parent.Get<TransformComponent>().rotation, XMQuaternionRotationRollPitchYaw(0.3f, 0.5f, XM_PIDIV2));   // turned about every axis
     parent.Get<TransformComponent>().scale = { 2.0f, 3.0f, 0.5f };                                                      // and scaled unevenly: scale must not matter
-    ParticleEmitterComponent c = SteadyEmitter();
+    Effect c = SteadyEmitter();
     c.settings.spawnRate = 0.0f;
     c.settings.bursts = { { 0.0f, 20 } };
     c.settings.shape.type = Particles::ShapeType::Point;
@@ -172,25 +173,25 @@ static void TestTheEmitterFollowsTheEntitysRotation()
     TransformSystem::Update(scene);
     ParticleSystem::Update(scene, 0.05f);
     const ParticleEmitterComponent& e = fire.Get<ParticleEmitterComponent>();
-    CHECK(ParticleSystem::AliveCount(e) == 20);
+    CHECK(ParticleSystem::AliveCount(fire.Runtime<ParticleEmitterComponent>()) == 20);
 
     // the launch goes along the entity's own up in the world: row 1 of its world matrix, made unit length
     const XMFLOAT4X4& w = fire.Get<TransformComponent>().world;
     const XMVECTOR up = XMVector3Normalize(XMVectorSet(w._21, w._22, w._23, 0.0f));
     const XMVECTOR expected = XMVectorScale(up, 4.0f);
     CHECK(Near(XMVectorGetX(expected), 0.0) == false || Near(XMVectorGetY(expected), 4.0) == false);                 // it really is turned (not plain +Y)
-    for (const Particles::Float3& v : e.runtime.emitter->Velocities())
+    for (const Particles::Float3& v : fire.Runtime<ParticleEmitterComponent>().emitter->Velocities())
         CHECK(Near(v.x, XMVectorGetX(expected), 1e-3) && Near(v.y, XMVectorGetY(expected), 1e-3) && Near(v.z, XMVectorGetZ(expected), 1e-3));
-    CHECK(Near(std::sqrt(e.runtime.emitter->Velocities()[0].x * e.runtime.emitter->Velocities()[0].x + e.runtime.emitter->Velocities()[0].y * e.runtime.emitter->Velocities()[0].y +
-                         e.runtime.emitter->Velocities()[0].z * e.runtime.emitter->Velocities()[0].z), 4.0, 1e-3));   // the speed is the speed: scale did not stretch it
+    CHECK(Near(std::sqrt(fire.Runtime<ParticleEmitterComponent>().emitter->Velocities()[0].x * fire.Runtime<ParticleEmitterComponent>().emitter->Velocities()[0].x + fire.Runtime<ParticleEmitterComponent>().emitter->Velocities()[0].y * fire.Runtime<ParticleEmitterComponent>().emitter->Velocities()[0].y +
+                         fire.Runtime<ParticleEmitterComponent>().emitter->Velocities()[0].z * fire.Runtime<ParticleEmitterComponent>().emitter->Velocities()[0].z), 4.0, 1e-3));   // the speed is the speed: scale did not stretch it
 
     // an emitter that is only moved (the position overload) is not turned
-    ParticleEmitterComponent plain = SteadyEmitter();
+    Effect plain = SteadyEmitter();
     plain.settings.spawnRate = 0.0f;
     plain.settings.bursts = { { 0.0f, 5 } };
     plain.settings.shape.type = Particles::ShapeType::Point;
     plain.settings.shape.launchSpeedMin = plain.settings.shape.launchSpeedMax = 4.0f;
-    ParticleSystem::UpdateEmitter(plain, { 0.0f, 0.0f, 0.0f }, 0.05f);
+    ParticleSystem::UpdateEmitter(plain, plain.runtime, { 0.0f, 0.0f, 0.0f }, 0.05f);
     for (const Particles::Float3& v : plain.runtime.emitter->Velocities()) CHECK(Near(v.x, 0.0, 1e-4) && Near(v.y, 4.0, 1e-4) && Near(v.z, 0.0, 1e-4));
 }
 
@@ -242,8 +243,8 @@ static void TestTheScenesWindPushesTheParticles()
 
     TransformSystem::Update(scene);
     AdvanceScene(scene, 1.5f);
-    const Particles::Emitter& w = *windy.Get<ParticleEmitterComponent>().runtime.emitter;
-    const Particles::Emitter& s = *sheltered.Get<ParticleEmitterComponent>().runtime.emitter;
+    const Particles::Emitter& w = *windy.Runtime<ParticleEmitterComponent>().emitter;
+    const Particles::Emitter& s = *sheltered.Runtime<ParticleEmitterComponent>().emitter;
     CHECK(w.Count() > 0 && s.Count() > 0);
     CHECK(Near(w.Wind().x, 10.0, 1e-4) && Near(w.Wind().z, 0.0, 1e-4));    // the emitter was handed the scene's wind
     CHECK(Near(s.Wind().x, 10.0, 1e-4));                                     // (everyone is handed it; the influence decides)
@@ -292,7 +293,7 @@ static Entity AddFire(Scene& scene, const char* name, DirectX::XMFLOAT3 at, Part
 {
     Entity e = scene.CreateEntity(name);
     e.Get<TransformComponent>().position = at;
-    ParticleEmitterComponent c = SteadyEmitter();
+    Effect c = SteadyEmitter();
     c.settings.render.blend = blend;
     c.settings.render.size = 1.0f;
     e.Add<ParticleEmitterComponent>(c);
@@ -318,7 +319,7 @@ static void TestExtractionPacksVisibleEmitters()
     if (batch.draws.size() == 1)
     {
         CHECK(batch.draws[0].firstInstance == 0 && batch.draws[0].instanceCount == 50);
-        CHECK(batch.draws[0].render == &front.Get<ParticleEmitterComponent>().runtime.emitter->Settings().render);   // the emitter's own settings, not a copy
+        CHECK(batch.draws[0].render == &front.Runtime<ParticleEmitterComponent>().emitter->Settings().render);   // the emitter's own settings, not a copy
         CHECK(Near(batch.draws[0].distance, 10.0, 0.5));
         CHECK(Near(batch.instances[0].position[2], 10.0));
         CHECK(Near(batch.instances[0].size, 1.0));
@@ -363,7 +364,7 @@ static void TestExtractionSkipsWhatHasNothingToDraw()
     Entity noParticles = AddFire(scene, "alive but empty", { 0.0f, 0.0f, 10.0f });
     noParticles.Get<ParticleEmitterComponent>().settings.spawnRate = 0.0f;
     TransformSystem::Update(scene);
-    ParticleSystem::UpdateEmitter(noParticles.Get<ParticleEmitterComponent>(), { 0, 0, 10 }, 1.0f);
+    ParticleSystem::UpdateEmitter(noParticles.Get<ParticleEmitterComponent>(), noParticles.Runtime<ParticleEmitterComponent>(), { 0, 0, 10 }, 1.0f);
 
     ParticleExtraction extraction;
     ParticleBatch batch;

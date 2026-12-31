@@ -56,7 +56,7 @@ namespace DXEngine
         const AnimationEventsView& Events() const { return m_Events; }
 
     private:
-        struct Shown { EditorContext& ctx; Entity entity; AnimatorComponent& animator; AnimationStatesComponent& states; };
+        struct Shown { EditorContext& ctx; Entity entity; AnimatorComponent& animator; AnimationStatesComponent& states; AnimationStatesRuntime& now; };
 
         void Values(Shown& s);
         void ValueRow(Shown& s, size_t index);
@@ -103,6 +103,6 @@ namespace DXEngine
         bool NameField(const std::string& name, bool ofState, std::string& typed);
         void TakeTyped(EditorContext& ctx, Entity entity);
         void PassOn(EditorContext& ctx, Entity entity);
-        void Rename(AnimationStatesComponent& states, const std::string& state, const std::string& name);
+        void Rename(AnimationStatesComponent& states, AnimationStatesRuntime& now, const std::string& state, const std::string& name);
     };
 }

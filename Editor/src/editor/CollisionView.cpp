@@ -120,11 +120,11 @@ namespace DXEngine
         }
 
         // The solid things of a Scatter within reach of 'eye'; 'room' is how many more may be shown.
-        void PutScattered(std::vector<DrawnLines>& lines, Scene& scene, const ScatterComponent& scatter, const std::unordered_set<uint32_t>& hidden, const XMFLOAT3& eye,
+        void PutScattered(std::vector<DrawnLines>& lines, Scene& scene, const ScatterComponent& scatter, const ScatterRuntime& now, const std::unordered_set<uint32_t>& hidden, const XMFLOAT3& eye,
                           const XMFLOAT4& still, const XMFLOAT4& moving, size_t& room)
         {
-            const FoliageModels* shapes = scatter.runtime.shapes.get();
-            for (const ScatterComponent::Runtime::Draw& draw : scatter.runtime.draws)
+            const FoliageModels* shapes = now.shapes.get();
+            for (const ScatterRuntime::Draw& draw : now.draws)
             {
                 if (draw.item >= scatter.items.size() || scatter.items[draw.item].solid == ScatterItem::Solid::No || hidden.contains(draw.surface)) continue;
                 const ScatterItem& item = scatter.items[draw.item];
@@ -179,7 +179,7 @@ namespace DXEngine
             const TriggerComponent* trigger = e.IsValid() && e.Has<TransformComponent>() ? e.TryGet<TriggerComponent>() : nullptr;
             ColliderShapes::Pose pose;
             if (!trigger || hidden.contains(static_cast<uint32_t>(e.Id())) || !ColliderShapes::PoseOf(e.Get<TransformComponent>().world, pose)) return;
-            PutSized(lines, trigger->AsCollider(), pose, trigger->runtime.inside.empty() ? XMFLOAT4{ 1.0f, 0.86f, 0.25f, 0.95f } : XMFLOAT4{ 1.0f, 0.50f, 0.15f, 1.0f });
+            PutSized(lines, trigger->AsCollider(), pose, e.Runtime<TriggerComponent>().inside.empty() ? XMFLOAT4{ 1.0f, 0.86f, 0.25f, 0.95f } : XMFLOAT4{ 1.0f, 0.50f, 0.15f, 1.0f });
         };
         const auto showProbe = [&](Entity e)                                     // only of what is selected: it is solid for nobody
         {
@@ -195,7 +195,7 @@ namespace DXEngine
             if (const CharacterControllerComponent* c = e.TryGet<CharacterControllerComponent>())
             {
                 // on its feet, and in metres whatever the entity's size
-                const XMFLOAT3 feet{ t.world._41, t.world._42 + c->runtime.stepLag, t.world._43 };
+                const XMFLOAT3 feet{ t.world._41, t.world._42 + e.Runtime<CharacterControllerComponent>().stepLag, t.world._43 };
                 PutCapsule(lines, { 0, c->height * 0.5f, 0 }, c->radius, c->height, XMMatrixTranslation(feet.x, feet.y, feet.z), moving);
                 return;
             }
@@ -218,9 +218,9 @@ namespace DXEngine
         const auto scattered = [&](Entity e)
         {
             if (const ScatterComponent* scatter = eye ? e.TryGet<ScatterComponent>() : nullptr; scatter && !hidden.contains(static_cast<uint32_t>(e.Id())))
-                PutScattered(lines, scene, *scatter, hidden, *eye, still, moving, room);
+                PutScattered(lines, scene, *scatter, e.Runtime<ScatterComponent>(), hidden, *eye, still, moving, room);
             if (const PlacedStones* stones = eye ? LooseStones::Of(scene.Registry(), e.Id()) : nullptr; stones && !hidden.contains(static_cast<uint32_t>(e.Id())))
-                PutScattered(lines, scene, stones->scatter, hidden, *eye, still, moving, room);
+                PutScattered(lines, scene, stones->scatter, stones->now, hidden, *eye, still, moving, room);
         };
         if (!all)
         {

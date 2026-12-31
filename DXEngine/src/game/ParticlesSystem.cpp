@@ -21,9 +21,10 @@ namespace DXEngine
             {
                 for (auto [id, p] : scene.Registry().view<ParticleEmitterComponent>().each())
                 {
-                    p.runtime.begun = false;
-                    p.runtime.held = static_cast<bool>(p.trigger);
-                    if (p.trigger) p.Restart();                      // (what the editor showed of it is gone)
+                    ParticleEmitterRuntime& rt = RuntimeOf<ParticleEmitterComponent>(scene.Registry(), id);
+                    rt.begun = false;
+                    rt.held = static_cast<bool>(p.trigger);
+                    if (p.trigger) rt.Restart();                      // (what the editor showed of it is gone)
                 }
             }
 
@@ -31,7 +32,7 @@ namespace DXEngine
             {
                 for (auto [id, p] : scene.Registry().view<ParticleEmitterComponent>().each())
                 {
-                    ParticleEmitterRuntime& rt = p.runtime;
+                    ParticleEmitterRuntime& rt = RuntimeOf<ParticleEmitterComponent>(scene.Registry(), id);
                     if (p.trigger)
                     {
                         const bool there = Triggers::Occupied(scene, p.trigger);
@@ -45,7 +46,7 @@ namespace DXEngine
 
             void OnStop(Scene& scene) override
             {
-                for (auto [id, p] : scene.Registry().view<ParticleEmitterComponent>().each()) { p.runtime.held = p.runtime.begun = false; p.runtime.solid = nullptr; }
+                for (auto [id, rt] : scene.Registry().view<ParticleEmitterRuntime>().each()) { rt.held = rt.begun = false; rt.solid = nullptr; }
             }
 
         private:

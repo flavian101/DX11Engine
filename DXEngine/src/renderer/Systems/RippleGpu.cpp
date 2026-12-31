@@ -11,9 +11,9 @@ namespace DXEngine
     {
         if (!device) return;
         std::vector<uint32_t> texels;
-        for (auto [id, ripples] : scene.Registry().view<WaterRipplesComponent>().each())
+        for (const entt::entity id : scene.Registry().view<WaterRipplesComponent>())
         {
-            WaterRipplesRuntime& rt = ripples.runtime;
+            WaterRipplesRuntime& rt = RuntimeOf<WaterRipplesComponent>(scene.Registry(), id);
             if (rt.draw && rt.draw->version == rt.version) continue;
             if (!rt.draw) rt.draw = std::make_shared<RippleDraw>();
             RippleDraw& draw = *rt.draw;

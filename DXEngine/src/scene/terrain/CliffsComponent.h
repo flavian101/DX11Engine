@@ -9,18 +9,14 @@ namespace DXEngine
     struct TerrainComponent;
     struct CliffJob;
 
-    // What is worked out from a CliffsComponent, never saved. A copy shares the rock that is made, not work under way.
+    // What is worked out from a CliffsComponent, never saved. A duplicate shares the rock that is made, not work under way.
     struct CliffsRuntime
     {
         std::shared_ptr<const CliffSkin> skin;           // what is drawn, stood on and clicked; null: none made yet, or no steep ground
         std::shared_ptr<const CliffMesher> from;         // what it was made from (also when that gave no rock)
         std::shared_ptr<CliffJob> job;
 
-        CliffsRuntime() = default;
-        CliffsRuntime(const CliffsRuntime& o) : skin(o.skin), from(o.from) {}
-        CliffsRuntime& operator=(const CliffsRuntime& o) { skin = o.skin; from = o.from; job.reset(); return *this; }
-        CliffsRuntime(CliffsRuntime&&) = default;
-        CliffsRuntime& operator=(CliffsRuntime&&) = default;
+        CliffsRuntime ForCopy() const { return { skin, from, nullptr }; }
     };
 
     // ------------------------------------------------------------------
@@ -30,8 +26,9 @@ namespace DXEngine
     // ------------------------------------------------------------------
     struct CliffsComponent
     {
+        using Runtime = CliffsRuntime;
+
         CliffSettings settings;
-        CliffsRuntime runtime;
     };
 
     // CliffSystem (in WorldSystems): makes the rock on workers when the ground, its paint or the settings changed, only the pieces that

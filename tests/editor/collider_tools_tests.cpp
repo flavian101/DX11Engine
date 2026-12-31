@@ -240,7 +240,7 @@ static void TestScatteredThings()
     CHECK(s.items[0].solid == ScatterItem::Solid::Trunk);
 
     const std::vector<DrawnLines> trunks = shown(true);
-    CHECK(trunks.size() > 100 && trunks.size() % 3 == 0 && trunks.size() / 3 < s.Count());
+    CHECK(trunks.size() > 100 && trunks.size() % 3 == 0 && trunks.size() / 3 < e.Runtime<ScatterComponent>().Count());
     for (const DrawnLines& l : trunks) CHECK(std::hypot(l.world._41, l.world._43) < CollisionView::kScatteredWithin + 1.0f);
     CHECK(shown(false).empty() && CollisionView::Collect(scene, selection, true).empty());
     selection.Set(e);
@@ -281,10 +281,10 @@ static void TestTriggers()
     std::vector<DrawnLines> lines = CollisionView::Collect(scene, selection, true);
     CHECK(lines.size() == 1 && lines[0].colour.x == 1.0f && lines[0].colour.y > 0.8f && lines[0].colour.z < 0.4f);
     CHECK(lines.size() == 1 && Near(lines[0].world._41, 20.0f) && Near(std::hypot(lines[0].world._11, lines[0].world._13), 2.1f) && Near(lines[0].world._11, 0.0f));
-    area.Get<TriggerComponent>().runtime.inside.push_back(door.Id());
+    area.Runtime<TriggerComponent>().inside.push_back(door.Id());
     lines = CollisionView::Collect(scene, selection, true);
     CHECK(lines.size() == 1 && lines[0].colour.y < 0.6f);
-    area.Get<TriggerComponent>().runtime = {};
+    area.Runtime<TriggerComponent>() = {};
     selection.Set(door);
     CHECK(CollisionView::Collect(scene, selection, false).size() == 1);
     selection.Add(area);

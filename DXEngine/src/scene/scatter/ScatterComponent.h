@@ -106,8 +106,28 @@ namespace DXEngine
         bool operator==(const ScatterEdit& o) const;
     };
 
+    // What is worked out from a Scatter, never saved (ScatterSystem).
+    struct ScatterRuntime
+    {
+        std::shared_ptr<const ScatterResult> placed;         // what stands where, as last worked out
+        std::shared_ptr<ScatterJob> job;                     // the next one, on its way
+        std::shared_ptr<const FoliageModels> shapes;         // the built-in models
+        // What is drawn this frame: a surface's share of an item, and where that surface is now (so it is moved along at once).
+        struct Draw { const ScatterPatch* patch; uint32_t item; uint32_t surface; DirectX::XMFLOAT4X4 world; };    // item: its index; surface: the entity
+        std::vector<Draw> draws;
+
+        size_t Count() const;                                // how many things stand
+        size_t Count(uint32_t itemId) const;
+        bool Working() const { return job != nullptr; }
+
+        // a duplicate shows the same until its own is worked out
+        ScatterRuntime ForCopy() const { return { placed, nullptr, shapes, {} }; }
+    };
+
     struct ScatterComponent
     {
+        using Runtime = ScatterRuntime;
+
         static constexpr size_t kMaxItems = 64, kMaxVariants = 16, kMaxRules = 16, kMaxEdits = 200000, kMaxMasks = 4096;
 
         uint32_t seed = 1;
@@ -139,27 +159,5 @@ namespace DXEngine
         // An item as a built-in shape usually stands: "rock" lies on the slope, "pine" stands straight and keeps out of water ...
         static ScatterItem ItemOf(std::string_view shape);
         void Sanitize();
-
-        // Worked out, never saved (ScatterSystem).
-        struct Runtime
-        {
-            std::shared_ptr<const ScatterResult> placed;         // what stands where, as last worked out
-            std::shared_ptr<ScatterJob> job;                     // the next one, on its way
-            std::shared_ptr<const FoliageModels> shapes;         // the built-in models
-            // What is drawn this frame: a surface's share of an item, and where that surface is now (so it is moved along at once).
-            struct Draw { const ScatterPatch* patch; uint32_t item; uint32_t surface; DirectX::XMFLOAT4X4 world; };    // item: its index; surface: the entity
-            std::vector<Draw> draws;
-
-            Runtime() = default;
-            Runtime(Runtime&&) = default;
-            Runtime& operator=(Runtime&&) = default;
-            // a copy (a duplicate, a linked copy) shows the same until its own is worked out
-            Runtime(const Runtime& o) : placed(o.placed), shapes(o.shapes) {}
-            Runtime& operator=(const Runtime& o) { if (this != &o) { placed = o.placed; shapes = o.shapes; job.reset(); draws.clear(); } return *this; }
-        } runtime;
-
-        size_t Count() const;                                    // how many things stand
-        size_t Count(uint32_t itemId) const;
-        bool Working() const { return runtime.job != nullptr; }
     };
 }

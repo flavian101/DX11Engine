@@ -99,7 +99,7 @@ int main()
     cliffs.settings = Cliffs::Presets()[0].settings;
     cliffs.settings.cover = 0.0f;                                  // (no grass on its ledges: all of it is rock)
     const std::vector<uint8_t> after = picture();
-    CHECK(cliffs.runtime.skin && cliffs.runtime.skin->Triangles() > 1000);
+    CHECK(ground.Runtime<CliffsComponent>().skin && ground.Runtime<CliffsComponent>().skin->Triangles() > 1000);
     const Seen bare = part(before, 80, 160), rock = part(after, 80, 160);
     std::printf("the wall: red %.0f green %.0f, uneven %.1f -> red %.0f green %.0f, uneven %.1f; %.2f %% of it rock\n",
                 bare.r, bare.g, bare.uneven, rock.r, rock.g, rock.uneven, 100.0 * rock.rock / rock.all);

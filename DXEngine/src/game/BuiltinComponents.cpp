@@ -339,7 +339,7 @@ namespace DXEngine
             }
         }
 
-        // ---- particle emitter (its simulation is runtime state: a copy starts without particles, see ParticleEmitterRuntime)
+        // ---- particle emitter
         void SaveParticles(ComponentSaveContext&, Entity e, Value& o) { o.Set("particles", ParticleSerialization::ToJson(e.Get<ParticleEmitterComponent>())); }
 
         void LoadParticles(ComponentLoadContext& ctx, Entity e, const Value& j)
@@ -351,30 +351,21 @@ namespace DXEngine
         }
 
         // A copied camera is not primary: two primaries would leave which one the game looks through to creation order.
-        // ---- linked copies (LinkedCopies): the same settings, but what runs belongs to each copy
-        template<typename T>
-        void ShareKeepingRuntime(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
-        {
-            T value = fromScene.Registry().get<T>(from);
-            if (const T* own = toScene.Registry().try_get<T>(to)) value.runtime = own->runtime;
-            else                                                   value.runtime = {};
-            toScene.Registry().emplace_or_replace<T>(to, std::move(value));
-        }
-
+        // ---- linked copies (LinkedCopies): the same settings; what runs belongs to each copy
         // the same effect; what lives of it is each copy's own, and so is which Trigger it waits for
         void ShareParticles(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
         {
             const ParticleEmitterComponent* own = toScene.Registry().try_get<ParticleEmitterComponent>(to);
             const bool had = own != nullptr;
             const Uuid trigger = had ? own->trigger : Uuid();
-            ShareKeepingRuntime<ParticleEmitterComponent>(fromScene, from, toScene, to);
+            ComponentRegistry::ShareValue<ParticleEmitterComponent>(fromScene, from, toScene, to);
             if (had) toScene.Registry().get<ParticleEmitterComponent>(to).trigger = trigger;
         }
 
         // A copy of what the Timeline shows at some other moment has its own values again: those of time 0
         void CopyKeyframes(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
         {
-            const bool previewed = fromScene.Registry().get<KeyframesComponent>(from).runtime.previewed;
+            const bool previewed = RuntimeOf<KeyframesComponent>(std::as_const(fromScene.Registry()), from).previewed;
             ComponentRegistry::CopyValue<KeyframesComponent>(fromScene, from, toScene, to);
             if (previewed) Keyframes::Rest(toScene.Wrap(to));
         }
@@ -385,7 +376,7 @@ namespace DXEngine
             const KeyframesComponent* own = toScene.Registry().try_get<KeyframesComponent>(to);
             const bool had = own != nullptr;
             const Uuid trigger = had ? own->trigger : Uuid();
-            ShareKeepingRuntime<KeyframesComponent>(fromScene, from, toScene, to);
+            ComponentRegistry::ShareValue<KeyframesComponent>(fromScene, from, toScene, to);
             if (had) toScene.Registry().get<KeyframesComponent>(to).trigger = trigger;
         }
 
@@ -394,10 +385,7 @@ namespace DXEngine
         {
             std::vector<AnimationValue> own;
             if (const AnimationStatesComponent* had = toScene.Registry().try_get<AnimationStatesComponent>(to)) own = had->values;
-            AnimationStatesRuntime runtime;
-            if (AnimationStatesComponent* had = toScene.Registry().try_get<AnimationStatesComponent>(to)) runtime = std::move(had->runtime);
             AnimationStatesComponent value = fromScene.Registry().get<AnimationStatesComponent>(from);
-            value.runtime = std::move(runtime);
             const auto named = [](const std::vector<AnimationValue>& list, const std::string& name)
             {
                 return std::find_if(list.begin(), list.end(), [&](const AnimationValue& v) { return v.name == name; });
@@ -418,7 +406,7 @@ namespace DXEngine
         {
             std::vector<AnimationEvent> own;
             if (const AnimationEventsComponent* had = toScene.Registry().try_get<AnimationEventsComponent>(to)) own = had->events;
-            ShareKeepingRuntime<AnimationEventsComponent>(fromScene, from, toScene, to);
+            ComponentRegistry::ShareValue<AnimationEventsComponent>(fromScene, from, toScene, to);
             std::vector<AnimationEvent>& events = toScene.Registry().get<AnimationEventsComponent>(to).events;
             if (own.size() == events.size())
                 for (size_t i = 0; i < own.size(); ++i) if (own[i].does == events[i].does) events[i].target = own[i].target;
@@ -488,13 +476,6 @@ namespace DXEngine
             CameraComponent c = fromScene.Registry().get<CameraComponent>(from);
             c.primary = false;
             toScene.Registry().emplace_or_replace<CameraComponent>(to, c);
-        }
-
-        void CopySpringArm(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
-        {
-            SpringArmComponent a = fromScene.Registry().get<SpringArmComponent>(from);
-            a.runtime = {};
-            toScene.Registry().emplace_or_replace<SpringArmComponent>(to, a);
         }
 
         // ---- the editor's marks: "editor": { "locked": true, "hidden": true }, only the ones that are on
@@ -581,8 +562,7 @@ namespace DXEngine
                 .Number("followAfter", &SpringArmComponent::followAfter, "Follow after", 0.0, 3600.0).IfChanged().Step(0.05).Unit("%.1f s")
                     .Hint("The camera comes behind a character that goes on, when the mouse has been still for so long (0: never)")
                 .Vector("offset", &SpringArmComponent::offset, "Offset").Step(0.02)
-                .YesNo("collide", &SpringArmComponent::collide, "Collide").Hint("Pull in where something solid is between the arm and the camera")
-                .Type().copy = CopySpringArm;
+                .YesNo("collide", &SpringArmComponent::collide, "Collide").Hint("Pull in where something solid is between the arm and the camera");
         }
 
         void DescribeCharacter(ComponentRegistry& registry)
@@ -881,11 +861,12 @@ namespace DXEngine
             }
             t.heightfield = built.heightfield;
             t.splat = built.splat;
-            t.splatTextures = built.splatTextures;
             t.foliage = built.foliage;
             t.mix = built.mix;
-            t.mixTexture = built.mixTexture;
             e.Add<TerrainComponent>(std::move(t));
+            TerrainRuntime& images = e.Runtime<TerrainComponent>();
+            images.splatTextures = built.splatTextures;
+            images.mixTexture = built.mixTexture;
         }
 
         // A terrain's texture layers and the material derived from them, once its mesh renderer is loaded. A file from before layers were
@@ -1123,6 +1104,7 @@ namespace DXEngine
             ScatterComponent scatter = fromScene.Registry().get<ScatterComponent>(from);
             for (ScatterItem& item : scatter.items) for (ScatterVariant& v : item.variants) v.materials = OwnOverrides(std::move(v.materials));
             toScene.Registry().emplace_or_replace<ScatterComponent>(to, std::move(scatter));
+            ComponentRegistry::CopyRuntime<ScatterComponent>(fromScene, from, toScene, to);
         }
 
         void LoadScatter(ComponentLoadContext& ctx, Entity e, const Value& j)
@@ -1277,7 +1259,7 @@ namespace DXEngine
         t->save = SaveRock; t->load = LoadRock;
 
         t = &registry.Register<ScatterComponent>("Scatter", "scatter");
-        t->save = SaveScatter; t->load = LoadScatter; t->copy = CopyScatter; t->share = ShareKeepingRuntime<ScatterComponent>;
+        t->save = SaveScatter; t->load = LoadScatter; t->copy = CopyScatter; t->share = ComponentRegistry::ShareValue<ScatterComponent>;
 
         t = &registry.Register<MeshRendererComponent>("Mesh renderer", "meshRenderer");
         t->save = SaveMeshRenderer; t->load = LoadMeshRenderer; t->copy = CopyMeshRenderer; t->share = ShareMeshRenderer;
@@ -1305,7 +1287,7 @@ namespace DXEngine
         t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("rootMotion", RootMotionJson::Write(e.Get<RootMotionComponent>())); };
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["rootMotion"].IsObject()) e.Add<RootMotionComponent>(RootMotionJson::Read(ctx, j["rootMotion"])); };
-        t->share = ShareKeepingRuntime<RootMotionComponent>;
+        t->share = ComponentRegistry::ShareValue<RootMotionComponent>;
 
         t = &registry.Register<InputActionsComponent>("Input actions", "inputActions");
         t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("inputActions", InputActionsJson::Write(e.Get<InputActionsComponent>())); };

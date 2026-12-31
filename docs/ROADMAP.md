@@ -284,6 +284,18 @@ assets.
 5. Handles, not raw pointers: a destroyed entity is detected, never dereferenced.
 6. Anything that is pure logic is testable without a GPU, and has a test.
 
+**A component is settings; what runs stands beside it** (`core/Runtime.h`). A component holds what somebody chose: it is saved, copied, undone, keyed and shown in the
+Inspector. What a system works out or remembers (a velocity, who stands in a Trigger, a mesh made from the settings, images on the GPU) is a struct of its own that the component
+names: `struct MoverComponent { using Runtime = MoverRuntime; ... }`. It is a component in the registry like any other, reached with `entity.Runtime<MoverComponent>()` or
+`RuntimeOf<MoverComponent>(registry, id)`.
+* It is made as somebody asks for it and goes with its component. Asked for through a `const` entity or registry nothing is made: there one that has none yet is as new.
+* Saving never sees it, and need not leave it out: only what is registered is saved. `ComponentRegistry::Register` refuses, while compiling, a component with a member called `runtime`.
+* A duplicate, a loaded scene, Undo and Stop begin anew. New settings for a component that is there (a linked copy, Paste values) leave alone what runs.
+* `ForCopy()` on the runtime: what goes along to a duplicate, because it is only worked out from the settings and dear to make (a terrain's images, a rock, cliffs, what a Scatter placed).
+* Left in the components on purpose: a transform's world matrix, the height field, paint and foliage of a terrain (the document's own data), an Animator's clip time and whether it plays
+  (both are saved), the bed of a river, and the shared meshes and materials.
+* Tests: `runtime_tests`.
+
 **Systems fill the FrameContext, passes read it.** Deciding *what* to draw belongs in a system; creating a GPU object
 belongs in `ResourceCache` or a pass. `FrameContext` has typed fields only (no string-keyed bag).
 
@@ -1496,7 +1508,7 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     `bOrientRotationToMovement` in Unreal; or where it goes in a bend, for a horse or a vehicle. Turn speeds, acceleration, braking, control in the air,
     a grace time for jumps; the defaults are how it always was, Create > Player (third person) uses the second) (walks on every terrain via `TerrainQuery::HeightAt`, gravity, jump, run, WASD / arrows, mouse look
     through a camera child "Eyes"; where there is no terrain the height it started at is the floor), `RotatorComponent` (own or world
-    axis) and `MoverComponent` (offset, duration, ping-pong, smoothstep). Runtime state is never saved and resets on copy, so Stop and
+    axis) and `MoverComponent` (offset, duration, ping-pong, smoothstep). What runs is never saved and begins anew in a copy, so Stop and
     snapshots start it fresh. `GameInput` turns keys and captured mouse moves into a `PlayerInput`. Create > Player makes a walker with
     eyes, standing on the ground. Inspector editors in a new "Gameplay" category.
   * *`ViewRangeComponent`* (`scene/ViewRange`; Inspector: Rendering, "View range"): the game draws its entity and everything below it only while the camera is

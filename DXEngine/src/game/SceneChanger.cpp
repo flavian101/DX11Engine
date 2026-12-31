@@ -42,18 +42,18 @@ namespace DXEngine
                 {
                     if (door.scene.empty()) continue;
                     const Entity at = door.trigger ? scene.FindByUuid(door.trigger) : scene.Wrap(id);
-                    const TriggerComponent* trigger = at.IsValid() ? registry.try_get<TriggerComponent>(at.Id()) : nullptr;
-                    if (!trigger) continue;
+                    if (!at.IsValid() || !registry.all_of<TriggerComponent>(at.Id())) continue;
                     // (a crate that falls through it goes nowhere)
                     const auto isCharacter = [&](entt::entity who) { return registry.valid(who) && registry.all_of<CharacterControllerComponent>(who); };
-                    const TriggerRuntime& in = trigger->runtime;
-                    if (!door.runtime.ready) door.runtime.ready = std::none_of(in.inside.begin(), in.inside.end(), isCharacter);
-                    else if (std::any_of(in.entered.begin(), in.entered.end(), isCharacter)) door.runtime.entered = true;
+                    const TriggerRuntime& in = RuntimeOf<TriggerComponent>(registry, at.Id());
+                    SceneDoorRuntime& now = RuntimeOf<SceneDoorComponent>(registry, id);
+                    if (!now.ready) now.ready = std::none_of(in.inside.begin(), in.inside.end(), isCharacter);
+                    else if (std::any_of(in.entered.begin(), in.entered.end(), isCharacter)) now.entered = true;
                 }
             }
 
         private:
-            static void Forget(Scene& scene) { for (auto [id, door] : scene.Registry().view<SceneDoorComponent>().each()) door.runtime = {}; }
+            static void Forget(Scene& scene) { ForgetRuntime<SceneDoorComponent>(scene.Registry()); }
         };
     }
 
@@ -91,9 +91,9 @@ namespace DXEngine
         dt = std::isfinite(dt) ? std::max(dt, 0.0f) : 0.0f;
         // (while it cannot go anywhere yet it is remembered: a doorway one lands in as the scene begins)
         for (auto [id, door] : scene.Registry().view<SceneDoorComponent>().each())
-            if (door.runtime.entered && (m_Step == Step::None || m_Step == Step::FadeIn))
+            if (bool& entered = RuntimeOf<SceneDoorComponent>(scene.Registry(), id).entered; entered && (m_Step == Step::None || m_Step == Step::FadeIn))
             {
-                door.runtime.entered = false;
+                entered = false;
                 GoTo({ door.scene, door.arriveAt, door.fade, door.colour });
             }
 

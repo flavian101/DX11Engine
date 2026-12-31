@@ -3,7 +3,7 @@
 // What a scene sounds like. Two components, each on any object, neither there unless somebody adds it:
 //
 //   Sound         something that is heard: from where the object is, or everywhere (music). From the start, while somebody is in a Trigger, or when it is
-//                 asked for: a footstep (animation events), a Screen button, a game's code:  entity.Get<SoundComponent>().Ask();
+//                 asked for: a footstep (animation events), a Screen button, a game's code:  entity.Runtime<SoundComponent>().Ask();
 //   Sound space   a place with an echo of its own, and with less of what is outside: a cave, a hall, a hut in the rain
 //
 // game/SoundHost plays them, in the game and in the editor's Play.
@@ -39,13 +39,13 @@ namespace DXEngine
         float behind = 0.0f;                             // 0..1: something solid is between it and who listens (GameSystems)
         bool  blocked = false;                           // ... where 'behind' is going
 
-        SoundRuntime() = default;
-        SoundRuntime(const SoundRuntime&) {}
-        SoundRuntime& operator=(const SoundRuntime&) { asked = 0; behind = 0.0f; blocked = false; return *this; }
+        void Ask() { ++asked; }                          // it is heard in the next frame, once for each time
     };
 
     struct SoundComponent
     {
+        using Runtime = SoundRuntime;
+
         std::vector<std::string> files;                  // one of them, another one each time (never the same twice in a row)
         bool  on = true;                                 // turned on again: from its start
         float volume = 1.0f;                             // 0..2
@@ -68,9 +68,6 @@ namespace DXEngine
         bool  walls = false;                             // what is solid between it and who listens makes it dull
         float doppler = 0.0f;                            // 0..1: higher when it comes nearer, lower when it goes
 
-        SoundRuntime runtime;
-
-        void Ask() { ++runtime.asked; }
         bool Gapless() const { return repeats && pauseMost <= 0.0f; }
 
         static constexpr float kLoudest = 2.0f, kLowest = 0.25f, kHighest = 4.0f, kFarthest = 10000.0f;

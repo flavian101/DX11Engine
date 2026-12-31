@@ -37,7 +37,10 @@ namespace DXEngine
                 return -1.0f;
             };
             if (const AnimationStatesComponent* s = animated.TryGet<AnimationStatesComponent>(); s && !s->states.empty())
-                return s->runtime.player ? heard(s->runtime.player->Moved()) : -1.0f;
+                {
+                const std::shared_ptr<AnimationStatePlayer>& player = animated.Runtime<AnimationStatesComponent>().player;
+                return player ? heard(player->Moved()) : -1.0f;
+            }
             if (a.clip < 0 || a.clip >= static_cast<int>(a.clips.size()) || !a.clips[a.clip] || a.clips[a.clip]->GetName() != clip) return -1.0f;
             const float duration = a.clips[a.clip]->GetDurationSeconds();
             return duration > 0.0f ? a.time / duration : -1.0f;
@@ -155,6 +158,7 @@ namespace DXEngine
     {
         (void)ctx;
         AnimationEventsComponent& events = animated.Get<AnimationEventsComponent>();
+        AnimationEventsRuntime& run = animated.Runtime<AnimationEventsComponent>();
         const auto& colors = EditorTheme::Colors();
         const float scale = EditorTheme::Scale(), height = 40.0f * scale, margin = 7.0f * scale, reach = 6.0f * scale;
         const ImVec2 from = ImGui::GetCursorScreenPos();
@@ -206,8 +210,8 @@ namespace DXEngine
         if (active && m_Held != -1)
         {
             held = m_Held >= 0 && m_Held < static_cast<int>(events.events.size()) ? events.events[m_Held].at : partAt(mouse);
-            events.runtime.lookClip = m_Clip;                    // the model is seen at that moment
-            events.runtime.lookPart = held;
+            run.lookClip = m_Clip;                    // the model is seen at that moment
+            run.lookPart = held;
         }
         if (released || !active) m_Held = -1;
         if (m_Chosen >= 0 && ImGui::IsWindowFocused() && !ImGui::GetIO().WantTextInput && (over || ImGui::GetFocusID() == item) && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
@@ -219,7 +223,7 @@ namespace DXEngine
         }
 
         // ---- drawn
-        for (const AnimationHappened& h : events.runtime.happened) m_Flashes.push_back({ h.event, kFlash });
+        for (const AnimationHappened& h : run.happened) m_Flashes.push_back({ h.event, kFlash });
         for (Flash& f : m_Flashes) f.left -= ImGui::GetIO().DeltaTime;
         std::erase_if(m_Flashes, [](const Flash& f) { return f.left <= 0.0f; });
         ImDrawList* list = ImGui::GetWindowDrawList();
@@ -292,6 +296,7 @@ namespace DXEngine
     bool AnimationEventsView::Details(EditorContext& ctx, Entity animated, float duration)
     {
         AnimationEventsComponent& events = animated.Get<AnimationEventsComponent>();
+        AnimationEventsRuntime& run = animated.Runtime<AnimationEventsComponent>();
         if (m_Chosen < 0)
         {
             const bool any = std::ranges::any_of(events.events, [&](const AnimationEvent& e) { return e.clip == m_Clip; });
@@ -313,7 +318,7 @@ namespace DXEngine
             {
                 float seconds = e.at * duration;
                 if (PropertyGrid::Slider("At", seconds, 0.0f, duration, "%.3f s")) e.at = std::clamp(seconds / duration, 0.0f, 1.0f);
-                if (ImGui::IsItemActive()) { events.runtime.lookClip = m_Clip; events.runtime.lookPart = e.at; }
+                if (ImGui::IsItemActive()) { run.lookClip = m_Clip; run.lookPart = e.at; }
             }
             int does = static_cast<int>(e.does);
             if (PropertyGrid::Combo("Does", does, kDoes, IM_ARRAYSIZE(kDoes))) { e.does = static_cast<AnimationEventDoes>(does); e.target = Uuid(); changed = true; }

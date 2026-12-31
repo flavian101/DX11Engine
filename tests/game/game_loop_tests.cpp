@@ -71,7 +71,7 @@ static Entity Sparks(Scene& scene)
     e.Add<ParticleEmitterComponent>(p);
     return e;
 }
-static size_t Alive(Entity e) { return ParticleSystem::AliveCount(e.Get<ParticleEmitterComponent>()); }
+static size_t Alive(Entity e) { return ParticleSystem::AliveCount(e.Runtime<ParticleEmitterComponent>()); }
 
 static Entity Menu(Scene& scene, ButtonDoes does)
 {
@@ -116,7 +116,7 @@ static void TestTheOrder()
     CHECK(std::fabs(before.x - after.x) + std::fabs(before.y - after.y) + std::fabs(before.z - after.z) + std::fabs(before.w - after.w) > 0.01f);
     CHECK(Alive(sparks) > born);
     size_t there = 0;
-    for (const Particles::Float3& at : sparks.Get<ParticleEmitterComponent>().runtime.emitter->Positions()) there += at.x > 25.0f;
+    for (const Particles::Float3& at : sparks.Runtime<ParticleEmitterComponent>().emitter->Positions()) there += at.x > 25.0f;
     CHECK(there > 0);
 }
 
@@ -127,7 +127,7 @@ static void TestAMenuHoldsIt(Window& window)
     Entity sparks = Sparks(g.scene), menu = Menu(g.scene, ButtonDoes::CloseMenu);
     Entity lake = g.scene.CreateEntity("lake");
     lake.Add<WaterWavesComponent>();
-    const WaterWavesRuntime& waves = lake.Get<WaterWavesComponent>().runtime;
+    const WaterWavesRuntime& waves = lake.Runtime<WaterWavesComponent>();
     CHECK(g.runtime.Start(g.scene));
     g.Look(12.0f);
     CHECK(g.Frame() == Outcome::GoesOn && g.seen.input.lookX == 12.0f && g.loop.Input().lookX == 12.0f);
@@ -186,7 +186,7 @@ static void TestAHitch()
     lake.Add<WaterWavesComponent>();
     CHECK(g.runtime.Start(g.scene));
     CHECK(g.Frame(3.0f) == Outcome::GoesOn);
-    CHECK(std::fabs(g.seen.seconds - 0.1f) < 1e-6f && std::fabs(lake.Get<WaterWavesComponent>().runtime.time - 0.1) < 1e-6);
+    CHECK(std::fabs(g.seen.seconds - 0.1f) < 1e-6f && std::fabs(lake.Runtime<WaterWavesComponent>().time - 0.1) < 1e-6);
     CHECK(Alive(sparks) >= 58 && Alive(sparks) <= 61);                          // 600 a second
 }
 

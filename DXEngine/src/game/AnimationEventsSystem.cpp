@@ -4,6 +4,7 @@
 #include "game/AnimationSources.h"
 #include "game/GameSystems.h"
 #include "scene/Scene.h"
+#include "scene/AnimationSystem.h"
 #include "scene/animation/AnimationStates.h"
 #include "scene/keyframes/Keyframes.h"
 #include <algorithm>
@@ -42,12 +43,12 @@ namespace DXEngine
         {
         public:
             // (what happened before the game began is no business of it)
-            void OnStart(Scene& scene) override { for (auto [id, events] : scene.Registry().view<AnimationEventsComponent>().each()) events.runtime.happened.clear(); }
+            void OnStart(Scene& scene) override { for (auto [id, now] : scene.Registry().view<AnimationEventsRuntime>().each()) now.happened.clear(); }
 
             void OnUpdate(Scene& scene, float) override
             {
                 for (auto [id, events] : scene.Registry().view<AnimationEventsComponent>().each())
-                    for (const AnimationHappened& h : events.runtime.happened)
+                    for (const AnimationHappened& h : RuntimeOf<AnimationEventsComponent>(scene.Registry(), id).happened)
                         if (h.event >= 0 && h.event < static_cast<int>(events.events.size())) AnimationEventDoing::Do(scene, scene.Wrap(id), events.events[h.event]);
             }
         };
@@ -73,12 +74,12 @@ namespace DXEngine
         switch (e.does)
         {
         case AnimationEventDoes::Nothing:   break;
-        case AnimationEventDoes::Particles: who.Get<ParticleEmitterComponent>().Emit(std::clamp(e.amount, 0, AnimationEvent::kMostParticles)); break;
-        case AnimationEventDoes::Sound:     who.Get<SoundComponent>().Ask(); break;
-        case AnimationEventDoes::Signal:    return AnimationStates::Fire(who.Get<AnimationStatesComponent>(), e.signal);
+        case AnimationEventDoes::Particles: who.Runtime<ParticleEmitterComponent>().Emit(std::clamp(e.amount, 0, AnimationEvent::kMostParticles)); break;
+        case AnimationEventDoes::Sound:     who.Runtime<SoundComponent>().Ask(); break;
+        case AnimationEventDoes::Signal:    return AnimationStates::Fire(who, e.signal);
         case AnimationEventDoes::Keyframes:
         {
-            KeyframesRuntime& rt = who.Get<KeyframesComponent>().runtime;
+            KeyframesRuntime& rt = who.Runtime<KeyframesComponent>();
             rt.started = rt.begun = true;                        // (written in the next frame, where every system finds them)
             rt.time = 0.0f;
             break;

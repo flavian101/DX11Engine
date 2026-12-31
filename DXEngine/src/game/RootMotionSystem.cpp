@@ -12,30 +12,31 @@ namespace DXEngine
 
     namespace
     {
-        // Takes what the animations did in the frame before (RootMotionComponent::runtime) to who they belong to: a character is told how far it is
+        // Takes what the animations did in the frame before (RootMotionRuntime) to who they belong to: a character is told how far it is
         // carried and goes there itself, by its own rules (StepCharacter); anything else is moved here.
         class RootMotionSystem final : public IGameSystem
         {
         public:
             // (what was played before the game began moves nobody)
-            void OnStart(Scene& scene) override { for (auto [id, root] : scene.Registry().view<RootMotionComponent>().each()) root.runtime.step = {}; }
+            void OnStart(Scene& scene) override { for (auto [id, root] : scene.Registry().view<RootMotionRuntime>().each()) root.step = {}; }
 
             void OnUpdate(Scene& scene, float) override
             {
-                for (auto [id, c] : scene.Registry().view<CharacterControllerComponent>().each()) c.runtime.carried = {};
+                for (auto [id, c] : scene.Registry().view<CharacterRuntime>().each()) c.carried = {};
                 for (auto [id, root, transform] : scene.Registry().view<RootMotionComponent, TransformComponent>().each())
                 {
-                    const RootMotionStep step = std::exchange(root.runtime.step, {});
+                    const RootMotionStep step = std::exchange(RuntimeOf<RootMotionComponent>(scene.Registry(), id).step, {});
                     if (!(step.weight > 0.0f)) continue;
                     Entity animated = scene.Wrap(id), body = AnimationSources::BodyOf(scene, animated);
-                    if (CharacterControllerComponent* c = body.TryGet<CharacterControllerComponent>())
+                    if (body.Has<CharacterControllerComponent>())
                     {
-                        if (step.weight < c->runtime.carried.weight) continue;       // (a rider and a horse: the one that is seen to go more)
+                        CharacterRuntime& c = body.Runtime<CharacterControllerComponent>();
+                        if (step.weight < c.carried.weight) continue;       // (a rider and a horse: the one that is seen to go more)
                         const XMMATRIX world = TransformSystem::WorldNow(scene, animated);
                         XMFLOAT3 move;
                         XMStoreFloat3(&move, XMVector3TransformNormal(XMLoadFloat3(&step.move), world));
                         const bool mirrored = XMVectorGetX(XMMatrixDeterminant(world)) < 0.0f;
-                        c->runtime.carried = { { move.x, move.z }, mirrored ? -step.turn : step.turn, step.weight };
+                        c.carried = { { move.x, move.z }, mirrored ? -step.turn : step.turn, step.weight };
                         continue;
                     }
                     XMStoreFloat3(&transform.position, XMVector3Transform(XMLoadFloat3(&step.move), transform.Local()));

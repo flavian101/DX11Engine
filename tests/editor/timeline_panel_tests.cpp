@@ -201,7 +201,7 @@ static void TestRecording()
     CHECK(b.X() == 15.0f);
     b.open = false;
     b.Draw(2);
-    CHECK(b.X() == 11.0f && !b.Keys().runtime.previewed);
+    CHECK(b.X() == 11.0f && !b.Lamp().Runtime<KeyframesComponent>().previewed);
 }
 
 static void SetUp(Bench& b)
@@ -383,7 +383,7 @@ static void TestSavedInBetween()
     CHECK(controller.SaveAs(b.ctx) && !controller.IsModified(b.ctx));
     b.Preview().SetTime(b.ctx, 1.0f);
     CHECK(b.X() == 5.0f && !controller.IsModified(b.ctx) && b.X() == 5.0f);              // looking at another moment changes nothing
-    CHECK(controller.Save(b.ctx) && b.X() == 5.0f && b.Keys().runtime.previewed);
+    CHECK(controller.Save(b.ctx) && b.X() == 5.0f && b.Lamp().Runtime<KeyframesComponent>().previewed);
     std::ifstream in(file, std::ios::binary);
     std::ostringstream text;
     text << in.rdbuf();

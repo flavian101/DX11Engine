@@ -17,10 +17,6 @@ namespace DXEngine
         double time = 0.0;                                   // seconds, the clock of all water: what is drawn next
         WaveSet::Phases now{};                               // of 'waves' at that time
         std::shared_ptr<WaveSurfaceDraw> draw;               // the renderer's (WavesGpu::Update)
-
-        WaterWavesRuntime() = default;
-        WaterWavesRuntime(const WaterWavesRuntime&) {}
-        WaterWavesRuntime& operator=(const WaterWavesRuntime&) { bed.reset(); draw.reset(); return *this; }
     };
 
     // ------------------------------------------------------------------
@@ -29,7 +25,8 @@ namespace DXEngine
     // ------------------------------------------------------------------
     struct WaterWavesComponent
     {
+        using Runtime = WaterWavesRuntime;
+
         WaveSettings settings;
-        WaterWavesRuntime runtime;
     };
 }

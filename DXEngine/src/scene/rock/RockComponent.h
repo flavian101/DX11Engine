@@ -9,12 +9,27 @@ namespace DXEngine
     class Material;
     namespace RHI { class IGraphicsDevice; }
 
+    // What the mesh of a rock was built from: worked out, never saved.
+    struct RockRuntime
+    {
+        std::shared_ptr<const RockSurface> base;          // the shape before sculpting
+        std::shared_ptr<const RockSurface> surface;       // with the sculpt: what is drawn, and what a brush works on
+        RockShape shape;
+        RockLook look;
+        uint32_t sculptVersion = 0;
+        bool built = false;
+
+        RockRuntime ForCopy() const { return *this; }         // (nothing in it is ever written to: a duplicate need not make its stone again)
+    };
+
     // ------------------------------------------------------------------
     // Rock: a stone made from settings and sculpted (Rock.h). The entity's MeshRenderer draws it: its mesh is built from this component
     // (RockSystem, in WorldSystems) and never saved; its materials are ordinary ones, saved with the scene. Rock mode edits it.
     // ------------------------------------------------------------------
     struct RockComponent
     {
+        using Runtime = RockRuntime;
+
         RockShape shape;
         RockLook look;
         RockSculpt sculpt;
@@ -23,16 +38,6 @@ namespace DXEngine
         // terrain that scatters the file shows them). Empty: the rock is this entity's own. The scene keeps a copy, used when the file is gone.
         std::string asset;
         bool assetMissing = false;       // it could not be read when the rock was loaded: tried again when the scene is opened, or asked for ("Load again")
-        // Worked out, never saved: what the mesh was built from.
-        struct Runtime
-        {
-            std::shared_ptr<const RockSurface> base;          // the shape before sculpting
-            std::shared_ptr<const RockSurface> surface;       // with the sculpt: what is drawn, and what a brush works on
-            RockShape shape;
-            RockLook look;
-            uint32_t sculptVersion = 0;
-            bool built = false;
-        } runtime;
     };
 
     namespace RockSystem

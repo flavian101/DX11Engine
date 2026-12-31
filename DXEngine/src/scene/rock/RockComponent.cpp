@@ -13,7 +13,7 @@ namespace DXEngine
         {
             RockComponent* r = rock.TryGet<RockComponent>();
             if (!r) return false;
-            RockComponent::Runtime& run = r->runtime;
+            RockRuntime& run = rock.Runtime<RockComponent>();
             MeshRendererComponent* renderer = rock.TryGet<MeshRendererComponent>();
             const bool shapeChanged = !run.built || !run.base || run.shape != r->shape;
             const bool sculptChanged = shapeChanged || !run.surface || run.sculptVersion != r->sculpt.version;
@@ -44,7 +44,7 @@ namespace DXEngine
                 RockShape shape;
                 RockLook look;
                 RockSculpt sculpt;
-                RockComponent::Runtime runtime;
+                RockRuntime runtime;
                 std::shared_ptr<Mesh> mesh;
             };
             // per scene (by address: a snapshot is loaded into the same Scene object), main thread only
@@ -58,7 +58,8 @@ namespace DXEngine
             bool Adopt(Entity rock, std::vector<Kept>& kept, const std::unordered_map<Uuid, size_t>& byId)
             {
                 RockComponent& r = rock.Get<RockComponent>();
-                if (r.runtime.built) return false;
+                RockRuntime& run = rock.Runtime<RockComponent>();
+                if (run.built) return false;
                 auto same = [&](const Kept& k) { return k.mesh && k.shape == r.shape && k.look == r.look && k.sculpt.detail == r.sculpt.detail && k.sculpt.Same(r.sculpt); };
                 const Kept* found = nullptr;
                 if (const auto it = byId.find(rock.GetScene()->GetUuid(rock)); it != byId.end() && same(kept[it->second])) found = &kept[it->second];
@@ -66,8 +67,8 @@ namespace DXEngine
                     if (same(kept[i])) found = &kept[i];
                 if (!found) return false;
 
-                r.runtime = found->runtime;
-                r.runtime.sculptVersion = r.sculpt.version;
+                run = found->runtime;
+                run.sculptVersion = r.sculpt.version;
                 MeshRendererComponent* renderer = rock.TryGet<MeshRendererComponent>();
                 if (!renderer)
                 {
@@ -85,7 +86,7 @@ namespace DXEngine
             kept.clear();
             for (const auto [id, rock, renderer] : alive.Registry().view<RockComponent, MeshRendererComponent>().each())
             {
-                const RockComponent::Runtime& run = rock.runtime;
+                const RockRuntime& run = RuntimeOf<RockComponent>(alive.Registry(), id);
                 if (!run.built || !renderer.mesh || run.shape != rock.shape || run.look != rock.look || run.sculptVersion != rock.sculpt.version) continue;
                 kept.push_back({ alive.GetUuid(alive.Wrap(id)), rock.shape, rock.look, rock.sculpt, run, renderer.mesh });
             }

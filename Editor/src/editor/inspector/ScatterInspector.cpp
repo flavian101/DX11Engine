@@ -484,7 +484,7 @@ namespace DXEngine
                         std::snprintf(label, sizeof label, "%s###row", item.name.empty() ? "(no name)" : item.name.c_str());
                         if (ImGui::Selectable(label, m_Item == i)) { m_Item = i; m_Problem = nullptr; }
                         ImGui::TableSetColumnIndex(2);
-                        ImGui::Text("%zu", s.Count(item.id));
+                        ImGui::Text("%zu", self.Runtime<ScatterComponent>().Count(item.id));
                         ImGui::PopID();
                     }
                     ImGui::EndTable();
@@ -601,7 +601,7 @@ namespace DXEngine
                     PropertyGrid::End();
                 }
                 if (m_Problem) PropertyGrid::Note("%s", m_Problem);
-                Materials(ctx, self, s, item);
+                Materials(ctx, self, item);
 
                 if (PropertyGrid::Section("How many") && PropertyGrid::Begin("many"))
                 {
@@ -613,8 +613,9 @@ namespace DXEngine
                     if (PropertyGrid::Combo("Stands on", on, places, 3)) item.on = static_cast<ScatterItem::On>(on);
                     PropertyGrid::End();
                 }
-                if (s.runtime.placed)
-                    for (const ScatterPatch& p : s.runtime.placed->patches)
+                const ScatterRuntime& now = self.Runtime<ScatterComponent>();
+                if (now.placed)
+                    for (const ScatterPatch& p : now.placed->patches)
                         if (p.item == item.id && p.limited)
                         {
                             PropertyGrid::Note("That is more than can be placed on something this large: they stand %.2f m apart. Use a smaller area, or more space between them.", p.spacing);
@@ -631,7 +632,7 @@ namespace DXEngine
                     PropertyGrid::End();
                 }
 
-                if (PropertyGrid::Section("Collision") && PropertyGrid::Begin("collision")) { Collision(ctx, s, item); PropertyGrid::End(); }
+                if (PropertyGrid::Section("Collision") && PropertyGrid::Begin("collision")) { Collision(ctx, self, item); PropertyGrid::End(); }
                 if (item.solid == ScatterItem::Solid::Exact)
                     PropertyGrid::Note("As it is drawn, within a centimetre, leaves too. Its trunk or its hull is quicker.");
                 if (PropertyGrid::Section("Rules")) Rules(ctx, self, s, item);
@@ -641,14 +642,14 @@ namespace DXEngine
             }
 
             // What it is to somebody who walks into it.
-            void Collision(EditorContext& ctx, const ScatterComponent& s, ScatterItem& item)
+            void Collision(EditorContext& ctx, Entity self, ScatterItem& item)
             {
                 int solid = static_cast<int>(item.solid);
                 const char* const kinds[] = { "No", "Its trunk", "Its hull", "Exactly as it looks" };
                 if (PropertyGrid::Combo("Solid", solid, kinds, 4)) { item.solid = static_cast<ScatterItem::Solid>(solid); ctx.MarkEdited(); }
                 if (item.solid != ScatterItem::Solid::Trunk) return;
                 // the model's own size until another is given
-                const FoliageModel* model = item.ModelOf(0, s.runtime.shapes.get());
+                const FoliageModel* model = item.ModelOf(0, self.Runtime<ScatterComponent>().shapes.get());
                 const ScatterSolids::Trunk own = model ? ScatterSolids::TrunkOf(*model) : ScatterSolids::Trunk{};
                 float width = item.trunkWidth > 0.0f ? item.trunkWidth : own.radius * 2.0f, height = item.trunkHeight > 0.0f ? item.trunkHeight : own.height;
                 if (PropertyGrid::Float("Width", width, 0.005f, 0.01f, 100.0f, "%.2f m", "Of a thing of size 1. View > Collision shows it.")) item.trunkWidth = width;
@@ -660,13 +661,13 @@ namespace DXEngine
             }
 
             // What each variant's model is painted with: the model's own materials until one is edited.
-            void Materials(EditorContext& ctx, Entity self, const ScatterComponent& s, ScatterItem& item)
+            void Materials(EditorContext& ctx, Entity self, ScatterItem& item)
             {
                 if (!PropertyGrid::Section("Materials", false)) return;
                 bool any = false;
                 for (size_t v = 0; v < item.variants.size(); ++v)
                 {
-                    const FoliageModel* model = item.ModelOf(v, s.runtime.shapes.get());
+                    const FoliageModel* model = item.ModelOf(v, self.Runtime<ScatterComponent>().shapes.get());
                     if (!model || model->materials.empty()) continue;
                     ImGui::PushID(static_cast<int>(v));
                     if (item.variants.size() > 1) ImGui::TextDisabled("Variant %zu", v + 1);

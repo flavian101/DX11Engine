@@ -9,6 +9,7 @@ namespace DXEngine
     class Scene;
     struct TerrainApron;
     struct TerrainComponent;
+    struct TerrainRuntime;
     namespace RHI { class IGraphicsDevice; class ITexture; }
 
     // ==================================================================
@@ -63,11 +64,11 @@ namespace DXEngine
         // The patch every node draws (TerrainGpuGround::patch). 'device' may be null (no GPU buffers: tests).
         std::shared_ptr<Mesh> MakePatch(const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
-        // Brings 'terrain.gpu' up to date with its Heightfield: made the first time, written again where the heights changed. A terrain
+        // Brings 'now.gpu' up to date with its Heightfield: made the first time, written again where the heights changed. A terrain
         // that shares its ground with a duplicate shares the images too; one whose ground went its own way (or whose layers want another
         // FineLevels) gets its own. The quadtree is built FineLevels finer. False (and the
         // terrain keeps no images) when there is no device or no ground.
-        bool Sync(TerrainComponent& terrain, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        bool Sync(const TerrainComponent& terrain, TerrainRuntime& now, const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
         // Every terrain of the scene (WorldSystems, once a frame).
         void Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device);

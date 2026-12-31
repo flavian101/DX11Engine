@@ -94,7 +94,7 @@ namespace DXEngine
                 const std::shared_ptr<const PathLine> line = Paths::LineOf(path);
                 if (!line || line->Nodes().size() < 2) return;
                 const float length = line->Length();
-                PathFollowerRuntime& rt = f.runtime;
+                PathFollowerRuntime& rt = e.Runtime<PathFollowerComponent>();
                 const float whole = PathFollowing::SecondsFor(f, length);
                 const bool first = !rt.started;
                 if (first)

@@ -376,7 +376,7 @@ static void TestInspectorParticleEmitter()
             ParticleSystem::Update(scene, 0.05f);                                 // so the "alive of" line has a running emitter to describe
             Frame([&] { panel.OnImGui(ctx, &open); });
         }
-        CHECK(e.Get<ParticleEmitterComponent>().runtime.emitter != nullptr);
+        CHECK(e.Runtime<ParticleEmitterComponent>().emitter != nullptr);
     }
 
     // with every sub heading open ALL the widgets are submitted: motion, shape, the curves and the gradient (ImGui's assertions are the oracle)
@@ -397,7 +397,7 @@ static void TestInspectorParticleEmitter()
 
     // a paused emitter, a settings change pending, a finished one: all draw
     ParticleEmitterComponent& c = e.Get<ParticleEmitterComponent>();
-    c.playing = false; c.MarkChanged(); c.settings.duration = 0.2f; c.settings.loop = false;
+    c.playing = false; e.Runtime<ParticleEmitterComponent>().MarkChanged(); c.settings.duration = 0.2f; c.settings.loop = false;
     for (int i = 0; i < 12; ++i) { ParticleSystem::Update(scene, 0.05f); Frame([&] { panel.OnImGui(ctx, &open); }); }
 }
 
@@ -3342,7 +3342,7 @@ static void TestScatterSection()
     CHECK(s.surfaces.size() == 2 && ctx.editsPending);
     TransformSystem::Update(scene);
     ScatterSystem::Finish(scene);
-    CHECK(s.Count() > 0);
+    CHECK(e.Runtime<ScatterComponent>().Count() > 0);
 
     ctx.solidWhenPlaced = true;                          // a new item is as solid as suits it, but only when that is switched on
     CHECK(ClickItem(draw, "Section", "Add item..."));
@@ -3487,7 +3487,7 @@ struct ScatterRig
     {
         ScatterThing best;
         float nearest = FLT_MAX;
-        for (const ScatterPatch& p : S().runtime.placed->patches)
+        for (const ScatterPatch& p : scatter.Runtime<ScatterComponent>().placed->patches)
             for (const auto* tiles : { &p.tiles, &p.byHand })
                 for (const auto& tile : *tiles)
                     for (size_t v = 0; tile && v < tile->ids.size(); ++v)
@@ -3513,7 +3513,7 @@ static void TestViewportOneScatteredThing()
     ScatterRig r;
     DirectX::XMFLOAT3 at;
     const ScatterThing pine = r.Near(0, 6, at);
-    const size_t all = r.S().Count();
+    const size_t all = r.scatter.Runtime<ScatterComponent>().Count();
     const auto needles = [&] { return r.Screen({ at.x, at.y + 3.0f, at.z }); };
     CHECK(all > 20);
 
@@ -3581,15 +3581,15 @@ static void TestViewportOneScatteredThing()
     CHECK(!r.ctx.hand.Has(r.ctx) && r.ctx.selection.Get() == r.scatter && r.S().edits.size() == 2);
 
     // Delete takes the one, and pressed again nothing
-    const size_t before = r.S().Count();
+    const size_t before = r.scatter.Runtime<ScatterComponent>().Count();
     DirectX::XMFLOAT3 other;
     const ScatterThing second = r.Near(-12, 6, other);
     r.Click(r.Screen({ other.x, 3.0f, other.z }));
     CHECK(r.ctx.hand.Thing() == second);
     r.Key(ImGuiKey_Delete);
-    CHECK(r.scatter.IsValid() && r.S().Count() == before - 1 && !r.ctx.selection.Has());
+    CHECK(r.scatter.IsValid() && r.scatter.Runtime<ScatterComponent>().Count() == before - 1 && !r.ctx.selection.Has());
     r.Key(ImGuiKey_Delete);
-    CHECK(r.scatter.IsValid() && r.S().Count() == before - 1);
+    CHECK(r.scatter.IsValid() && r.scatter.Runtime<ScatterComponent>().Count() == before - 1);
 
     // chosen, and then a rule takes it away: Delete does not take the Scatter in its place
     ScatterEditing::ResetAll(r.S(), 0);                                      // (one put by hand would stay)
@@ -3654,20 +3654,20 @@ static void TestInspectorOneScatteredThing()
     CHECK(r.S().edits.empty() && r.scatter.IsValid() && !r.ctx.selection.Has());
 
     // two away, and brought back
-    const size_t all = r.S().Count();
+    const size_t all = r.scatter.Runtime<ScatterComponent>().Count();
     for (int i = 0; i < 2; ++i)
     {
         r.ctx.hand.Choose(r.ctx, r.scatter, r.Near(0, 6, at));
         CHECK(r.ctx.hand.Delete(r.ctx));
         r.Draw();
     }
-    CHECK(r.S().Count() == all - 2);
+    CHECK(r.scatter.Runtime<ScatterComponent>().Count() == all - 2);
     ImGuiWindow* section = ImGui::FindWindowByName("Section");
     const int item = static_cast<int>(r.S().items[0].id);
     top();
     CHECK(ClickItem(draw, "Section", "Bring back deleted", ImHashData(&item, sizeof item, section->ID)));
     r.Draw();
-    CHECK(r.S().Count() == all && r.S().edits.empty());
+    CHECK(r.scatter.Runtime<ScatterComponent>().Count() == all && r.S().edits.empty());
 
     // Make object: what stood there is an object that looks the same, and the place stays empty
     const auto box = [&](Entity e) { TransformSystem::Update(r.scene); DirectX::XMFLOAT3 lo, hi; CHECK(ComputeSubtreeBox(e, lo, hi)); return std::pair{ lo, hi }; };
@@ -3739,20 +3739,20 @@ static void TestInspectorOneScatteredThing()
             v.object = file == "object" ? r.scene.GetUuid(lamp) : Uuid{};
             v.loaded = file.empty() || v.object ? nullptr : RockAsset::IsRockFile(file) ? RockAsset::FoliageModelOf(stone, nullptr) : FoliageModelFrom(*asset, "pine");
             r.Draw();
-            const size_t count = r.S().Count();
+            const size_t count = r.scatter.Runtime<ScatterComponent>().Count();
             const ScatterThing thing = r.Near(0, 6, at);
             r.ctx.hand.Choose(r.ctx, r.scatter, thing);
             DirectX::XMFLOAT4X4 world;
             DirectX::XMStoreFloat4x4(&world, DirectX::XMMatrixScaling(1.5f, stretched ? 3.0f : 1.5f, 1.5f) * DirectX::XMMatrixRotationRollPitchYaw(0.2f, 0.9f, 0.0f) * DirectX::XMMatrixTranslation(at.x, 0.5f, at.z));
             CHECK(r.ctx.hand.Place(r.ctx, world));
-            const auto want = expect(world, *r.S().items[0].ModelOf(0, r.S().runtime.shapes.get()));
+            const auto want = expect(world, *r.S().items[0].ModelOf(0, r.scatter.Runtime<ScatterComponent>().shapes.get()));
             Entity made = r.ctx.hand.MakeObject(r.ctx);
             CHECK(made.IsValid() && r.ctx.selection.Get() == made && !r.ctx.hand.Has(r.ctx));
             if (!made) continue;
             CHECK(alike(box(made), want) || (std::printf("    '%s' %d: x %.2f..%.2f y %.2f..%.2f, wanted x %.2f..%.2f y %.2f..%.2f\n", file.c_str(), int(stretched), box(made).first.x, box(made).second.x,
                                                          box(made).first.y, box(made).second.y, want.first.x, want.second.x, want.first.y, want.second.y), false));
             r.Draw();
-            CHECK(r.S().Count() == count - 1 && r.S().edits.size() == 1 && r.S().edits[0].removed);
+            CHECK(r.scatter.Runtime<ScatterComponent>().Count() == count - 1 && r.S().edits.size() == 1 && r.S().edits[0].removed);
             CHECK(made.Has<RockComponent>() == (RockAsset::IsRockFile(file)));
             if (made.Has<RockComponent>()) CHECK(made.Get<RockComponent>().asset == file);
             if (file == "object")
@@ -3843,7 +3843,7 @@ static void TestScatterItemsFromElsewhere()
     CHECK(ClickItem(draw, popup(), "Lamp", id(lampRow, window(popup()))));
     CHECK(r.S().items.size() == 2 && r.S().items[1].variants[0].object == lampId && r.S().items[1].name == "Lamp" && r.ctx.editsPending);
     r.Draw(); r.Draw();
-    CHECK(r.S().Count(r.S().items[1].id) > 0 && r.S().items[1].ModelOf(0, r.S().runtime.shapes.get())->parts[0].mesh == lamp.Get<MeshRendererComponent>().mesh);
+    CHECK(r.scatter.Runtime<ScatterComponent>().Count(r.S().items[1].id) > 0 && r.S().items[1].ModelOf(0, r.scatter.Runtime<ScatterComponent>().shapes.get())->parts[0].mesh == lamp.Get<MeshRendererComponent>().mesh);
     if (r.S().items.size() != 2) return;
     const uint32_t pine = r.S().items[0].id, lamps = r.S().items[1].id;
 
@@ -3964,7 +3964,7 @@ static void TestScatterModeBrush()
     const uint32_t pine = r.S().items[0].id, bush = r.S().items[1].id;
     r.ctx.selection.Set(r.ground);
     r.Draw();
-    CHECK(r.S().Count() == 0);
+    CHECK(r.scatter.Runtime<ScatterComponent>().Count() == 0);
 
     // Shift+3: it takes the Scatter over the ground that was selected
     r.MouseTo(r.Screen({ 0, 0, 4 }));
@@ -3988,37 +3988,37 @@ static void TestScatterModeBrush()
     };
     const auto release = [&] { r.IO().AddMouseButtonEvent(0, false); r.Draw(); r.Draw(); };
     hold({ -6, 0, 4 }, { 6, 0, 4 }, 40);
-    CHECK(r.S().Count(pine) > 10 && !r.ctx.editsPending);                    // there while the button is still down, and no undo step yet
+    CHECK(r.scatter.Runtime<ScatterComponent>().Count(pine) > 10 && !r.ctx.editsPending);                    // there while the button is still down, and no undo step yet
     release();
-    CHECK(r.ctx.editsPending && r.S().Count(bush) == 0 && r.S().edits.empty());
+    CHECK(r.ctx.editsPending && r.scatter.Runtime<ScatterComponent>().Count(bush) == 0 && r.S().edits.empty());
     CHECK(r.ctx.selection.Get() == r.scatter && r.ctx.selection.Count() == 1 && !r.ctx.hand.Has(r.ctx));
-    for (const ScatterPatch& p : r.S().runtime.placed->patches)
+    for (const ScatterPatch& p : r.scatter.Runtime<ScatterComponent>().placed->patches)
         for (const auto& tile : p.tiles)
             for (size_t i = 0; tile && i < tile->matrices[0].size(); ++i)
                 if (const auto& m = tile->matrices[0][i]; std::fabs(m._41) > 12.0f || std::fabs(m._43 - 4.0f) > 6.0f) { CHECK(!"near the stroke"); break; }
 
     // Shift erases part of it; both are one step each
-    const size_t painted = r.S().Count();
+    const size_t painted = r.scatter.Runtime<ScatterComponent>().Count();
     r.ctx.editsPending = false;
     r.IO().AddKeyEvent(ImGuiMod_Shift, true);
     hold({ -6, 0, 4 }, { -5, 0, 4 }, 60);
     release();
     r.IO().AddKeyEvent(ImGuiMod_Shift, false);
     r.Draw();
-    CHECK(r.S().Count() < painted && r.S().Count() > 0 && r.ctx.editsPending);
+    CHECK(r.scatter.Runtime<ScatterComponent>().Count() < painted && r.scatter.Runtime<ScatterComponent>().Count() > 0 && r.ctx.editsPending);
 
     // 4: one, exactly there; Shift+click takes it away again
     r.Key(ImGuiKey_4);
     CHECK(mode.tool == ScatterMode::Tool::One);
-    const size_t before = r.S().Count();
+    const size_t before = r.scatter.Runtime<ScatterComponent>().Count();
     r.Click(r.Screen({ 14, 0, 0 }));
-    CHECK(r.S().edits.size() == 1 && r.S().edits[0].added && r.S().edits[0].item == pine && r.S().Count() == before + 1);
+    CHECK(r.S().edits.size() == 1 && r.S().edits[0].added && r.S().edits[0].item == pine && r.scatter.Runtime<ScatterComponent>().Count() == before + 1);
     if (!r.S().edits.empty()) CHECK(std::hypot(r.S().edits[0].at.x - 14.0f, r.S().edits[0].at.z) < 0.2f);
     r.IO().AddKeyEvent(ImGuiMod_Shift, true);
     r.Click(r.Screen({ 14, 1.5f, 0 }));
     r.IO().AddKeyEvent(ImGuiMod_Shift, false);
     r.Draw();
-    CHECK(r.S().edits.empty() && r.S().Count() == before);
+    CHECK(r.S().edits.empty() && r.scatter.Runtime<ScatterComponent>().Count() == before);
 
     // a block that is no surface: the brush leaves it alone until Ctrl+click
     Entity block = SceneFactory::CreateCube(r.scene, nullptr, "Block", 6.0f, MaterialFactory::CreateLitMaterial("stone"));
@@ -4039,7 +4039,7 @@ static void TestScatterModeBrush()
     for (int i = 0; i < 40; ++i) r.Draw();
     release();
     size_t onBlock = 0;
-    for (const ScatterPatch& p : r.S().runtime.placed->patches) if (p.surface == r.scene.GetUuid(block)) onBlock += p.count;
+    for (const ScatterPatch& p : r.scatter.Runtime<ScatterComponent>().placed->patches) if (p.surface == r.scene.GetUuid(block)) onBlock += p.count;
     CHECK(onBlock > 0);
 
     // Delete takes nothing; [ ] sizes; Esc is back to Select with the Scatter still selected
@@ -4102,7 +4102,7 @@ static void TestScatterModeSelects()
     r.Key(ImGuiKey_5);
     CHECK(mode.tool == ScatterMode::Tool::Select && select.Selection().empty());
     mode.radius = 3.0f;
-    const size_t all = r.S().Count();
+    const size_t all = r.scatter.Runtime<ScatterComponent>().Count();
     r.ctx.editsPending = false;
 
     // a click on its needles
@@ -4160,14 +4160,14 @@ static void TestScatterModeSelects()
     drag(start, { start.x + 8, 0, start.z });
     r.IO().AddKeyEvent(ImGuiMod_Ctrl, false);
     r.Draw();
-    CHECK(select.Selection().size() >= swept && r.S().Count() == r.S().Count(pine));
+    CHECK(select.Selection().size() >= swept && r.scatter.Runtime<ScatterComponent>().Count() == r.scatter.Runtime<ScatterComponent>().Count(pine));
 
     // Delete: them, not the Scatter
-    const size_t before = r.S().Count(), going = select.Selection().size();
+    const size_t before = r.scatter.Runtime<ScatterComponent>().Count(), going = select.Selection().size();
     r.ctx.editsPending = false;
     r.Key(ImGuiKey_Delete);
-    CHECK(r.scatter.IsValid() && r.ctx.editsPending && select.Selection().empty() && r.S().Count() < before && r.S().Count() >= before - going);
-    const size_t left = r.S().Count();                  // (the rules put some where the moved one had kept them away)
+    CHECK(r.scatter.IsValid() && r.ctx.editsPending && select.Selection().empty() && r.scatter.Runtime<ScatterComponent>().Count() < before && r.scatter.Runtime<ScatterComponent>().Count() >= before - going);
+    const size_t left = r.scatter.Runtime<ScatterComponent>().Count();                  // (the rules put some where the moved one had kept them away)
 
     // the buttons
     auto tools = [&] { r.Drawing()(); bool open = true; ImGui::SetNextWindowPos(ImVec2(0, 0)); ImGui::SetNextWindowSize(ImVec2(390, 700)); r.ctx.Modes().DrawWindow(r.ctx, &open); };
@@ -4176,7 +4176,7 @@ static void TestScatterModeSelects()
     const auto sizes = [&]
     {
         float least = FLT_MAX, most = 0.0f;
-        for (const ScatterSelection::Where& w : ScatterSelection::All(r.scene, r.S())) { const float n = std::sqrt(w.world._11 * w.world._11 + w.world._12 * w.world._12 + w.world._13 * w.world._13); least = std::min(least, n); most = std::max(most, n); }
+        for (const ScatterSelection::Where& w : ScatterSelection::All(r.scatter)) { const float n = std::sqrt(w.world._11 * w.world._11 + w.world._12 * w.world._12 + w.world._13 * w.world._13); least = std::min(least, n); most = std::max(most, n); }
         return std::pair(least, most);
     };
     r.ctx.editsPending = false;
@@ -4184,7 +4184,7 @@ static void TestScatterModeSelects()
     CHECK(std::fabs(sizes().first - 1.15f) < 1e-3f && std::fabs(sizes().second - 1.15f) < 1e-3f && select.Selection().size() == left);
     CHECK(ClickItem(tools, "Tools", "Reapply##selected") && std::fabs(sizes().second - 1.0f) < 1e-3f);        // (the pine's own size)
     mode.replaceWith = bush;
-    CHECK(ClickItem(tools, "Tools", "Change item") && r.S().Count(pine) == 0 && r.S().Count(bush) == left && std::fabs(sizes().first - 2.0f) < 1e-3f);
+    CHECK(ClickItem(tools, "Tools", "Change item") && r.scatter.Runtime<ScatterComponent>().Count(pine) == 0 && r.scatter.Runtime<ScatterComponent>().Count(bush) == left && std::fabs(sizes().first - 2.0f) < 1e-3f);
     CHECK(select.Selection().size() == left);
     CHECK(ClickItem(tools, "Tools", "Select none") && select.Selection().empty());
 
@@ -4196,10 +4196,10 @@ static void TestScatterModeSelects()
     mode.replaceWith = pine;
     mode.radius = 14.0f;
     r.ctx.editsPending = false;
-    const size_t bushes = r.S().Count(bush);
+    const size_t bushes = r.scatter.Runtime<ScatterComponent>().Count(bush);
     drag({ 0, 0, 2 }, { 4, 0, 2 });
-    const size_t pines = r.S().Count(pine);
-    CHECK(r.ctx.editsPending && pines > 0 && pines < bushes && pines + r.S().Count(bush) == bushes);
+    const size_t pines = r.scatter.Runtime<ScatterComponent>().Count(pine);
+    CHECK(r.ctx.editsPending && pines > 0 && pines < bushes && pines + r.scatter.Runtime<ScatterComponent>().Count(bush) == bushes);
     r.S().items[0].minScale = r.S().items[0].maxScale = 3.0f;
     mode.TickOnly(r.scene.GetUuid(r.scatter), r.S(), pine);
     r.Draw();
@@ -4208,14 +4208,14 @@ static void TestScatterModeSelects()
     CHECK(mode.tool == ScatterMode::Tool::Reapply);
     r.ctx.editsPending = false;
     CHECK(ClickItem(tools, "Tools", "Reapply everywhere") && r.ctx.editsPending);
-    for (const ScatterSelection::Where& w : ScatterSelection::All(r.scene, r.S(), std::vector<uint32_t>{ pine })) CHECK(std::fabs(std::hypot(w.world._11, w.world._13) - 3.0f) < 1e-3f);
-    CHECK(r.S().Count(pine) == pines);
+    for (const ScatterSelection::Where& w : ScatterSelection::All(r.scatter, std::vector<uint32_t>{ pine })) CHECK(std::fabs(std::hypot(w.world._11, w.world._13) - 3.0f) < 1e-3f);
+    CHECK(r.scatter.Runtime<ScatterComponent>().Count(pine) == pines);
 
     // 1: everything goes, and as many as there can be
     r.MouseTo(r.Screen({ 0, 0, 4 }));
     r.Key(ImGuiKey_1);
-    CHECK(ClickItem(tools, "Tools", "Remove all") && r.S().Count(pine) == 0 && r.S().Count(bush) == bushes - pines);
-    CHECK(ClickItem(tools, "Tools", "Fill") && r.S().items[0].density == 1.0f && r.S().Count(pine) > 10);
+    CHECK(ClickItem(tools, "Tools", "Remove all") && r.scatter.Runtime<ScatterComponent>().Count(pine) == 0 && r.scatter.Runtime<ScatterComponent>().Count(bush) == bushes - pines);
+    CHECK(ClickItem(tools, "Tools", "Fill") && r.S().items[0].density == 1.0f && r.scatter.Runtime<ScatterComponent>().Count(pine) > 10);
 }
 
 // The Scatter section: a model, a rock file and a foliage asset of the project as items, and an item's materials edited for it alone.
@@ -4692,7 +4692,7 @@ static void TestCliffsAndWeatherButtons()
     CHECK(press("Rock on steep ground") && ground.Has<CliffsComponent>() && ctx.editsPending);
     CHECK(history.Record(scene, *ctx.makeBridge()).changed);
     CliffSystem::Finish(scene);
-    CHECK(ground.Get<CliffsComponent>().runtime.skin && ground.Get<CliffsComponent>().runtime.skin->Triangles() > 100);
+    CHECK(ground.Runtime<CliffsComponent>().skin && ground.Runtime<CliffsComponent>().skin->Triangles() > 100);
     for (int i = 0; i < 3; ++i) Frame(draw);                                   // its settings drawn
 
     const Heightfield before = *ground.Get<TerrainComponent>().heightfield;

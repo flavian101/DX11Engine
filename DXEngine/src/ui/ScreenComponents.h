@@ -28,14 +28,12 @@ namespace DXEngine
         float time = 0.0f;                               // seconds since it began to be seen (negative: it waits)
         bool  begun = false;
         bool  inside = false;                            // somebody was in its Trigger a moment ago
-
-        ScreenRectRuntime() = default;
-        ScreenRectRuntime(const ScreenRectRuntime&) {}
-        ScreenRectRuntime& operator=(const ScreenRectRuntime&) { shown = time = 0.0f; begun = inside = false; return *this; }
     };
 
     struct ScreenRectComponent
     {
+        using Runtime = ScreenRectRuntime;
+
         DirectX::XMFLOAT2 anchor{ 0.5f, 0.5f };          // a point of what it is in (the screen, or the Screen rect above it): 0 0 its top left corner, 1 1 its bottom right
         DirectX::XMFLOAT2 pivot{ 0.5f, 0.5f };           // the point of its own that is put there
         DirectX::XMFLOAT2 offset{ 0.0f, 0.0f };          // ... and moved by this
@@ -52,8 +50,6 @@ namespace DXEngine
         float fadeIn = 0.0f, fadeOut = 0.0f;             // seconds
         float seconds = 0.0f;                            // gone again after this long (0: it stays; with a Trigger, as long as somebody is there)
         bool  once = false;                              // with a Trigger: only the first time; with 0 seconds it then stays
-
-        ScreenRectRuntime runtime;
     };
 
     enum class TextPlace : uint8_t { Top, Middle, Bottom };
@@ -94,40 +90,32 @@ namespace DXEngine
     struct ScreenButtonRuntime
     {
         float hover = 0.0f;                              // 0..1, how much it looks chosen
-
-        ScreenButtonRuntime() = default;
-        ScreenButtonRuntime(const ScreenButtonRuntime&) {}
-        ScreenButtonRuntime& operator=(const ScreenButtonRuntime&) { hover = 0.0f; return *this; }
     };
 
     struct ScreenButtonComponent
     {
+        using Runtime = ScreenButtonRuntime;
+
         ButtonDoes does = ButtonDoes::Nothing;
         std::string scene;                               // GoToScene: its file
         std::string arriveAt;                            // ... and the object there (SceneDoorComponent::arriveAt)
         Uuid  menu;                                      // OpenMenu: the object with it. The one this is in closes
         DirectX::XMFLOAT3 idle{ 0.7f, 0.7f, 0.7f };      // the colours of all that is in it times this
         DirectX::XMFLOAT3 chosen{ 1.0f, 1.0f, 1.0f };    // ... while the pointer is on it, or the keys chose it
-
-        ScreenButtonRuntime runtime;
     };
 
     struct ScreenMenuRuntime
     {
         uint32_t open = 0;                               // 0 = closed; the highest was opened last
         bool begun = false;
-
-        ScreenMenuRuntime() = default;
-        ScreenMenuRuntime(const ScreenMenuRuntime&) {}
-        ScreenMenuRuntime& operator=(const ScreenMenuRuntime&) { open = 0; begun = false; return *this; }
     };
 
     struct ScreenMenuComponent
     {
+        using Runtime = ScreenMenuRuntime;
+
         int  key = 0x1B;                                 // opens and closes it (a virtual key: InputKeys); 0 = none
         bool openAtStart = false;
         bool pause = true;                               // the game stands still while it is open
-
-        ScreenMenuRuntime runtime;
     };
 }

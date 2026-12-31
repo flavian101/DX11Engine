@@ -193,8 +193,6 @@ namespace DXEngine
 
             if (!(out.timeScale >= 0.0f && out.timeScale <= ParticleEmitterComponent::kTimeScaleMax)) out.timeScale = 1.0f;
             s.Clamp();
-            out.settingsChanged = false;
-            out.restartRequested = false;
         }
     }
 }

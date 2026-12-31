@@ -33,14 +33,14 @@ namespace DXEngine
 
         // One emitter, the steps above (what Update does for each; the tests and the Inspector's preview use it directly). The matrix is the
         // entity's world matrix (row-vector: row 0 and row 1 are its X and Y in the world, row 3 its position); scale is ignored.
-        static void UpdateEmitterWorld(ParticleEmitterComponent& component, const DirectX::XMFLOAT4X4& world, float deltaSeconds,
+        static void UpdateEmitterWorld(const ParticleEmitterComponent& component, ParticleEmitterRuntime& runtime, const DirectX::XMFLOAT4X4& world, float deltaSeconds,
                                        const DirectX::XMFLOAT3& wind = { 0.0f, 0.0f, 0.0f });
         // The same for an emitter that is only moved, never turned.
-        static void UpdateEmitter(ParticleEmitterComponent& component, const DirectX::XMFLOAT3& worldPosition, float deltaSeconds,
+        static void UpdateEmitter(const ParticleEmitterComponent& component, ParticleEmitterRuntime& runtime, const DirectX::XMFLOAT3& worldPosition, float deltaSeconds,
                                   const DirectX::XMFLOAT3& wind = { 0.0f, 0.0f, 0.0f });
 
         // Living particles and what was never born because the emitter was full (0 when it has not run yet).
-        static std::size_t AliveCount(const ParticleEmitterComponent& component);
-        static std::uint64_t DroppedCount(const ParticleEmitterComponent& component);
+        static std::size_t AliveCount(const ParticleEmitterRuntime& runtime);
+        static std::uint64_t DroppedCount(const ParticleEmitterRuntime& runtime);
     };
 }

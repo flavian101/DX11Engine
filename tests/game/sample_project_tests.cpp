@@ -87,9 +87,9 @@ int main()
     size_t trees = 0, off = 0;
     for (auto [id, s] : scene.Registry().view<ScatterComponent>().each())
     {
-        CHECK(s.runtime.placed != nullptr);
-        if (!s.runtime.placed) continue;
-        for (const ScatterPatch& patch : s.runtime.placed->patches)
+        CHECK(RuntimeOf<ScatterComponent>(scene.Registry(), id).placed != nullptr);
+        if (!RuntimeOf<ScatterComponent>(scene.Registry(), id).placed) continue;
+        for (const ScatterPatch& patch : RuntimeOf<ScatterComponent>(scene.Registry(), id).placed->patches)
             for (const auto& tile : patch.tiles)
                 if (tile)
                     for (const auto& matrices : tile->matrices)
@@ -126,7 +126,7 @@ int main()
         DirectX::XMFLOAT3 tree{};
         float least = 1e30f;
         for (auto [id, s] : scene.Registry().view<ScatterComponent>().each())
-            for (const ScatterPatch& patch : s.runtime.placed->patches)
+            for (const ScatterPatch& patch : RuntimeOf<ScatterComponent>(scene.Registry(), id).placed->patches)
                 for (const auto& tile : patch.tiles)
                     if (tile)
                         for (const auto& m : tile->matrices[0])

@@ -119,10 +119,10 @@ namespace DXEngine
         std::vector<uint32_t> items = Ticked(s);
         if (tool == Tool::Replace) std::erase(items, replaceWith);
         if (items.empty()) return false;                 // (an empty list would mean every item)
-        const ScatterSelection::Set which = ScatterSelection::SetOf(at ? ScatterSelection::Within(*ctx.scene, s, items, at->point, radius, OnTerrain(*at))
-                                                                       : ScatterSelection::All(*ctx.scene, s, items));
-        const ScatterSelection::Result r = tool == Tool::Replace ? ScatterSelection::Replace(*ctx.scene, s, which, replaceWith, seed)
-                                                                 : ScatterSelection::Reapply(*ctx.scene, s, which, again, seed);
+        const ScatterSelection::Set which = ScatterSelection::SetOf(at ? ScatterSelection::Within(e, items, at->point, radius, OnTerrain(*at))
+                                                                       : ScatterSelection::All(e, items));
+        const ScatterSelection::Result r = tool == Tool::Replace ? ScatterSelection::Replace(e, which, replaceWith, seed)
+                                                                 : ScatterSelection::Reapply(e, which, again, seed);
         m_Message = ScatterSelectTool::RoomNote(r);
         return r.changed > 0;
     }
@@ -152,7 +152,7 @@ namespace DXEngine
         const bool ray = (over || m_Stroking) && in.MouseRay(ctx, origin, direction);
         const Ray mouse = ray ? Ray(XMVectorSet(origin.x, origin.y, origin.z, 1.0f), XMVector3Normalize(XMLoadFloat3(&direction))) : Ray(XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 0, 1, 0));
         if (ray) hit = ScenePlacement::Cast(scene, mouse, {});
-        const bool covered = hit && ScatterPainting::Covers(scene, s, hit.entity);
+        const bool covered = hit && ScatterPainting::Covers(e, hit.entity);
         // Shift: the other way
         const Tool now = io.KeyShift && tool == Tool::Paint ? Tool::Erase : io.KeyShift && tool == Tool::Erase ? Tool::Paint : tool;
         const std::vector<uint32_t> ticked = Ticked(s);
@@ -177,7 +177,7 @@ namespace DXEngine
                     thing && std::find(ticked.begin(), ticked.end(), thing.thing.item) != ticked.end())
                 {
                     ScatterThing gone = thing.thing;
-                    if (ScatterEditing::Remove(scene, s, gone)) ctx.MarkEdited();
+                    if (ScatterEditing::Remove(e, gone)) ctx.MarkEdited();
                 }
             }
             else if (clicked && covered && !ticked.empty())
@@ -185,7 +185,7 @@ namespace DXEngine
                 // of several ticked items, one after the other as chance has it
                 const uint32_t item = ticked[static_cast<size_t>(ScatterGenerator::Unit(ScatterGenerator::MixIds(s.seed, s.nextEdit), 9) * static_cast<float>(ticked.size())) % ticked.size()];
                 ScatterThing thing;
-                if (ScatterEditing::Add(scene, s, item, scene.GetUuid(hit.entity), hit.point, hit.normal, thing)) ctx.MarkEdited();
+                if (ScatterEditing::Add(e, item, scene.GetUuid(hit.entity), hit.point, hit.normal, thing)) ctx.MarkEdited();
             }
         }
         else
@@ -206,7 +206,7 @@ namespace DXEngine
                 for (int i = 1; i <= steps; ++i)
                 {
                     XMStoreFloat3(&dab.point, XMVectorLerp(from, to, static_cast<float>(i) / static_cast<float>(steps)));
-                    m_Changed |= ScatterPainting::Apply(scene, s, ticked, dab);
+                    m_Changed |= ScatterPainting::Apply(e, ticked, dab);
                 }
                 m_Last = hit.point;
                 m_HasLast = true;
@@ -216,7 +216,7 @@ namespace DXEngine
 
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->PushClipRect(ImVec2(in.imageX, in.imageY), ImVec2(in.imageX + in.imageW, in.imageY + in.imageH), true);
-        if (hit) DrawBrush(ctx, in, s, hit, covered, now);
+        if (hit) DrawBrush(ctx, in, s, e.Runtime<ScatterComponent>(), hit, covered, now);
         if (tool == Tool::Select) m_Select.Draw(ctx, in, e);
         dl->PopClipRect();
         if (s.items.empty()) in.Hint(dl, "Scatter: it has no items yet, add one in the Inspector");
@@ -232,7 +232,7 @@ namespace DXEngine
         return over || m_Stroking;
     }
 
-    void ScatterMode::DrawBrush(EditorContext& ctx, const ViewportInput& in, const ScatterComponent& s, const PickResult& hit, bool covered, Tool now) const
+    void ScatterMode::DrawBrush(EditorContext& ctx, const ViewportInput& in, const ScatterComponent& s, const ScatterRuntime& places, const PickResult& hit, bool covered, Tool now) const
     {
         Scene& scene = *ctx.scene;
         ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -275,12 +275,12 @@ namespace DXEngine
         }
 
         // the places round it
-        if (!showPlaces || !Paints(now) || !s.runtime.placed) return;
+        if (!showPlaces || !Paints(now) || !places.placed) return;
         const float reach = radius * 1.4f;
         const std::vector<uint32_t> ticked = Ticked(s);
         const XMFLOAT3 eye = camera.GetPositionFloat3();
         size_t dots = 0;
-        for (const ScatterPatch& patch : s.runtime.placed->patches)
+        for (const ScatterPatch& patch : places.placed->patches)
         {
             if (!patch.spots || std::find(ticked.begin(), ticked.end(), patch.item) == ticked.end()) continue;
             Entity surface = scene.FindByUuid(patch.surface);

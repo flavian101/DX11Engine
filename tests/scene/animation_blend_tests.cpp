@@ -12,6 +12,7 @@
 #include "scene/animation/AnimationEvaluator.h"
 #include "scene/animation/AnimationPose.h"
 #include "scene/AnimationSystem.h"
+#include "scene/ComponentRegistry.h"
 #include "scene/Scene.h"
 #include <cmath>
 #include <cstdio>
@@ -349,10 +350,10 @@ struct Rig
 };
 
 // (read through the matrices the GPU gets: the child bone sits one unit above the root, so the root's x moves both)
-static float RootXOfMatrices(const AnimatorComponent& a)
+static float RootXOfMatrices(Entity animated)
 {
     // matrix of bone 0 = transpose(offset * world); offset is identity here, so the translation is the root's own
-    const XMFLOAT4X4& m = a.boneMatrices[0];
+    const XMFLOAT4X4& m = animated.Runtime<AnimatorComponent>().boneMatrices[0];
     return m._14;                                                    // transposed: the translation is in the last column
 }
 
@@ -362,28 +363,28 @@ static void TheSystemBlendsByNameAndIndex()
     AnimatorComponent& a = *rig.a;
     a.blendTime = 0.4f;
     AnimationSystem::Update(rig.scene, 0.0f);                        // builds the controller, shows clip 0
-    CHECK(a.clip == 0 && !AnimationSystem::IsBlending(a) && Near(RootXOfMatrices(a), 0.0f));
+    CHECK(a.clip == 0 && !AnimationSystem::IsBlending(rig.entity) && Near(RootXOfMatrices(rig.entity), 0.0f));
 
     CHECK(AnimationSystem::FindClip(a, "Run") == 1 && AnimationSystem::FindClip(a, "Nope") == -1);
-    CHECK(!AnimationSystem::CrossFade(a, std::string("Nope")));      // an unknown name changes nothing
+    CHECK(!AnimationSystem::CrossFade(rig.entity, std::string("Nope")));      // an unknown name changes nothing
     CHECK(a.clip == 0);
 
-    CHECK(AnimationSystem::CrossFade(a, std::string("Run")));        // uses blendTime (0.4 s)
+    CHECK(AnimationSystem::CrossFade(rig.entity, std::string("Run")));        // uses blendTime (0.4 s)
     CHECK(a.clip == 1);
     AnimationSystem::Update(rig.scene, 0.0f);
-    CHECK(AnimationSystem::IsBlending(a) && Near(RootXOfMatrices(a), 0.0f));          // the blend has not started
+    CHECK(AnimationSystem::IsBlending(rig.entity) && Near(RootXOfMatrices(rig.entity), 0.0f));          // the blend has not started
     AnimationSystem::Update(rig.scene, 0.2f);
-    CHECK(AnimationSystem::IsBlending(a) && Near(RootXOfMatrices(a), 10.0f * Smooth(0.5f)));
+    CHECK(AnimationSystem::IsBlending(rig.entity) && Near(RootXOfMatrices(rig.entity), 10.0f * Smooth(0.5f)));
     AnimationSystem::Update(rig.scene, 0.2f);
-    CHECK(!AnimationSystem::IsBlending(a) && Near(RootXOfMatrices(a), 10.0f));
+    CHECK(!AnimationSystem::IsBlending(rig.entity) && Near(RootXOfMatrices(rig.entity), 10.0f));
 
     // an explicit time beats blendTime; 0 is a cut
-    AnimationSystem::CrossFade(a, 2, 0.0f);
+    AnimationSystem::CrossFade(rig.entity, 2, 0.0f);
     AnimationSystem::Update(rig.scene, 0.0f);
-    CHECK(a.clip == 2 && !AnimationSystem::IsBlending(a) && Near(RootXOfMatrices(a), -10.0f));
-    AnimationSystem::CrossFade(a, 0, 1.0f);
+    CHECK(a.clip == 2 && !AnimationSystem::IsBlending(rig.entity) && Near(RootXOfMatrices(rig.entity), -10.0f));
+    AnimationSystem::CrossFade(rig.entity, 0, 1.0f);
     AnimationSystem::Update(rig.scene, 0.5f);
-    CHECK(AnimationSystem::IsBlending(a) && Near(RootXOfMatrices(a), -10.0f * 0.5f, 1e-2f));
+    CHECK(AnimationSystem::IsBlending(rig.entity) && Near(RootXOfMatrices(rig.entity), -10.0f * 0.5f, 1e-2f));
 }
 
 static void TheSystemIgnoresTheClipThatAlreadyPlays()
@@ -393,9 +394,9 @@ static void TheSystemIgnoresTheClipThatAlreadyPlays()
     AnimationSystem::Update(rig.scene, 0.0f);
     AnimationSystem::Update(rig.scene, 0.3f);
     const float time = a.time;
-    AnimationSystem::CrossFade(a, 0, 1.0f);                          // clip 0 is playing: gameplay may ask every frame
+    AnimationSystem::CrossFade(rig.entity, 0, 1.0f);                          // clip 0 is playing: gameplay may ask every frame
     AnimationSystem::Update(rig.scene, 0.1f);
-    CHECK(!AnimationSystem::IsBlending(a));
+    CHECK(!AnimationSystem::IsBlending(rig.entity));
     CHECK(Near(a.time, time + 0.1f));                                // and it did not restart
 }
 
@@ -405,35 +406,36 @@ static void TheInspectorsClipChangeUsesBlendTime()
     AnimatorComponent& a = *rig.a;
     a.blendTime = 0.5f;
     AnimationSystem::Update(rig.scene, 0.0f);
-    AnimationSystem::SetClip(a, 1);                                  // what the clip combo does
+    AnimationSystem::SetClip(rig.entity, 1);                                  // what the clip combo does
     AnimationSystem::Update(rig.scene, 0.0f);
-    CHECK(AnimationSystem::IsBlending(a));
+    CHECK(AnimationSystem::IsBlending(rig.entity));
 
     a.blendTime = 0.0f;
     AnimationSystem::Update(rig.scene, 5.0f);
-    AnimationSystem::SetClip(a, 2);
+    AnimationSystem::SetClip(rig.entity, 2);
     AnimationSystem::Update(rig.scene, 0.0f);
-    CHECK(!AnimationSystem::IsBlending(a) && Near(RootXOfMatrices(a), -10.0f));        // blendTime 0: a cut
+    CHECK(!AnimationSystem::IsBlending(rig.entity) && Near(RootXOfMatrices(rig.entity), -10.0f));        // blendTime 0: a cut
 
     // restarting the clip that plays is not a blend either
     a.blendTime = 0.5f;
-    AnimationSystem::SetClip(a, 2);
+    AnimationSystem::SetClip(rig.entity, 2);
     AnimationSystem::Update(rig.scene, 0.0f);
-    CHECK(!AnimationSystem::IsBlending(a));
+    CHECK(!AnimationSystem::IsBlending(rig.entity));
 }
 
 static void ACopyHasItsOwnController()
 {
     Rig rig;
     AnimationSystem::Update(rig.scene, 0.0f);
-    AnimationSystem::CrossFade(*rig.a, 1, 1.0f);
+    AnimationSystem::CrossFade(rig.entity, 1, 1.0f);
     AnimationSystem::Update(rig.scene, 0.1f);
-    CHECK(AnimationSystem::IsBlending(*rig.a));
+    CHECK(AnimationSystem::IsBlending(rig.entity));
 
-    AnimatorComponent copy = *rig.a;                                 // duplicating an entity
-    CHECK(!copy.runtime.controller);                                 // not shared, and not mid blend
+    Entity copy = rig.scene.CreateEntity("copy");
+    ComponentRegistry::CopyValue<AnimatorComponent>(rig.scene, rig.entity.Id(), rig.scene, copy.Id());       // duplicating an entity
+    CHECK(!copy.Runtime<AnimatorComponent>().controller);            // not shared, and not mid blend
     CHECK(!AnimationSystem::IsBlending(copy));
-    CHECK(copy.runtime.pendingFade < 0.0f);
+    CHECK(copy.Runtime<AnimatorComponent>().pendingFade < 0.0f);
 }
 
 int main()

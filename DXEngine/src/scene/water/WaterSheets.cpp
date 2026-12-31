@@ -75,7 +75,7 @@ namespace DXEngine
             const auto keep = [&](const Sheet& s) { if (s.x1 >= area.x0 && s.z1 >= area.z0 && s.x0 <= area.x1 && s.z0 <= area.z1) water->m_Sheets.push_back(s); };
             // (its stones too: nothing grows through them)
             if (const PlacedStones* stones = LooseStones::Of(scene.Registry(), id))
-                for (const auto& tile : stones->scatter.runtime.placed->patches[0].tiles)
+                for (const auto& tile : stones->now.placed->patches[0].tiles)
                     for (const std::vector<XMFLOAT4X4>& kind : tile->matrices)
                         for (const XMFLOAT4X4& m : kind)
                         {

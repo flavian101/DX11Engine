@@ -159,11 +159,11 @@ static void When()
     s = SoundComponent(); s.files = { File("short.wav", 0.5f) }; s.plays = SoundPlays::WhenAsked;
     w.Seconds(1);
     CHECK(w.Playing() == 0);
-    s.Ask(); w.Step();
+    e.Runtime<SoundComponent>().Ask(); w.Step();
     CHECK(w.Playing() == 1);
-    s.Ask(); s.Ask(); w.Step();
+    e.Runtime<SoundComponent>().Ask(); e.Runtime<SoundComponent>().Ask(); w.Step();
     CHECK(w.Playing() == 2);
-    for (int i = 0; i < 6; ++i) { s.Ask(); w.Step(); }
+    for (int i = 0; i < 6; ++i) { e.Runtime<SoundComponent>().Ask(); w.Step(); }
     w.Seconds(0.1f);
     CHECK(w.Playing() == 4);
     w.Seconds(1);
@@ -173,7 +173,7 @@ static void When()
     s.files = { File("a.wav", 0.05f), File("b.wav", 0.05f), File("c.wav", 0.05f) };
     for (const auto& f : s.files) w.engine.Library().Get(f);
     w.engine.Library().Finish();
-    for (int i = 0; i < 20; ++i) { s.Ask(); w.Step(); CHECK(w.Playing() == 1); w.Seconds(0.1f); }
+    for (int i = 0; i < 20; ++i) { e.Runtime<SoundComponent>().Ask(); w.Step(); CHECK(w.Playing() == 1); w.Seconds(0.1f); }
 
     // ---- in a Trigger: while somebody is there
     Entity there = w.At(5, 0, 0, "there");
@@ -181,23 +181,24 @@ static void When()
     s = SoundComponent(); s.files = { File("loop.wav", 1.0f) }; s.plays = SoundPlays::InTrigger; s.trigger = w.scene.GetUuid(there); s.repeats = true;
     w.Seconds(0.5f);
     CHECK(w.Playing() == 0);
-    there.Get<TriggerComponent>().runtime.inside = { e.Id() };
+    there.Runtime<TriggerComponent>().inside = { e.Id() };
     w.Seconds(2);
     CHECK(w.Playing() == 1);
-    there.Get<TriggerComponent>().runtime.inside.clear();
+    there.Runtime<TriggerComponent>().inside.clear();
     w.Seconds(0.2f);
     CHECK(w.Playing() == 0);
     s.once = true;
-    there.Get<TriggerComponent>().runtime.inside = { e.Id() }; w.Seconds(0.2f);
+    there.Runtime<TriggerComponent>().inside = { e.Id() }; w.Seconds(0.2f);
     CHECK(w.Playing() == 1);
-    there.Get<TriggerComponent>().runtime.inside.clear(); w.Seconds(0.2f);
-    there.Get<TriggerComponent>().runtime.inside = { e.Id() }; w.Seconds(0.2f);
+    there.Runtime<TriggerComponent>().inside.clear(); w.Seconds(0.2f);
+    there.Runtime<TriggerComponent>().inside = { e.Id() }; w.Seconds(0.2f);
     CHECK(w.Playing() == 0);
     // its own Trigger; a Trigger that is gone: never
     Entity own = w.Sound(File("loop.wav", 1.0f), 5, 0, 0);
     own.Get<SoundComponent>().plays = SoundPlays::InTrigger;
     own.Get<SoundComponent>().repeats = true;
-    own.Add<TriggerComponent>().runtime.inside = { e.Id() };
+    own.Add<TriggerComponent>();
+    own.Runtime<TriggerComponent>().inside = { e.Id() };
     w.Seconds(0.2f);
     CHECK(w.Playing() == 1);
     own.Get<SoundComponent>().trigger = Uuid{ 77 };
@@ -392,7 +393,7 @@ static void WallsAndGames()
     game.Start(w.scene);
     const auto go = [&](int n) { for (int i = 0; i < n; ++i) { w.Step(); CHECK(game.Update(w.scene, w.frame.game)); } };
     go(90);
-    CHECK(Near(behind.Get<SoundComponent>().runtime.behind, 1.0f, 0.02f) && open.Get<SoundComponent>().runtime.behind == 0.0f && deaf.Get<SoundComponent>().runtime.behind == 0.0f);
+    CHECK(Near(behind.Runtime<SoundComponent>().behind, 1.0f, 0.02f) && open.Runtime<SoundComponent>().behind == 0.0f && deaf.Runtime<SoundComponent>().behind == 0.0f);
     CHECK(Near(w.Loud(behind), 0.55f, 0.02f) && Near(w.Loud(deaf), 1.0f) && Near(w.Loud(open), 1.0f));
     wall.Get<TransformComponent>().position = { 50, 0, 0 };
     go(120);
@@ -424,12 +425,12 @@ static void WallsAndGames()
     GameScreen screen;
     ScreenInput input;
     screen.Update(w.scene, input, 0.1f, 0.1f, 1000, 600);
-    CHECK(button.Get<SoundComponent>().runtime.asked == 0);
+    CHECK(button.Runtime<SoundComponent>().asked == 0);
     input.keys = { 0x28 };                                                                   // down: the first of them is chosen
     screen.Update(w.scene, input, 0.1f, 0.1f, 1000, 600);
     input.keys = { 0x0D };
     screen.Update(w.scene, input, 0.1f, 0.1f, 1000, 600);
-    CHECK(button.Get<SoundComponent>().runtime.asked == 1);
+    CHECK(button.Runtime<SoundComponent>().asked == 1);
     w.frame.held = true;
     w.Step();
     CHECK(w.Loud(button) == 1.0f);

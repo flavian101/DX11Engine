@@ -26,7 +26,7 @@ namespace DXEngine
 
             uint32_t shown = laid.count;
             if (playing && t.lettersPerSecond > 0.0f)
-                shown = static_cast<uint32_t>(std::clamp(scene.Registry().get<ScreenRectComponent>(e.entity).runtime.time * t.lettersPerSecond, 0.0f, static_cast<float>(laid.count)));
+                shown = static_cast<uint32_t>(std::clamp(RuntimeOf<ScreenRectComponent>(scene.Registry(), e.entity).time * t.lettersPerSecond, 0.0f, static_cast<float>(laid.count)));
 
             ScreenDraw draw;
             draw.font = font;

@@ -11,12 +11,19 @@
 
 using namespace DXEngine;
 
+// What it keeps while the game runs is a struct of its own: never saved, never copied, and as new at every start.
+struct HoverRuntime
+{
+    float time = 0.0f;              // how long it has been at it
+};
+
 // An object that floats up and down where it is. Try it: Add Component > Hover, then Play.
 struct HoverComponent
 {
+    using Runtime = HoverRuntime;
+
     float height = 0.25f;           // metres, up and down from where it is
     float seconds = 2.0f;           // for once up, down and back
-    float time = 0.0f;              // how long it has been at it: not in RegisterGameCode, so it is not saved and not seen
 };
 
 class HoverSystem final : public IGameSystem
@@ -27,9 +34,10 @@ public:
         for (auto [entity, hover, transform] : scene.Registry().view<HoverComponent, TransformComponent>().each())
         {
             if (hover.seconds <= 0.0f) continue;
-            const float before = std::sin(hover.time * 6.2831853f / hover.seconds);
-            hover.time += deltaSeconds;
-            const float now = std::sin(hover.time * 6.2831853f / hover.seconds);
+            float& time = RuntimeOf<HoverComponent>(scene.Registry(), entity).time;
+            const float before = std::sin(time * 6.2831853f / hover.seconds);
+            time += deltaSeconds;
+            const float now = std::sin(time * 6.2831853f / hover.seconds);
             transform.position.y += (now - before) * hover.height;            // only the way of this frame: something else may move it too
         }
     }

@@ -80,12 +80,12 @@ namespace DXEngine
         using Kinds = std::array<std::shared_ptr<const FoliageModel>, LooseStones::kKinds>;
 
         // The kinds in one colour. Shared by all the water that has it.
-        std::shared_ptr<const Kinds> KindsOf(const StoneSettings& settings, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+        std::shared_ptr<const Kinds> KindsOf(const StoneSettings& settings, const std::shared_ptr<RHI::ITexture>& relief, const std::shared_ptr<RHI::IGraphicsDevice>& device)
         {
             static std::mutex lock;
             static std::map<LookKey, std::weak_ptr<const Kinds>> known;
             const std::lock_guard hold(lock);
-            const LookKey key{ device.get(), settings.stoneRelief.get(), settings.stoneColor.x, settings.stoneColor.y, settings.stoneColor.z, settings.stoneMoss };
+            const LookKey key{ device.get(), relief.get(), settings.stoneColor.x, settings.stoneColor.y, settings.stoneColor.z, settings.stoneMoss };
             std::erase_if(known, [](const auto& k) { return k.second.expired(); });
             if (const auto it = known.find(key); it != known.end())
                 if (std::shared_ptr<const Kinds> kinds = it->second.lock()) return kinds;
@@ -103,7 +103,7 @@ namespace DXEngine
                 look.cavity = 0.35f;                 // (its middle is at 0: what is under it counts as the ground, and is not to be black)
                 look.edgeWear = 0.25f;
                 look.cover = settings.stoneMoss;
-                const auto model = std::const_pointer_cast<FoliageModel>(ModelFrom(Rocks::MakeMesh(surface, look, shape, device, "Loose stone"), 2.0f, settings.stoneRelief));
+                const auto model = std::const_pointer_cast<FoliageModel>(ModelFrom(Rocks::MakeMesh(surface, look, shape, device, "Loose stone"), 2.0f, relief));
                 if (!model) return nullptr;
                 Grow(*model, surface);
                 (*kinds)[i] = model;
@@ -122,11 +122,11 @@ namespace DXEngine
         return *made[kind];
     }
 
-    std::shared_ptr<PlacedStones> LooseStones::Place(const std::vector<LooseStone>& stones, const StoneSettings& settings, Entity owner,
+    std::shared_ptr<PlacedStones> LooseStones::Place(const std::vector<LooseStone>& stones, const StoneSettings& settings, const std::shared_ptr<RHI::ITexture>& relief, Entity owner,
                                                      const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
         if (stones.empty()) return nullptr;
-        const std::shared_ptr<const Kinds> kinds = KindsOf(settings, device);
+        const std::shared_ptr<const Kinds> kinds = KindsOf(settings, relief, device);
         if (!kinds) return nullptr;
 
         auto placed = std::make_shared<PlacedStones>();
@@ -175,9 +175,9 @@ namespace DXEngine
 
         ScatterComponent& s = placed->scatter;
         s.items.push_back(std::move(item));
-        s.runtime.draws.push_back({ &result->patches[0], 0, static_cast<uint32_t>(entt::to_integral(owner.Id())), {} });
-        XMStoreFloat4x4(&s.runtime.draws[0].world, XMMatrixIdentity());
-        s.runtime.placed = std::move(result);
+        placed->now.draws.push_back({ &result->patches[0], 0, static_cast<uint32_t>(entt::to_integral(owner.Id())), {} });
+        XMStoreFloat4x4(&placed->now.draws[0].world, XMMatrixIdentity());
+        placed->now.placed = std::move(result);
         return placed;
     }
 
@@ -208,9 +208,6 @@ namespace DXEngine
 
     PlacedStones* LooseStones::Of(entt::registry& registry, entt::entity water)
     {
-        const StoneSettings* s = registry.try_get<RiverComponent>(water);
-        if (!s) s = registry.try_get<LakeComponent>(water);
-        if (!s) s = registry.try_get<SeaComponent>(water);
-        return s ? s->placed.get() : nullptr;
+        return RuntimeOf<WaterComponent>(std::as_const(registry), water).stones.get();
     }
 }

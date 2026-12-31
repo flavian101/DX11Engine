@@ -41,7 +41,7 @@ namespace DXEngine
                     {
                         MoverComponent& m = view.get<MoverComponent>(id);
                         TransformComponent& t = view.get<TransformComponent>(id);
-                        MoverRuntime& rt = m.runtime;
+                        MoverRuntime& rt = RuntimeOf<MoverComponent>(scene.Registry(), id);
                         if (!rt.started) { rt.started = true; rt.origin = t.position; rt.time = 0.0f; }
                         const float seconds = (std::max)(dt, 0.0f);
 
@@ -194,7 +194,7 @@ namespace DXEngine
             Entity camera = SpringArm::CameraOf(scene, arm);
             if (!own || !camera.IsValid() || !arm.Has<TransformComponent>()) return;
             dt = std::clamp(dt, 0.0f, GameClock::kLongestStep);
-            SpringArmRuntime& rt = own->runtime;
+            SpringArmRuntime& rt = arm.Runtime<SpringArmComponent>();
             rt.zoom = own->CanZoom() ? rt.zoom + (rt.wantedZoom - rt.zoom) * (1.0f - std::exp(-kZoomGlide * dt)) : 1.0f;
             SpringArmComponent zoomed = *own;                // (as long as it is now)
             zoomed.length *= rt.zoom;
@@ -254,7 +254,7 @@ namespace DXEngine
             TransformComponent* t = character.TryGet<TransformComponent>();
             if (!c || !t) return;
             dt = std::clamp(dt, 0.0f, GameClock::kLongestStep);       // a long hitch (loading, a breakpoint) must not throw the character through the ground
-            CharacterRuntime& rt = c->runtime;
+            CharacterRuntime& rt = character.Runtime<CharacterControllerComponent>();
             Entity eyes = LookPivot(scene, character);      // a camera (first person) or a spring arm holding one (third person)
 
             if (!rt.started)
@@ -283,7 +283,7 @@ namespace DXEngine
             rt.sinceLook = in.lookX != 0.0f || in.lookY != 0.0f ? 0.0f : rt.sinceLook + dt;
             if (SpringArmComponent* arm = eyes.IsValid() ? eyes.TryGet<SpringArmComponent>() : nullptr)
             {
-                if (arm->CanZoom()) arm->runtime.wantedZoom = std::clamp(arm->runtime.wantedZoom * std::pow(kZoomNotch, in.zoom), arm->nearest / arm->length, arm->farthest / arm->length);
+                if (arm->CanZoom()) eyes.Runtime<SpringArmComponent>().wantedZoom = std::clamp(eyes.Runtime<SpringArmComponent>().wantedZoom * std::pow(kZoomNotch, in.zoom), arm->nearest / arm->length, arm->farthest / arm->length);
                 // nobody looks round and it goes on: the camera comes behind it. The less, the more it comes towards the camera: that is no reason to swing round
                 const float speed = std::sqrt(rt.velocity.x * rt.velocity.x + rt.velocity.z * rt.velocity.z);
                 if (arm->followAfter > 0.0f && c->facing != CharacterFacing::Camera && rt.sinceLook > arm->followAfter && speed > 0.5f)

@@ -84,7 +84,7 @@ namespace DXEngine::TerrainSplatGpu
         return texture != nullptr;
     }
 
-    void Bind(const TerrainComponent& terrain, Material& material)
+    void Bind(const TerrainRuntime& terrain, Material& material)
     {
         const TextureSlot slots[2] = { TextureSlot::TerrainSplat0, TextureSlot::TerrainSplat1 };
         for (int i = 0; i < 2; ++i)

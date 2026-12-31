@@ -35,14 +35,15 @@ namespace DXEngine::TerrainEditing
         }
 
         // A duplicate shares its original's weight images: paint written into them would show on both, so this terrain lets go of them.
-        void DropSharedImages(Scene& scene, Entity self, TerrainComponent& terrain)
+        void DropSharedImages(Scene& scene, Entity self)
         {
-            for (auto [id, other] : scene.Registry().view<TerrainComponent>().each())
+            TerrainRuntime& images = self.Runtime<TerrainComponent>();
+            for (auto [id, other] : scene.Registry().view<TerrainRuntime>().each())
             {
-                if (id != self.Id() && other.splatTextures[0] && other.splatTextures[0] == terrain.splatTextures[0])
-                    terrain.splatTextures = {};
-                if (id != self.Id() && other.mixTexture && other.mixTexture == terrain.mixTexture)
-                    terrain.mixTexture = nullptr;        // (the biome mix's image likewise)
+                if (id != self.Id() && other.splatTextures[0] && other.splatTextures[0] == images.splatTextures[0])
+                    images.splatTextures = {};
+                if (id != self.Id() && other.mixTexture && other.mixTexture == images.mixTexture)
+                    images.mixTexture = nullptr;        // (the biome mix's image likewise)
             }
         }
 
@@ -104,6 +105,7 @@ namespace DXEngine::TerrainEditing
     {
         if (!MakeSculptable(scene, terrain)) return;
         m_Terrain = terrain.TryGet<TerrainComponent>();
+        m_Images = &terrain.Runtime<TerrainComponent>();
         const Heightfield& ground = *m_Terrain->heightfield;
         TransformSystem::Update(scene);
         const DirectX::XMFLOAT3 at = terrain.Get<TransformComponent>().WorldPosition();
@@ -111,7 +113,7 @@ namespace DXEngine::TerrainEditing
         m_Place = PlaceOf(terrain);
         m_FollowRules = TerrainLayers::AnyRule(m_Terrain->layers) && PaintFollowsRules(*m_Terrain);
         if (m_FollowRules) m_Over = std::make_shared<const GroundPainting::Over>(scene, terrain);
-        if (m_FollowRules) DropSharedImages(scene, terrain, *m_Terrain);
+        if (m_FollowRules) DropSharedImages(scene, terrain);
     }
 
     // The rules again, where the ground changed: only the tiles there, so it keeps up with the brush.
@@ -137,7 +139,7 @@ namespace DXEngine::TerrainEditing
             return;
         }
         m_Terrain->splat = std::move(next);
-        TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Terrain->splatTextures, &written);
+        TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Images->splatTextures, &written);
     }
 
     bool Stroke::Move(float x, float z, float dt)
@@ -239,8 +241,8 @@ namespace DXEngine::TerrainEditing
 
         if (!MakeSculptable(scene, entity)) return false;
         terrain->splat = std::move(splat);
-        DropSharedImages(scene, entity, *terrain);
-        TerrainSplatGpu::Upload(*terrain->splat, device, terrain->splatTextures);
+        DropSharedImages(scene, entity);
+        TerrainSplatGpu::Upload(*terrain->splat, device, entity.Runtime<TerrainComponent>().splatTextures);
 
         terrain->paintFromRules = true;
         TerrainSettings& s = terrain->settings;
@@ -270,10 +272,11 @@ namespace DXEngine::TerrainEditing
         const SampleRect rect = edit(*next);
         if (rect.empty()) return false;
         terrain.splat = std::move(next);
-        if (!painted) terrain.splatTextures = {};
-        DropSharedImages(scene, entity, terrain);
-        const bool images = terrain.splatTextures[0] && terrain.splatTextures[1];
-        TerrainSplatGpu::Upload(*terrain.splat, device, terrain.splatTextures, images ? &rect : nullptr);
+        TerrainRuntime& images = entity.Runtime<TerrainComponent>();
+        if (!painted) images.splatTextures = {};
+        DropSharedImages(scene, entity);
+        const bool there = images.splatTextures[0] && images.splatTextures[1];
+        TerrainSplatGpu::Upload(*terrain.splat, device, images.splatTextures, there ? &rect : nullptr);
         TerrainSettings& s = terrain.settings;
         TerrainDataStore& store = TerrainDataStore::Instance();
         s.revision = store.NextRevision(s.dataId);
@@ -312,9 +315,9 @@ namespace DXEngine::TerrainEditing
         }
 
         terrain->splat = std::move(next);
-        DropSharedImages(scene, entity, *terrain);
+        DropSharedImages(scene, entity);
         for (const SampleRect& rect : written)
-            TerrainSplatGpu::Upload(*terrain->splat, device, terrain->splatTextures, &rect);     // (images it has none of are made whole)
+            TerrainSplatGpu::Upload(*terrain->splat, device, entity.Runtime<TerrainComponent>().splatTextures, &rect);     // (images it has none of are made whole)
         return true;
     }
 
@@ -364,8 +367,8 @@ namespace DXEngine::TerrainEditing
                     if (out != w) next->Set(column, row, out);
                 }
             terrain->splat = std::move(next);
-            DropSharedImages(scene, entity, *terrain);
-            TerrainSplatGpu::Upload(*terrain->splat, device, terrain->splatTextures);
+            DropSharedImages(scene, entity);
+            TerrainSplatGpu::Upload(*terrain->splat, device, entity.Runtime<TerrainComponent>().splatTextures);
         }
 
         ScatterSurfaces::LayersMoved(scene, entity, was, newIndex);     // what is scattered on one of them keeps to it
@@ -654,6 +657,7 @@ namespace DXEngine::TerrainEditing
     {
         if (!MakeSculptable(scene, terrain)) return;
         m_Terrain = terrain.TryGet<TerrainComponent>();
+        m_Images = &terrain.Runtime<TerrainComponent>();
         const Heightfield& ground = *m_Terrain->heightfield;
 
         // its own Splatmap (a duplicate shares the original's until now; the tiles are shared with the store's copies, so the copy is cheap)
@@ -662,11 +666,11 @@ namespace DXEngine::TerrainEditing
         else
         {
             m_Terrain->splat = std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
-            m_Terrain->splatTextures = {};
+            m_Images->splatTextures = {};
         }
-        DropSharedImages(scene, terrain, *m_Terrain);
-        if (!m_Terrain->splatTextures[0] || !m_Terrain->splatTextures[1])
-            TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Terrain->splatTextures);       // (no device: no images, the weights still change)
+        DropSharedImages(scene, terrain);
+        if (!m_Images->splatTextures[0] || !m_Images->splatTextures[1])
+            TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Images->splatTextures);       // (no device: no images, the weights still change)
 
         m_Stroke = std::make_unique<TerrainPaint::Stroke>(layer, brush);
     }
@@ -676,7 +680,7 @@ namespace DXEngine::TerrainEditing
         if (!m_Terrain || !m_Stroke) return false;
         const SampleRect rect = m_Stroke->Move(*m_Terrain->splat, x, z, dt);
         if (rect.empty()) return false;
-        TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Terrain->splatTextures, &rect);   // only what the brush touched
+        TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Images->splatTextures, &rect);   // only what the brush touched
         m_Changed = true;
         return true;
     }
@@ -707,14 +711,14 @@ namespace DXEngine::TerrainEditing
             else
             {
                 terrain.mix = std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
-                terrain.mixTexture = nullptr;
+                entity.Runtime<TerrainComponent>().mixTexture = nullptr;
             }
-            DropSharedImages(scene, entity, terrain);
+            DropSharedImages(scene, entity);
             return *terrain.mix;
         }
 
         // The paint follows the rules where the mix changed (the rules of every biome, by share), when the paint is the rules'.
-        void PaintFollowsMix(TerrainComponent& terrain, const SampleRect& changed, const RulePlace& place, const GroundPainting::Over& over,
+        void PaintFollowsMix(TerrainComponent& terrain, TerrainRuntime& images, const SampleRect& changed, const RulePlace& place, const GroundPainting::Over& over,
                              const std::shared_ptr<RHI::IGraphicsDevice>& device)
         {
             if (changed.empty() || !terrain.paintFromRules || !terrain.heightfield) return;
@@ -730,7 +734,7 @@ namespace DXEngine::TerrainEditing
             next->SetRulesPlace(place);
             if (now ? next->SameAs(*now) : next->IsBlank()) return;
             terrain.splat = std::move(next);
-            TerrainSplatGpu::Upload(*terrain.splat, device, terrain.splatTextures, partly ? &written : nullptr);
+            TerrainSplatGpu::Upload(*terrain.splat, device, images.splatTextures, partly ? &written : nullptr);
         }
 
         // A neighbour seen from 'terrain': which of its edges they share and how far along it.
@@ -856,13 +860,13 @@ namespace DXEngine::TerrainEditing
         }
     }
 
-    bool CompactBlends(TerrainComponent& terrain)
+    bool CompactBlends(TerrainComponent& terrain, TerrainRuntime& images)
     {
         const size_t before = terrain.blends.size();
         if (!terrain.mix || terrain.blends.empty())
         {
             const bool had = terrain.mix && TerrainBlend::Blends(terrain.mix.get());
-            if (terrain.blends.empty() && terrain.mix) { terrain.mix = nullptr; terrain.mixTexture = nullptr; }
+            if (terrain.blends.empty() && terrain.mix) { terrain.mix = nullptr; images.mixTexture = nullptr; }
             return had;
         }
         // a set whose layers are the terrain's own adds nothing: its share goes to the own layers; then sets with no share go
@@ -891,7 +895,7 @@ namespace DXEngine::TerrainEditing
         {
             terrain.blends.clear();
             terrain.mix = nullptr;
-            terrain.mixTexture = nullptr;
+            images.mixTexture = nullptr;
             return true;
         }
         auto mix = std::make_shared<Splatmap>(*terrain.mix);
@@ -904,7 +908,7 @@ namespace DXEngine::TerrainEditing
                 if (out != w) mix->Set(column, row, out);
             }
         terrain.mix = std::move(mix);
-        terrain.mixTexture = nullptr;                // made again (its numbering changed)
+        images.mixTexture = nullptr;                // made again (its numbering changed)
         terrain.blends = std::move(kept);
         return true;
     }
@@ -950,9 +954,10 @@ namespace DXEngine::TerrainEditing
         for (Changed& c : changed)
         {
             TerrainComponent& t = c.entity.Get<TerrainComponent>();
-            CompactBlends(t);
-            if (t.mix) TerrainSplatGpu::UploadMix(*t.mix, device, t.mixTexture);
-            PaintFollowsMix(t, c.rect, PlaceOf(c.entity), GroundPainting::Over(scene, c.entity), device);
+            TerrainRuntime& images = c.entity.Runtime<TerrainComponent>();
+            CompactBlends(t, images);
+            if (t.mix) TerrainSplatGpu::UploadMix(*t.mix, device, images.mixTexture);
+            PaintFollowsMix(t, images, c.rect, PlaceOf(c.entity), GroundPainting::Over(scene, c.entity), device);
             TerrainSettings& s = t.settings;
             TerrainDataStore& store = TerrainDataStore::Instance();
             s.revision = store.NextRevision(s.dataId);
@@ -994,8 +999,9 @@ namespace DXEngine::TerrainEditing
         TerrainComponent* t = terrain.IsValid() ? terrain.TryGet<TerrainComponent>() : nullptr;
         if (!t || set >= TerrainBlend::kChannels || set > t->blends.size() || !MakeSculptable(scene, terrain)) return;
         m_Terrain = terrain.TryGet<TerrainComponent>();
+        m_Images = &terrain.Runtime<TerrainComponent>();
         WritableMix(scene, terrain, *m_Terrain);
-        if (!m_Terrain->mixTexture) TerrainSplatGpu::UploadMix(*m_Terrain->mix, m_Device, m_Terrain->mixTexture);
+        if (!m_Images->mixTexture) TerrainSplatGpu::UploadMix(*m_Terrain->mix, m_Device, m_Images->mixTexture);
         TransformSystem::Update(scene);
         m_Place = PlaceOf(terrain);
         m_Over = std::make_shared<const GroundPainting::Over>(scene, terrain);
@@ -1009,8 +1015,8 @@ namespace DXEngine::TerrainEditing
         if (!m_Terrain || !m_Stroke) return false;
         const SampleRect rect = m_Stroke->Move(*m_Terrain->mix, x, z, dt);
         if (rect.empty()) return false;
-        TerrainSplatGpu::UploadMix(*m_Terrain->mix, m_Device, m_Terrain->mixTexture, &rect);
-        PaintFollowsMix(*m_Terrain, rect, m_Place, *m_Over, m_Device);
+        TerrainSplatGpu::UploadMix(*m_Terrain->mix, m_Device, m_Images->mixTexture, &rect);
+        PaintFollowsMix(*m_Terrain, *m_Images, rect, m_Place, *m_Over, m_Device);
         m_Changed = true;
         return true;
     }
@@ -1018,8 +1024,8 @@ namespace DXEngine::TerrainEditing
     bool BlendStroke::Finish()
     {
         if (!m_Terrain || !m_Changed) { m_Terrain = nullptr; return false; }
-        if (CompactBlends(*m_Terrain) && m_Terrain->mix)
-            TerrainSplatGpu::UploadMix(*m_Terrain->mix, m_Device, m_Terrain->mixTexture);
+        if (CompactBlends(*m_Terrain, *m_Images) && m_Terrain->mix)
+            TerrainSplatGpu::UploadMix(*m_Terrain->mix, m_Device, m_Images->mixTexture);
         TerrainSettings& s = m_Terrain->settings;
         TerrainDataStore& store = TerrainDataStore::Instance();
         s.revision = store.NextRevision(s.dataId);

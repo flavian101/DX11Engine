@@ -16,6 +16,7 @@
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
+#include "scene/AnimationSystem.h"
 #include "scene/GameRuntime.h"
 #include "scene/SpringArm.h"
 #include "scene/animation/AnimationStates.h"
@@ -144,7 +145,7 @@ static void TestCharacterStandsOnTheGroundAndWalks()
     for (int i = 0; i < 200; ++i) GameSystems::StepCharacter(scene, physics, player, {}, 1.0f / 60.0f);
     // (it comes down fast, and what is left of that picture takes it a few cm down the slope: how many, is where in a picture it lands)
     const float landed = t.position.x;
-    CHECK(std::fabs(landed) < 0.05f && Near(t.position.y, stands + 0.1f * landed) && c.runtime.grounded && c.runtime.verticalSpeed == 0.0f);
+    CHECK(std::fabs(landed) < 0.05f && Near(t.position.y, stands + 0.1f * landed) && player.Runtime<CharacterControllerComponent>().grounded && player.Runtime<CharacterControllerComponent>().verticalSpeed == 0.0f);
 
     // walks forward (+Z, it faces +Z) for one second at walking speed, staying on the ground
     PlayerInput forward; forward.moveZ = 1.0f;
@@ -161,7 +162,7 @@ static void TestCharacterStandsOnTheGroundAndWalks()
     for (int i = 0; i < 30; ++i)
     {
         GameSystems::StepCharacter(scene, physics, player, left, 1.0f / 60.0f);
-        CHECK(c.runtime.grounded);
+        CHECK(player.Runtime<CharacterControllerComponent>().grounded);
     }
     CHECK(Near(t.position.y, 3.0f + 0.1f * t.position.x, 0.02f));
 
@@ -184,27 +185,27 @@ static void TestCharacterJumpsAndFalls()
     TransformComponent& t = player.Get<TransformComponent>();
     CharacterControllerComponent& c = player.Get<CharacterControllerComponent>();
     GameSystems::StepCharacter(scene, physics, player, {}, 1.0f / 60.0f);
-    CHECK(c.runtime.grounded);
+    CHECK(player.Runtime<CharacterControllerComponent>().grounded);
 
     PlayerInput jump; jump.jump = true;
     GameSystems::StepCharacter(scene, physics, player, jump, 1.0f / 60.0f);
-    CHECK(!c.runtime.grounded && t.position.y > 3.0f);
+    CHECK(!player.Runtime<CharacterControllerComponent>().grounded && t.position.y > 3.0f);
     float highest = t.position.y;
     int frames = 0;
-    for (; frames < 300 && !c.runtime.grounded; ++frames)
+    for (; frames < 300 && !player.Runtime<CharacterControllerComponent>().grounded; ++frames)
     {
         GameSystems::StepCharacter(scene, physics, player, jump, 1.0f / 60.0f);    // held: no second jump in the air
         highest = (std::max)(highest, t.position.y);
     }
     // v^2 / 2g = 25 / 36 = 0.69 m high; the flight lasts 2v/g = 0.56 s
-    CHECK(c.runtime.grounded && Near(t.position.y, 3.0f));
+    CHECK(player.Runtime<CharacterControllerComponent>().grounded && Near(t.position.y, 3.0f));
     CHECK(Near(highest - 3.0f, c.jumpSpeed * c.jumpSpeed / (2.0f * c.gravity), 0.005f));
     CHECK(frames > 25 && frames < 40);
 
     // off the edge of the terrain: the height it started at is the floor
     t.position = { 200.0f, 10.0f, 0.0f };
     for (int i = 0; i < 200; ++i) GameSystems::StepCharacter(scene, physics, player, {}, 1.0f / 60.0f);
-    CHECK(Near(t.position.y, 3.0f) && c.runtime.grounded);
+    CHECK(Near(t.position.y, 3.0f) && player.Runtime<CharacterControllerComponent>().grounded);
 
     // a long hitch is cut down: it does not fall through the ground
     t.position = { 0.0f, 3.5f, 0.0f };
@@ -242,7 +243,7 @@ static void TestCharacterLooksWithTheMouse()
     PlayerInput down; down.lookY = 10000.0f;
     GameSystems::StepCharacter(scene, physics, player, down, 1.0f / 60.0f);
     TransformSystem::Update(scene);
-    CHECK(Near(c.runtime.pitch, XMConvertToRadians(c.maxPitch)));
+    CHECK(Near(player.Runtime<CharacterControllerComponent>().pitch, XMConvertToRadians(c.maxPitch)));
     const XMFLOAT3 eyeForward = eyes.Get<TransformComponent>().WorldForward();
     CHECK(eyeForward.y < -0.99f);
     CHECK(Near(Forward(player.Get<TransformComponent>().rotation).y, 0.0f));
@@ -291,7 +292,7 @@ struct ThirdPerson
         const XMFLOAT3 f = SpringArm::CameraOf(scene, arm).Get<TransformComponent>().WorldForward();
         return XMConvertToDegrees(std::atan2(f.x, f.z));
     }
-    float Speed() { const XMFLOAT3 v = C().runtime.velocity; return std::sqrt(v.x * v.x + v.z * v.z); }
+    float Speed() { const XMFLOAT3 v = player.Runtime<CharacterControllerComponent>().velocity; return std::sqrt(v.x * v.x + v.z * v.z); }
 };
 
 static void TestCameraLooksRoundTheBody()
@@ -363,7 +364,7 @@ static void TestAHorseGoesInABend()
     for (int i = 0; i < 40; ++i)
     {
         t.Go(right, 1);
-        const XMFLOAT3 f = Forward(t.player.Get<TransformComponent>().rotation), v = c.runtime.velocity;
+        const XMFLOAT3 f = Forward(t.player.Get<TransformComponent>().rotation), v = t.player.Runtime<CharacterControllerComponent>().velocity;
         sideways = (std::max)(sideways, std::fabs(v.x * f.z - v.z * f.x));
         slowest = (std::min)(slowest, t.Speed());
     }
@@ -385,13 +386,13 @@ static void TestJumpGrace()
     ThirdPerson t;
     PlayerInput jump; jump.jump = true;
     t.Go(jump, 1);
-    CHECK(!t.C().runtime.grounded);
+    CHECK(!t.player.Runtime<CharacterControllerComponent>().grounded);
     int frames = 0;
-    while (!(t.C().runtime.verticalSpeed < 0.0f && t.player.Get<TransformComponent>().position.y < 0.2f) && ++frames < 200) t.Go({}, 1);
+    while (!(t.player.Runtime<CharacterControllerComponent>().verticalSpeed < 0.0f && t.player.Get<TransformComponent>().position.y < 0.2f) && ++frames < 200) t.Go({}, 1);
     t.Go(jump, 1);                                                               // in the air: no second jump
-    CHECK(t.C().runtime.verticalSpeed < 0.0f);
+    CHECK(t.player.Runtime<CharacterControllerComponent>().verticalSpeed < 0.0f);
     bool rose = false;
-    for (int i = 0; i < 6; ++i) { t.Go({}, 1); rose |= t.C().runtime.verticalSpeed > 1.0f; }
+    for (int i = 0; i < 6; ++i) { t.Go({}, 1); rose |= t.player.Runtime<CharacterControllerComponent>().verticalSpeed > 1.0f; }
     CHECK(rose);
     t.Go({}, 120);
 
@@ -409,7 +410,7 @@ static void TestJumpGrace()
         TransformSystem::Update(scene);
         ScenePhysics physics;
         physics.Begin(scene);
-        CharacterRuntime& rt = who.Get<CharacterControllerComponent>().runtime;
+        CharacterRuntime& rt = who.Runtime<CharacterControllerComponent>();
         PlayerInput walk; walk.moveZ = 1.0f;
         int walked = 0;
         do GameSystems::StepCharacter(scene, physics, who, walk, 1.0f / 60.0f); while ((rt.grounded || walked < 5) && ++walked < 200);
@@ -636,7 +637,7 @@ static void TestKeysDriveTheGame()
     GameRuntime game;
     GameSystems::RegisterBuiltIn(game, [&] { ++asked; return now; });
     CHECK(game.Start(scene));
-    const auto get = [](Entity e, const char* name) { return AnimationStates::Get(e.Get<AnimationStatesComponent>(), name); };
+    const auto get = [](Entity e, const char* name) { return AnimationStates::Get(e, name); };
     for (int i = 0; i < 10; ++i) game.Update(scene, dt);
     CHECK(asked == 10);                                                // once a frame: reading it takes the mouse's way and the presses out
     const XMFLOAT3 was = player.Get<TransformComponent>().position, stood = guard.Get<TransformComponent>().position;
@@ -657,7 +658,7 @@ static void TestKeysDriveTheGame()
     for (int i = 0; i < 30; ++i) game.Update(scene, dt);
     CHECK(Near(player.Get<TransformComponent>().position.z, there, 0.01f));            // and not with the one it was
     const XMFLOAT3 stands = guard.Get<TransformComponent>().position;
-    CHECK(Near(stands.x, stood.x, 0.01f) && Near(stands.z, stood.z, 0.01f) && guard.Get<CharacterControllerComponent>().runtime.grounded);
+    CHECK(Near(stands.x, stood.x, 0.01f) && Near(stands.z, stood.z, 0.01f) && guard.Runtime<CharacterControllerComponent>().grounded);
     game.Stop(scene);
 
     // who arrives somewhere: the player, not the first character there is
@@ -803,15 +804,15 @@ static void TestWhatACharacterTellsItsAnimation()
     ScenePhysics physics;
     physics.Begin(scene);
     const std::unique_ptr<IGameSystem> sources = GameSystems::MakeAnimationSourcesSystem();
-    AnimationStates::SetNumber(s, "mine", 5.0f);
+    AnimationStates::SetNumber(model, "mine", 5.0f);
     sources->OnStart(scene);
-    CHECK(AnimationStates::Get(s, "mine") == 0.0f);                      // the game begins with the start values, not with what was tried
-    AnimationStates::SetNumber(s, "mine", 5.0f);
+    CHECK(AnimationStates::Get(model, "mine") == 0.0f);                      // the game begins with the start values, not with what was tried
+    AnimationStates::SetNumber(model, "mine", 5.0f);
     const auto step = [&](const PlayerInput& input, int frames = 1)
     {
         for (int i = 0; i < frames; ++i) { GameSystems::StepCharacter(scene, physics, player, input, dt); sources->OnUpdate(scene, dt); }
     };
-    const auto get = [&](const char* name) { return AnimationStates::Get(s, name); };
+    const auto get = [&](const char* name) { return AnimationStates::Get(model, name); };
 
     step({}, 10);
     CHECK(Near(get("speed"), 0.0f, 0.01f) && get("ground") == 1.0f && get("air") == 0.0f && get("jumped") == 0.0f);
@@ -828,7 +829,7 @@ static void TestWhatACharacterTellsItsAnimation()
     PlayerInput jump; jump.jump = true;
     step(jump);
     CHECK(get("jumped") == 1.0f && get("ground") == 0.0f && get("up") > 3.0f && get("air") > 0.0f);
-    for (AnimationLive& v : s.runtime.values) if (v.name == "jumped") v.left = -1.0f;          // somebody took it
+    for (AnimationLive& v : model.Runtime<AnimationStatesComponent>().values) if (v.name == "jumped") v.left = -1.0f;          // somebody took it
     step({}, 10);
     CHECK(get("jumped") == 0.0f && Near(get("air"), 11.0f * dt, 1e-4f));                        // told once
     step({}, 60);
@@ -863,7 +864,7 @@ static void TestLiftsAndWallsAreNoWalking()
     CHECK(game.Start(scene));
     for (int i = 0; i < 60; ++i) CHECK(game.Update(scene, dt));
     CHECK(player.Get<TransformComponent>().position.x > 2.5f);                                      // it is carried
-    CHECK(AnimationStates::Get(s, "speed") < 0.05f && AnimationStates::Get(s, "ground") == 1.0f);   // standing still
+    CHECK(AnimationStates::Get(player, "speed") < 0.05f && AnimationStates::Get(player, "ground") == 1.0f);   // standing still
     game.Stop(scene);
 
     // against a wall the legs stop
@@ -879,7 +880,7 @@ static void TestLiftsAndWallsAreNoWalking()
     physics.Begin(room);
     PlayerInput forward; forward.moveZ = 1.0f;
     for (int i = 0; i < 90; ++i) GameSystems::StepCharacter(room, physics, walker, forward, dt);
-    const XMFLOAT3 v = walker.Get<CharacterControllerComponent>().runtime.velocity;
+    const XMFLOAT3 v = walker.Runtime<CharacterControllerComponent>().velocity;
     CHECK(std::sqrt(v.x * v.x + v.z * v.z) < 0.1f);
 }
 
@@ -908,20 +909,20 @@ static void TestValuesWithoutACharacter()
     GameSystems::RegisterBuiltIn(game);
     CHECK(game.Start(scene));
     for (int i = 0; i < 30; ++i) game.Update(scene, dt);
-    CHECK(Near(AnimationStates::Get(s, "speed"), 2.0f, 0.01f) && Near(AnimationStates::Get(s, "forward"), 2.0f, 0.01f) && AnimationStates::Get(s, "ground") == 1.0f);
-    CHECK(AnimationStates::Get(s, "somebody") == 0.0f && AnimationStates::Get(s, "came") == 0.0f);
+    CHECK(Near(AnimationStates::Get(cart, "speed"), 2.0f, 0.01f) && Near(AnimationStates::Get(cart, "forward"), 2.0f, 0.01f) && AnimationStates::Get(cart, "ground") == 1.0f);
+    CHECK(AnimationStates::Get(cart, "somebody") == 0.0f && AnimationStates::Get(cart, "came") == 0.0f);
     guest.Get<TransformComponent>().position = { 0, 0, 50 };
     game.Update(scene, dt); game.Update(scene, dt);
-    CHECK(AnimationStates::Get(s, "somebody") == 1.0f && AnimationStates::Get(s, "came") == 1.0f);
+    CHECK(AnimationStates::Get(cart, "somebody") == 1.0f && AnimationStates::Get(cart, "came") == 1.0f);
     // put somewhere else: that is no running
     cart.Remove<MoverComponent>();
     game.Update(scene, dt); game.Update(scene, dt);
     cart.Get<TransformComponent>().position = { 500.0f, 0.0f, 0.0f };
     game.Update(scene, dt);
-    CHECK(AnimationStates::Get(s, "speed") == 0.0f);
+    CHECK(AnimationStates::Get(cart, "speed") == 0.0f);
     // the Trigger is gone, and so is the cart: nothing breaks
     scene.DestroyEntity(area);
-    CHECK(game.Update(scene, dt) && AnimationStates::Get(s, "somebody") == 0.0f);
+    CHECK(game.Update(scene, dt) && AnimationStates::Get(cart, "somebody") == 0.0f);
     scene.DestroyEntity(cart);
     CHECK(game.Update(scene, dt));
     game.Stop(scene);

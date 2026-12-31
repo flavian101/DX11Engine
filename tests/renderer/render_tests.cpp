@@ -243,11 +243,11 @@ static void TestSkinnedBonesAreOptionalAndSafe()
     CHECK(r.q.opaque.size() == 3);
     for (auto& i : r.q.opaque) CHECK(!i.IsSkinned());                     // no bones published yet = static
 
-    animator.boneMatrices.assign(4, TransformComponent::Identity());
+    rig.Runtime<AnimatorComponent>().boneMatrices.assign(4, TransformComponent::Identity());
     r = Run(scene, MakeCamera({ 0, 0, -10 }, { 0, 0, 0 }));
     int skinned = 0;
     for (auto& i : r.q.opaque)
-        if (i.IsSkinned()) { ++skinned; CHECK(i.boneMatrices == &animator.boneMatrices); }
+        if (i.IsSkinned()) { ++skinned; CHECK(i.boneMatrices == &rig.Runtime<AnimatorComponent>().boneMatrices); }
     CHECK(skinned == 1);                                                  // only the skinned mesh that has an Animator above it
 }
 
@@ -263,7 +263,7 @@ static void TestSkinnedMeshDrawsInTheAnimatorsSpace()
     Entity rig = scene.CreateEntity("rig");
     rig.Get<TransformComponent>().position = { 5, 0, 0 };
     auto& animator = rig.Add<AnimatorComponent>();
-    animator.boneMatrices.assign(4, TransformComponent::Identity());
+    rig.Runtime<AnimatorComponent>().boneMatrices.assign(4, TransformComponent::Identity());
     Entity body = AddMesh(scene, "skinned", { 0, 2, 0 }, MakeCube(), material, rig);   // its own offset must NOT matter
     body.Add<SkinnedMeshComponent>();
     Entity loose = AddMesh(scene, "no_animator", { 0, 0, 3 }, MakeCube(), material);
@@ -436,7 +436,8 @@ static void TestTransparentAndSkinnedAreNeverMerged()
     {
         Entity rig = rigs.CreateEntity("rig");
         rig.Get<TransformComponent>().position = { float(i) * 3.0f, 0, 0 };
-        rig.Add<AnimatorComponent>().boneMatrices.assign(4, TransformComponent::Identity());
+        rig.Add<AnimatorComponent>();
+        rig.Runtime<AnimatorComponent>().boneMatrices.assign(4, TransformComponent::Identity());
         Entity skinnedEntity = AddMesh(rigs, "body", { 0, 0, 0 }, body, material, rig);   // the SAME mesh + material twice
         skinnedEntity.Add<SkinnedMeshComponent>();
     }
@@ -819,8 +820,9 @@ struct WeightImage : RHI::ITexture
     void* GetNativeHandle() const override { return nullptr; }
 };
 
-static void GroundOnTheGpu(TerrainComponent& t)
+static void GroundOnTheGpu(Entity ground)
 {
+    const TerrainComponent& t = ground.Get<TerrainComponent>();
     auto g = std::make_shared<TerrainGpuGround>();
     g->heights = std::make_shared<WeightImage>();                  // (a stand-in: no GPU here)
     g->patch = TerrainGpu::MakePatch(nullptr);
@@ -828,7 +830,7 @@ static void GroundOnTheGpu(TerrainComponent& t)
     g->source = t.heightfield.get();
     g->version = t.heightfield->Version();
     g->tree.Build(*t.heightfield);
-    t.gpu = std::move(g);
+    ground.Runtime<TerrainComponent>().gpu = std::move(g);
 }
 
 static void TestTerrainIsDrawnAsPatches()
@@ -840,7 +842,7 @@ static void TestTerrainIsDrawnAsPatches()
     Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, grass);
     TerrainComponent& t = ground.Get<TerrainComponent>();
     CHECK(!Run(scene, MakeCamera({ -140, 20, -64 }, { -100, 0, -64 })).q.opaque.size());   // no ground on the GPU yet: nothing to draw
-    GroundOnTheGpu(t);
+    GroundOnTheGpu(ground);
 
     // above the whole ground looking down: one draw, every node of the selection an instance
     ExtractionCamera down;
@@ -853,8 +855,8 @@ static void TestTerrainIsDrawnAsPatches()
     if (all.q.opaque.size() == 1)
     {
         const DrawItem& d = all.q.opaque[0];
-        CHECK(d.terrainPatch && d.mesh == t.gpu->patch && d.material == grass && d.instanceCount == all.stats.terrainPatches);
-        CHECK(d.terrainPatch->heights == t.gpu->heights.get() && d.terrainPatch->holes == nullptr);
+        CHECK(d.terrainPatch && d.mesh == ground.Runtime<TerrainComponent>().gpu->patch && d.material == grass && d.instanceCount == all.stats.terrainPatches);
+        CHECK(d.terrainPatch->heights == ground.Runtime<TerrainComponent>().gpu->heights.get() && d.terrainPatch->holes == nullptr);
         CHECK(d.instanceCount >= 1 && d.firstInstance + d.instanceCount <= all.q.instances.size());
     }
 
@@ -875,7 +877,7 @@ static void TestTerrainIsDrawnAsPatches()
     const SceneExtraction shadows;                                               // (kept: a caster points at its TerrainPatchDraw too)
     shadows.ExtractShadowCasters(scene, casters, bounds, &low);
     CHECK(!casters.empty() && casters.size() >= side.stats.terrainPatches && bounds.size() == casters.size());
-    for (const ShadowCaster& c : casters) CHECK(c.terrainPatch && c.mesh == t.gpu->patch.get() && c.CutoutMaterial() == nullptr);
+    for (const ShadowCaster& c : casters) CHECK(c.terrainPatch && c.mesh == ground.Runtime<TerrainComponent>().gpu->patch.get() && c.CutoutMaterial() == nullptr);
     ground.Get<MeshRendererComponent>().castsShadows = false;
     SceneExtraction().ExtractShadowCasters(scene, casters, bounds, &low);
     CHECK(casters.empty());
@@ -917,12 +919,12 @@ static void TestTerrainPaintReachesItsMaterial()
     Run(scene, down);
     CHECK(layers->GetTexture(TextureSlot::TerrainSplat0) == nullptr && layers->GetTextureMask() == 0);      // nothing painted: nothing bound
 
-    t.splatTextures = { std::make_shared<WeightImage>(), std::make_shared<WeightImage>() };
+    ground.Runtime<TerrainComponent>().splatTextures = { std::make_shared<WeightImage>(), std::make_shared<WeightImage>() };
     Run(scene, down);
-    CHECK(layers->GetTexture(TextureSlot::TerrainSplat0) == t.splatTextures[0] && layers->GetTexture(TextureSlot::TerrainSplat1) == t.splatTextures[1]);
+    CHECK(layers->GetTexture(TextureSlot::TerrainSplat0) == ground.Runtime<TerrainComponent>().splatTextures[0] && layers->GetTexture(TextureSlot::TerrainSplat1) == ground.Runtime<TerrainComponent>().splatTextures[1]);
     CHECK(MaterialSlots::Has(layers->GetTextureMask(), TextureSlot::TerrainSplat0) && MaterialSlots::Has(layers->GetTextureMask(), TextureSlot::TerrainSplat1));
 
-    t.splatTextures = {};                                                       // undone back to before the first stroke: taken away again
+    ground.Runtime<TerrainComponent>().splatTextures = {};                                                       // undone back to before the first stroke: taken away again
     Run(scene, down);
     CHECK(layers->GetTextureMask() == 0);
 
@@ -930,7 +932,7 @@ static void TestTerrainPaintReachesItsMaterial()
     Scene other;
     auto lit = MakeMaterial("lit");
     Entity plain = SceneFactory::CreateTerrain(other, nullptr, "plain", s, lit);
-    plain.Get<TerrainComponent>().splatTextures = { std::make_shared<WeightImage>(), std::make_shared<WeightImage>() };
+    plain.Runtime<TerrainComponent>().splatTextures = { std::make_shared<WeightImage>(), std::make_shared<WeightImage>() };
     Run(other, down);
     CHECK(lit->GetTextureMask() == 0);
 }

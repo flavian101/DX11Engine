@@ -251,7 +251,7 @@ namespace
             TransformSystem::Update(s.scene);
             std::shared_ptr<const FoliageModels> shapes;
             ScatterSystem::Finish(s.scene, shapes, renderer.GetDevice());
-            std::printf("  %s: %zu scattered at %.2f\n", how, scatter.Get<ScatterComponent>().Count(), item.minScale);
+            std::printf("  %s: %zu scattered at %.2f\n", how, scatter.Runtime<ScatterComponent>().Count(), item.minScale);
             s.camera->SetPosition({ all.Center.x, all.Center.y + radius * 1.3f, all.Center.z + radius * 1.6f });
             s.camera->SetRotation({ -0.70f, 0.0f, 0.0f });
             s.Draw();

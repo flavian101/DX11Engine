@@ -124,8 +124,11 @@ namespace DXEngine::ScatterSelection
 
         // Everything that stands now, given to 'take' one by one: the rules' own from the last result, the others from the component itself.
         // 'which' (may be null): only those.
-        void Visit(Scene& scene, const ScatterComponent& s, std::span<const uint32_t> items, const Ball* ball, const Set* which, const std::function<void(const Found&)>& take)
+        void Visit(Entity scatter, std::span<const uint32_t> items, const Ball* ball, const Set* which, const std::function<void(const Found&)>& take)
         {
+            Scene& scene = *scatter.GetScene();
+            const ScatterComponent& s = scatter.Get<ScatterComponent>();
+            const ScatterRuntime& run = scatter.Runtime<ScatterComponent>();
             Surfaces surfaces(scene);
             // the places edits took over
             std::unordered_map<ScatterThing, const ScatterEdit*, Hash, Same> edited;
@@ -181,8 +184,8 @@ namespace DXEngine::ScatterSelection
                 }
             }
 
-            if (!s.runtime.placed) return;
-            for (const ScatterPatch& patch : s.runtime.placed->patches)
+            if (!run.placed) return;
+            for (const ScatterPatch& patch : run.placed->patches)
             {
                 const ScatterItem* item = Wanted(items, patch.item) && patch.spots ? ItemOf(s, patch.item) : nullptr;
                 const Surface* on = item && item->enabled ? surfaces.Of(patch.surface) : nullptr;
@@ -287,26 +290,26 @@ namespace DXEngine::ScatterSelection
     }
 
     // ---------------------------------------------------------------- which
-    std::vector<Where> All(Scene& scene, const ScatterComponent& s, std::span<const uint32_t> items)
+    std::vector<Where> All(Entity scatter, std::span<const uint32_t> items)
     {
         std::vector<Where> out;
-        Visit(scene, s, items, nullptr, nullptr, [&](const Found& f) { out.push_back(f.where); });
+        Visit(scatter, items, nullptr, nullptr, [&](const Found& f) { out.push_back(f.where); });
         return out;
     }
 
-    std::vector<Where> Within(Scene& scene, const ScatterComponent& s, std::span<const uint32_t> items, const XMFLOAT3& point, float radius, bool onTerrain)
+    std::vector<Where> Within(Entity scatter, std::span<const uint32_t> items, const XMFLOAT3& point, float radius, bool onTerrain)
     {
         std::vector<Where> out;
         const Ball ball{ point, radius, onTerrain };
-        Visit(scene, s, items, &ball, nullptr, [&](const Found& f) { out.push_back(f.where); });
+        Visit(scatter, items, &ball, nullptr, [&](const Found& f) { out.push_back(f.where); });
         return out;
     }
 
-    std::vector<Where> Of(Scene& scene, const ScatterComponent& s, const Set& which)
+    std::vector<Where> Of(Entity scatter, const Set& which)
     {
         std::vector<Where> out;
         if (which.empty()) return out;
-        Visit(scene, s, ItemsOf(which), nullptr, &which, [&](const Found& f) { out.push_back(f.where); });
+        Visit(scatter, ItemsOf(which), nullptr, &which, [&](const Found& f) { out.push_back(f.where); });
         return out;
     }
 
@@ -319,12 +322,14 @@ namespace DXEngine::ScatterSelection
     }
 
     // ---------------------------------------------------------------- changing them
-    Result Take(Scene& scene, ScatterComponent& s, const Set& which)
+    Result Take(Entity scatter, const Set& which)
     {
+        Scene& scene = *scatter.GetScene();
+        ScatterComponent& s = scatter.Get<ScatterComponent>();
         Result r;
         if (which.empty()) return r;
         std::vector<Found> found;
-        Visit(scene, s, ItemsOf(which), nullptr, &which, [&](const Found& f) { found.push_back(f); });
+        Visit(scatter, ItemsOf(which), nullptr, &which, [&](const Found& f) { found.push_back(f); });
         for (Found& f : found)
         {
             ScatterThing& t = f.where.thing;
@@ -349,9 +354,11 @@ namespace DXEngine::ScatterSelection
         return r;
     }
 
-    Result Move(Scene& scene, ScatterComponent& s, const Set& which, const XMFLOAT3& by, const Settle& settle)
+    Result Move(Entity scatter, const Set& which, const XMFLOAT3& by, const Settle& settle)
     {
-        Result r = Take(scene, s, which);
+        Scene& scene = *scatter.GetScene();
+        ScatterComponent& s = scatter.Get<ScatterComponent>();
+        Result r = Take(scatter, which);
         r.changed = 0;
         Surfaces surfaces(scene);
         const auto within = [](const Heightfield& g, float x, float z) { return std::fabs(x) <= g.Width() * 0.5f && std::fabs(z) <= g.Depth() * 0.5f; };
@@ -461,28 +468,32 @@ namespace DXEngine::ScatterSelection
         return r;
     }
 
-    Result Turn(Scene& scene, ScatterComponent& s, const Set& which, float radians)
+    Result Turn(Entity scatter, const Set& which, float radians)
     {
-        Result r = Take(scene, s, which);
+        ScatterComponent& s = scatter.Get<ScatterComponent>();
+        Result r = Take(scatter, which);
         r.changed = 0;
         Each(s, r.now, [&](ScatterPlant& p, const ScatterPlanted&) { p.yaw = std::remainder(p.yaw + radians, XM_2PI); return true; },
              [&](ScatterEdit& e) { e.turn = Turned(e.turn, radians); return true; }, r);
         return r;
     }
 
-    Result TurnAnyhow(Scene& scene, ScatterComponent& s, const Set& which, uint32_t seed)
+    Result TurnAnyhow(Entity scatter, const Set& which, uint32_t seed)
     {
-        Result r = Take(scene, s, which);
+        ScatterComponent& s = scatter.Get<ScatterComponent>();
+        Result r = Take(scatter, which);
         r.changed = 0;
         Each(s, r.now, [&](ScatterPlant& p, const ScatterPlanted&) { p.yaw = Roll(ScatterPlanted::IdOf(p.number), kTurn, seed) * XM_2PI; return true; },
              [&](ScatterEdit& e) { e.turn = TurnedTo(e.turn, Roll(e.id, kTurn, seed) * XM_2PI); return true; }, r);
         return r;
     }
 
-    Result Resize(Scene& scene, ScatterComponent& s, const Set& which, float factor)
+    Result Resize(Entity scatter, const Set& which, float factor)
     {
+        Scene& scene = *scatter.GetScene();
+        ScatterComponent& s = scatter.Get<ScatterComponent>();
         if (!(factor > 0.0f)) return { which, 0, 0 };
-        Result r = Take(scene, s, which);
+        Result r = Take(scatter, which);
         r.changed = 0;
         Surfaces surfaces(scene);
         Each(s, r.now, [&](ScatterPlant& p, const ScatterPlanted&) { p.scale = std::clamp(p.scale * factor, 0.001f, 1000.0f); return true; },
@@ -498,9 +509,10 @@ namespace DXEngine::ScatterSelection
         return r;
     }
 
-    Result Remove(Scene& scene, ScatterComponent& s, const Set& which)
+    Result Remove(Entity scatter, const Set& which)
     {
-        Result r = Take(scene, s, which);
+        ScatterComponent& s = scatter.Get<ScatterComponent>();
+        Result r = Take(scatter, which);
         r.changed = 0;
         const Set taken = std::move(r.now);
         r.now.clear();
@@ -520,11 +532,14 @@ namespace DXEngine::ScatterSelection
         return r;
     }
 
-    Result Reapply(Scene& scene, ScatterComponent& s, const Set& which, const Again& what, uint32_t seed)
+    Result Reapply(Entity scatter, const Set& which, const Again& what, uint32_t seed)
     {
+        Scene& scene = *scatter.GetScene();
+        ScatterComponent& s = scatter.Get<ScatterComponent>();
+        const ScatterRuntime& run = scatter.Runtime<ScatterComponent>();
         Result r;
         Surfaces surfaces(scene);
-        const std::vector<Where> there = Of(scene, s, which);
+        const std::vector<Where> there = Of(scatter, which);
         r.now = SetOf(there);
         if (what.ground)
         {
@@ -535,7 +550,7 @@ namespace DXEngine::ScatterSelection
             {
                 if (w.thing.edit == 0 && !ScatterPlanted::IsId(w.thing.id)) continue;            // (it stands where they put it)
                 const auto [judge, made] = judges.try_emplace({ w.thing.item, w.on });
-                if (made) judge->second = ScatterGenerator::Judge(s.runtime.placed, w.thing.item, w.on);
+                if (made) judge->second = ScatterGenerator::Judge(run.placed, w.thing.item, w.on);
                 const Surface* on = surfaces.Of(w.on);
                 if (!judge->second || !on) continue;
                 const XMMATRIX back = XMMatrixInverse(nullptr, XMLoadFloat4x4(&on->rigid));
@@ -550,7 +565,7 @@ namespace DXEngine::ScatterSelection
                 // (always the same for the same thing: doing it again takes no more of them)
                 if (Roll(w.thing.id, kStays, 0) >= judge->second(at, normal)) gone.insert(w.thing);
             }
-            const Result removed = Remove(scene, s, gone);
+            const Result removed = Remove(scatter, gone);
             r.changed += removed.changed;
             for (const ScatterThing& t : gone) r.now.erase(t);
         }
@@ -584,8 +599,10 @@ namespace DXEngine::ScatterSelection
         return r;
     }
 
-    Result Replace(Scene& scene, ScatterComponent& s, const Set& which, uint32_t to, uint32_t seed)
+    Result Replace(Entity scatter, const Set& which, uint32_t to, uint32_t seed)
     {
+        Scene& scene = *scatter.GetScene();
+        ScatterComponent& s = scatter.Get<ScatterComponent>();
         Result r;
         const ScatterItem* item = ItemOf(s, to);
         if (!item) return { which, 0, 0 };
@@ -602,7 +619,7 @@ namespace DXEngine::ScatterSelection
                         if (const ScatterThing t{ p.surface, p.item, ScatterPlanted::IdOf(one.number), 0 }; which.contains(t)) kept.emplace(t, one);
         std::map<Uuid, size_t> room;                     // for planted ones, by terrain
         size_t edits = s.edits.size();
-        for (const Where& w : Of(scene, s, which))
+        for (const Where& w : Of(scatter, which))
         {
             const Surface* on = surfaces.Of(w.on);
             if (w.thing.item == to || !on) { r.now.insert(w.thing); continue; }
@@ -635,7 +652,7 @@ namespace DXEngine::ScatterSelection
             gone.insert(w.thing);
         }
         r.changed = gone.size();
-        Remove(scene, s, gone);
+        Remove(scatter, gone);
         for (const auto& [surface, plant] : plants)
             if (const uint32_t number = s.PlantedOf(to, surface, true)->Add(plant)) r.now.insert({ surface, to, ScatterPlanted::IdOf(number), 0 });
         for (ScatterEdit& e : added)

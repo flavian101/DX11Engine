@@ -75,7 +75,7 @@ static Entity Animated(Scene& scene, const std::vector<std::shared_ptr<Animation
     return e;
 }
 static AnimationEvent At(const char* clip, float at, const char* name) { AnimationEvent e; e.clip = clip; e.at = at; e.name = name; return e; }
-static XMFLOAT3 BoneAt(Entity e, int bone) { const XMFLOAT4X4& m = e.Get<AnimatorComponent>().boneMatrices.at(bone); return { m._14, m._24, m._34 }; }
+static XMFLOAT3 BoneAt(Entity e, int bone) { const XMFLOAT4X4& m = e.Runtime<AnimatorComponent>().boneMatrices.at(bone); return { m._14, m._24, m._34 }; }
 
 // ------------------------------------------------------------------ what a step passes
 static void OncePerPass()
@@ -96,7 +96,7 @@ static void OncePerPass()
                 const float dt = step(random);
                 played += dt * std::fabs(speed);
                 AnimationSystem::Update(scene, dt);
-                happened += AnimationEvents::Happened(e.Get<AnimationEventsComponent>(), "Step");
+                happened += AnimationEvents::Happened(e.Runtime<AnimationEventsComponent>(), "Step");
             }
             CHECK(std::abs(happened - static_cast<int>(played / 0.7)) <= 1);          // (one more or less for where it stands now)
         }
@@ -107,7 +107,7 @@ static void OncePerPass()
         Entity e = Animated(scene, { Still("walk", 1.0f) });
         e.Add<AnimationEventsComponent>().events = { At("walk", at, "Step") };
         int happened = 0;
-        for (int i = 0; i < 40; ++i) { AnimationSystem::Update(scene, 0.25f); happened += AnimationEvents::Happened(e.Get<AnimationEventsComponent>(), "Step"); }
+        for (int i = 0; i < 40; ++i) { AnimationSystem::Update(scene, 0.25f); happened += AnimationEvents::Happened(e.Runtime<AnimationEventsComponent>(), "Step"); }
         CHECK(happened == (at == 0.0f ? 11 : 10));               // (at its start: also when it began)
     }
     // over the end, in order; a step of several rounds; nothing happens while nothing moves
@@ -116,15 +116,15 @@ static void OncePerPass()
     AnimationEventsComponent& events = e.Add<AnimationEventsComponent>();
     events.events = { At("walk", 0.1f, "B"), At("walk", 0.9f, "A"), At("other", 0.5f, "C") };
     AnimationSystem::Update(scene, 0.8f);
-    CHECK(events.runtime.happened.size() == 1 && events.runtime.happened[0].name == "B" && events.runtime.happened[0].event == 0);
+    CHECK(e.Runtime<AnimationEventsComponent>().happened.size() == 1 && e.Runtime<AnimationEventsComponent>().happened[0].name == "B" && e.Runtime<AnimationEventsComponent>().happened[0].event == 0);
     AnimationSystem::Update(scene, 0.4f);
-    CHECK(events.runtime.happened.size() == 2 && events.runtime.happened[0].name == "A" && events.runtime.happened[1].name == "B");
+    CHECK(e.Runtime<AnimationEventsComponent>().happened.size() == 2 && e.Runtime<AnimationEventsComponent>().happened[0].name == "A" && e.Runtime<AnimationEventsComponent>().happened[1].name == "B");
     AnimationSystem::Update(scene, 0.0f);
-    CHECK(events.runtime.happened.empty());
+    CHECK(e.Runtime<AnimationEventsComponent>().happened.empty());
     AnimationSystem::Update(scene, 3.0f);
-    CHECK(AnimationEvents::Happened(events, "A") == 3 && AnimationEvents::Happened(events, "B") == 3 && AnimationEvents::Happened(events, "C") == 0);
+    CHECK(AnimationEvents::Happened(e.Runtime<AnimationEventsComponent>(), "A") == 3 && AnimationEvents::Happened(e.Runtime<AnimationEventsComponent>(), "B") == 3 && AnimationEvents::Happened(e.Runtime<AnimationEventsComponent>(), "C") == 0);
     AnimationSystem::Update(scene, 5000.0f);
-    CHECK(events.runtime.happened.size() <= 10);                 // (asleep for an hour and a half: not every footstep of it)
+    CHECK(e.Runtime<AnimationEventsComponent>().happened.size() <= 10);                 // (asleep for an hour and a half: not every footstep of it)
 }
 
 static void WithoutStates()
@@ -137,22 +137,22 @@ static void WithoutStates()
     const auto run = [&](float seconds, float step = 0.1f)
     {
         std::string all;
-        for (float t = 0.0f; t < seconds - 1e-4f; t += step) { AnimationSystem::Update(scene, step); for (const auto& h : events.runtime.happened) all += h.name + " "; }
+        for (float t = 0.0f; t < seconds - 1e-4f; t += step) { AnimationSystem::Update(scene, step); for (const auto& h : e.Runtime<AnimationEventsComponent>().happened) all += h.name + " "; }
         return all;
     };
     a.mode = PlaybackMode::Once;
     CHECK(run(3.0f) == "A End ");
-    a.mode = PlaybackMode::PingPong; AnimationSystem::SetClip(a, 0); a.playing = true;
+    a.mode = PlaybackMode::PingPong; AnimationSystem::SetClip(e, 0); a.playing = true;
     CHECK(run(2.05f, 0.05f) == "A End A ");
     // dragged over it: that was not played
-    a.mode = PlaybackMode::Loop; AnimationSystem::SetClip(a, 0);
+    a.mode = PlaybackMode::Loop; AnimationSystem::SetClip(e, 0);
     run(0.1f);
     a.time = 0.8f;
     CHECK(run(0.1f).empty());
     // a blend: what is left is not heard any more, what comes is from its start
-    AnimationSystem::SetClip(a, 0);
+    AnimationSystem::SetClip(e, 0);
     run(0.3f);
-    AnimationSystem::CrossFade(a, 1, 0.5f);
+    AnimationSystem::CrossFade(e, 1, 0.5f);
     CHECK(run(0.6f, 0.05f) == "Start B ");
     // paused
     AnimationSystem::Pause(a);
@@ -161,9 +161,9 @@ static void WithoutStates()
     a.clips.push_back(Along("far", 1.0f, 8.0f));
     AnimationSystem::Play(a);
     const float was = a.time;
-    events.runtime.lookClip = "far"; events.runtime.lookPart = 0.25f;
+    e.Runtime<AnimationEventsComponent>().lookClip = "far"; e.Runtime<AnimationEventsComponent>().lookPart = 0.25f;
     AnimationSystem::Update(scene, 0.1f);
-    CHECK(Near(BoneAt(e, 1).z, 2.0f) && events.runtime.happened.empty() && a.time == was);
+    CHECK(Near(BoneAt(e, 1).z, 2.0f) && e.Runtime<AnimationEventsComponent>().happened.empty() && a.time == was);
     AnimationSystem::Update(scene, 0.1f);
     CHECK(Near(BoneAt(e, 1).z, 0.0f) && a.time != was);
 }
@@ -195,7 +195,7 @@ struct Rig
     std::string Run(float seconds, float step = 0.05f)
     {
         std::string all;
-        for (int i = 0, n = static_cast<int>(std::lround(seconds / step)); i < n; ++i) { AnimationSystem::Update(scene, step); for (const auto& h : events->runtime.happened) all += h.name + " "; }
+        for (int i = 0, n = static_cast<int>(std::lround(seconds / step)); i < n; ++i) { AnimationSystem::Update(scene, step); for (const auto& h : e.Runtime<AnimationEventsComponent>().happened) all += h.name + " "; }
         return all;
     }
 };
@@ -207,23 +207,23 @@ static void WhoIsHeard()
         AnimationStates::AddValue(*r.states, "Speed", AnimationValueKind::Number).smooth = 0.0f;
         r.State("Move", { { "idle", 0.0f, false }, { "walk", 1.0f }, { "run", 3.0f } }).blendBy = "Speed";
         r.events->events = { At("walk", 0.25f, "Foot"), At("walk", 0.75f, "Foot"), At("run", 0.25f, "Foot"), At("run", 0.75f, "Foot"), At("idle", 0.5f, "Breath") };
-        AnimationStates::SetNumber(*r.states, "Speed", 0.0f);
+        AnimationStates::SetNumber(r.e, "Speed", 0.0f);
         CHECK(r.Run(2.0f) == "Breath ");
-        AnimationStates::SetNumber(*r.states, "Speed", 2.1f);    // (their length is mixed: 0.78 s)
+        AnimationStates::SetNumber(r.e, "Speed", 2.1f);    // (their length is mixed: 0.78 s)
         const std::string steps = r.Run(7.8f, 0.01f);
         const int n = static_cast<int>(steps.size() / 5);
         CHECK(n >= 19 && n <= 21 && steps.find("Breath") == std::string::npos);
         // faster and faster over the middle: no foot twice
         r.Run(0.01f);
         int count = 0;
-        const float phase = r.states->runtime.player->Progress();
+        const float phase = r.e.Runtime<AnimationStatesComponent>().player->Progress();
         float gone = 0.0f, last = phase;
         for (int i = 0; i < 400; ++i)
         {
-            AnimationStates::SetNumber(*r.states, "Speed", 1.0f + 2.0f * (i % 100) / 100.0f);
+            AnimationStates::SetNumber(r.e, "Speed", 1.0f + 2.0f * (i % 100) / 100.0f);
             AnimationSystem::Update(r.scene, 0.01f);
-            count += AnimationEvents::Happened(*r.events, "Foot");
-            const float now = r.states->runtime.player->Progress();
+            count += AnimationEvents::Happened(r.e.Runtime<AnimationEventsComponent>(), "Foot");
+            const float now = r.e.Runtime<AnimationStatesComponent>().player->Progress();
             gone += now >= last ? now - last : now + 1.0f - last;
             last = now;
         }
@@ -240,14 +240,14 @@ static void WhoIsHeard()
         r.Way("Attack", "Idle", 0.3f, {}, AnimationMoment::AtEnd);
         r.events->events = { At("attack", 0.0f, "Begin"), At("attack", 0.1f, "Swing"), At("attack", 0.5f, "Hit"), At("attack", 0.95f, "Ready"), At("attack", 1.0f, "Over") };
         r.Run(0.5f);
-        AnimationStates::Fire(*r.states, "Attack");
+        AnimationStates::Fire(r.e, "Attack");
         CHECK(r.Run(2.0f) == "Begin Swing Hit Ready Over ");     // (also what is in the blend out of it, and in the one into it)
-        AnimationStates::Fire(*r.states, "Attack");
+        AnimationStates::Fire(r.e, "Attack");
         CHECK(r.Run(0.4f) == "Begin Swing ");
-        AnimationStates::Fire(*r.states, "Hurt");
+        AnimationStates::Fire(r.e, "Hurt");
         CHECK(r.Run(2.0f).empty());
         // started over at once from code
-        AnimationStates::GoTo(*r.states, "Attack", 0.0f);
+        AnimationStates::GoTo(r.e, "Attack", 0.0f);
         CHECK(r.Run(0.05f) == "Begin ");
     }
     {   // left at its end, one that repeats: only to the end of that round
@@ -402,22 +402,22 @@ static void ThePictureStays()
     CHECK(Near(BoneAt(e, 1).z, 1.5f));                           // without the component: as it was made
     RootMotionComponent& root = e.Add<RootMotionComponent>();
     AnimationSystem::Update(scene, 0.25f);
-    CHECK(Near(BoneAt(e, 1).z, 0.0f) && Near(BoneAt(e, 1).y, 1.0f) && Near(root.runtime.step.move.z, 0.75f) && root.runtime.step.weight == 1.0f);
+    CHECK(Near(BoneAt(e, 1).z, 0.0f) && Near(BoneAt(e, 1).y, 1.0f) && Near(e.Runtime<RootMotionComponent>().step.move.z, 0.75f) && e.Runtime<RootMotionComponent>().step.weight == 1.0f);
     AnimationSystem::Update(scene, 0.0f);
-    CHECK(root.runtime.step.weight == 0.0f && root.runtime.step.move.z == 0.0f);
+    CHECK(e.Runtime<RootMotionComponent>().step.weight == 0.0f && e.Runtime<RootMotionComponent>().step.move.z == 0.0f);
     AnimationSystem::Update(scene, 0.5f);
-    CHECK(Near(root.runtime.step.move.z, 1.5f));                 // over the end
+    CHECK(Near(e.Runtime<RootMotionComponent>().step.move.z, 1.5f));                 // over the end
     // blended into one that goes nowhere: less and less of it
-    AnimationSystem::CrossFade(e.Get<AnimatorComponent>(), 1, 0.4f);
+    AnimationSystem::CrossFade(e, 1, 0.4f);
     AnimationSystem::Update(scene, 0.2f);
-    CHECK(Near(root.runtime.step.weight, 0.5f, 0.01f) && Near(root.runtime.step.move.z, 0.3f, 0.01f) && Near(BoneAt(e, 1).z, 0.0f));
+    CHECK(Near(e.Runtime<RootMotionComponent>().step.weight, 0.5f, 0.01f) && Near(e.Runtime<RootMotionComponent>().step.move.z, 0.3f, 0.01f) && Near(BoneAt(e, 1).z, 0.0f));
     AnimationSystem::Update(scene, 0.3f);
-    CHECK(root.runtime.step.weight == 0.0f);
+    CHECK(e.Runtime<RootMotionComponent>().step.weight == 0.0f);
     // left out: it stays as it was made
     root.leaveOut = { "lunge" };
-    AnimationSystem::SetClip(e.Get<AnimatorComponent>(), 0);
+    AnimationSystem::SetClip(e, 0);
     AnimationSystem::Update(scene, 0.5f);
-    CHECK(BoneAt(e, 1).z > 1.0f && root.runtime.step.weight == 0.0f);
+    CHECK(BoneAt(e, 1).z > 1.0f && e.Runtime<RootMotionComponent>().step.weight == 0.0f);
     root.leaveOut.clear();
     AnimationSystem::Update(scene, 0.1f);
     CHECK(Near(BoneAt(e, 1).z, 0.0f));
@@ -429,16 +429,16 @@ static void ThePictureStays()
     r.State("Lunge", { { "lunge" } }, false);
     RootMotionComponent& moved = r.e.Add<RootMotionComponent>();
     AnimationSystem::Update(r.scene, 0.1f);
-    CHECK(moved.runtime.step.weight == 0.0f);
-    AnimationStates::SetNumber(*r.states, "Speed", 0.5f);
+    CHECK(r.e.Runtime<RootMotionComponent>().step.weight == 0.0f);
+    AnimationStates::SetNumber(r.e, "Speed", 0.5f);
     AnimationSystem::Update(r.scene, 0.1f);
-    CHECK(Near(moved.runtime.step.weight, 0.5f) && Near(moved.runtime.step.move.z, 0.05f));
-    AnimationStates::SetNumber(*r.states, "Speed", 2.0f);
+    CHECK(Near(r.e.Runtime<RootMotionComponent>().step.weight, 0.5f) && Near(r.e.Runtime<RootMotionComponent>().step.move.z, 0.05f));
+    AnimationStates::SetNumber(r.e, "Speed", 2.0f);
     AnimationSystem::Update(r.scene, 0.1f);
-    CHECK(Near(moved.runtime.step.weight, 1.0f) && Near(moved.runtime.step.move.z, 0.2f) && Near(BoneAt(r.e, 1).z, 0.0f));
-    AnimationStates::GoTo(*r.states, "Lunge", 0.0f);
+    CHECK(Near(r.e.Runtime<RootMotionComponent>().step.weight, 1.0f) && Near(r.e.Runtime<RootMotionComponent>().step.move.z, 0.2f) && Near(BoneAt(r.e, 1).z, 0.0f));
+    AnimationStates::GoTo(r.e, "Lunge", 0.0f);
     float gone = 0.0f;
-    for (int i = 0; i < 40; ++i) { AnimationSystem::Update(r.scene, 0.05f); gone += moved.runtime.step.move.z; }
+    for (int i = 0; i < 40; ++i) { AnimationSystem::Update(r.scene, 0.05f); gone += r.e.Runtime<RootMotionComponent>().step.move.z; }
     CHECK(Near(gone, 3.0f, 0.01f));                              // once: all of it, and then it stands
 }
 
@@ -456,7 +456,7 @@ static void SomethingGoesAlong()
     e.Add<RootMotionComponent>();
     AnimationSystem::Update(scene, 0.3f);                        // (the editor's preview, before Play)
     CHECK(e.Get<TransformComponent>().position.x == 5.0f);
-    AnimationSystem::SetClip(e.Get<AnimatorComponent>(), 0);
+    AnimationSystem::SetClip(e, 0);
     GameRuntime game;
     GameSystems::RegisterBuiltIn(game);
     game.Start(scene);
@@ -523,7 +523,7 @@ static void ACharacterGoesAlong()
             h.model.Get<AnimatorComponent>().mode = PlaybackMode::Once;
             h.game.Start(h.scene);
             h.Go(90);
-            const CharacterRuntime& rt = h.body.Get<CharacterControllerComponent>().runtime;
+            const CharacterRuntime& rt = h.body.Runtime<CharacterControllerComponent>();
             CHECK(Near(rt.heading, XM_PIDIV2, 0.01f) && Near(rt.yaw, facing == CharacterFacing::Camera ? XM_PIDIV2 : 0.0f, 0.01f));
         }
     }
@@ -543,16 +543,16 @@ static void ACharacterGoesAlong()
         h.Go(60);
         CHECK(Near(h.At().x, 4.0f, 0.2f) && Near(h.At().z, 0.0f, 0.01f));
         const float x = h.At().x;
-        AnimationStates::Fire(h.model.Get<AnimationStatesComponent>(), "Lunge!");
+        AnimationStates::Fire(h.model, "Lunge!");
         h.Go(45);
         // the lunge goes where the body looks (+X now), and only the lunge
         CHECK(Near(h.At().x - x, 3.0f * 43.0f / 60.0f, 0.2f) && Near(h.At().z, 0.0f, 0.02f));
-        CHECK(Near(AnimationStates::Get(h.model.Get<AnimationStatesComponent>(), "Speed"), 4.0f, 0.05f));    // (what it means to go)
+        CHECK(Near(AnimationStates::Get(h.model, "Speed"), 4.0f, 0.05f));    // (what it means to go)
         h.in.moveX = 0.0f;
         h.Go(60);
         const float stood = h.At().x;
         h.Go(30);
-        CHECK(Near(h.At().x, stood, 0.001f) && AnimationStates::Current(h.model.Get<AnimationStatesComponent>()) == "Walk");
+        CHECK(Near(h.At().x, stood, 0.001f) && AnimationStates::Current(h.model) == "Walk");
     }
     {   // steered by the speed it means to go: whoever stands can begin to walk
         Hero h({ Still("idle", 1.0f), Along("walk", 1.0f, 2.0f) });
@@ -606,22 +606,22 @@ static void WhatEventsDo()
     AnimationEvent nobody = At("wave", 0.7f, "Nobody"); nobody.does = AnimationEventDoes::Particles; nobody.target = Uuid{ 12345 };
     e.Add<AnimationEventsComponent>().events = { puff, there, tell, open, nobody };
 
-    const auto alive = [&](Entity x) { return ParticleSystem::AliveCount(x.Get<ParticleEmitterComponent>()); };
+    const auto alive = [&](Entity x) { return ParticleSystem::AliveCount(x.Runtime<ParticleEmitterComponent>()); };
     // in the editor they are seen to happen, and do nothing
     for (int i = 0; i < 50; ++i) { AnimationSystem::Update(scene, 0.02f); ParticleSystem::Update(scene, 0.02f); }
     CHECK(alive(dust) == 0 && alive(other) == 0);
-    AnimationStates::Restart(s);
+    AnimationStates::Restart(e);
     GameRuntime game;
     GameSystems::RegisterBuiltIn(game);
     game.Start(scene);
-    CHECK(e.Get<AnimationEventsComponent>().runtime.happened.empty());
+    CHECK(e.Runtime<AnimationEventsComponent>().happened.empty());
     const auto go = [&](int n) { for (int i = 0; i < n; ++i) { Frame(game, scene, 0.02f); ParticleSystem::Update(scene, 0.02f); } };
     go(15);
     CHECK(alive(dust) == 7 && alive(other) == 0);
     go(10);
-    CHECK(alive(dust) == 7 && alive(other) == 3 && AnimationStates::Get(e.Get<AnimationStatesComponent>(), "Waved") == 0.0f);
+    CHECK(alive(dust) == 7 && alive(other) == 3 && AnimationStates::Get(e, "Waved") == 0.0f);
     go(15);
-    CHECK(AnimationStates::Get(e.Get<AnimationStatesComponent>(), "Waved") == 1.0f && door.Get<TransformComponent>().position.y > 0.0f);
+    CHECK(AnimationStates::Get(e, "Waved") == 1.0f && door.Get<TransformComponent>().position.y > 0.0f);
     go(50);
     CHECK(alive(dust) == 14 && alive(other) == 6);               // those that live go on
     go(200);
@@ -666,10 +666,10 @@ static void Kept()
     Scene scene;
     Entity a = scene.CreateEntity("A"), b = scene.CreateEntity("B");
     a.Add<AnimationEventsComponent>(events); a.Add<RootMotionComponent>(root);
-    a.Get<AnimationEventsComponent>().runtime.happened.push_back({ "x", "y", 0 });
-    a.Get<RootMotionComponent>().runtime.step.weight = 1.0f;
+    a.Runtime<AnimationEventsComponent>().happened.push_back({ "x", "y", 0 });
+    a.Runtime<RootMotionComponent>().step.weight = 1.0f;
     ComponentRegistry::Get().CopyComponents(scene, a.Id(), scene, b.Id());
-    CHECK(b.Get<AnimationEventsComponent>().events.size() == 3 && b.Get<AnimationEventsComponent>().runtime.happened.empty() && b.Get<RootMotionComponent>().runtime.step.weight == 0.0f && b.Get<RootMotionComponent>().bone == "Hips");
+    CHECK(b.Get<AnimationEventsComponent>().events.size() == 3 && b.Runtime<AnimationEventsComponent>().happened.empty() && b.Runtime<RootMotionComponent>().step.weight == 0.0f && b.Get<RootMotionComponent>().bone == "Hips");
     // a linked copy has the changes, but its own dust
     b.Get<AnimationEventsComponent>().events[0].target = Uuid{ 10 };
     a.Get<AnimationEventsComponent>().events[0].at = 0.5f;

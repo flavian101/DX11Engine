@@ -189,8 +189,7 @@ namespace DXEngine
         {
         public:
             const char* Name() const override { return "Spring Arm"; }
-        protected:
-            void KeepOnPaste(SpringArmComponent& pasted, const SpringArmComponent&) const override { pasted.runtime = {}; }
+        private:
             void Placed(EditorContext& ctx, Entity e) const { if (ctx.scene) SpringArm::PlaceCamera(*ctx.scene, e); }
         public:
             bool PasteValues(EditorContext& ctx, Entity e, const void* values) override

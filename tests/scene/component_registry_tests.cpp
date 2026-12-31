@@ -129,7 +129,8 @@ static void TestCopyFollowsEachTypesRule()
     Entity a = scene.CreateEntity("Original");
     a.Get<TransformComponent>().position = { 1.0f, 2.0f, 3.0f };
     a.Add<CameraComponent>().primary = true;
-    a.Add<SpringArmComponent>().runtime.started = true;
+    a.Add<SpringArmComponent>();
+    a.Runtime<SpringArmComponent>().started = true;
     a.Add<EditorFlagsComponent>().locked = true;
     a.Add<RotatorComponent>().degreesPerSecond = 90.0f;
     RiverComponent& river = a.Add<RiverComponent>();
@@ -146,7 +147,7 @@ static void TestCopyFollowsEachTypesRule()
     CHECK(b.Get<TransformComponent>().position.y == 2.0f);
     CHECK(b.Has<CameraComponent>() && !b.Get<CameraComponent>().primary);       // two primaries would fight
     CHECK(a.Get<CameraComponent>().primary);
-    CHECK(b.Has<SpringArmComponent>() && !b.Get<SpringArmComponent>().runtime.started);
+    CHECK(b.Has<SpringArmComponent>() && !b.Runtime<SpringArmComponent>().started);
     CHECK(!b.Has<EditorFlagsComponent>());                                     // NotDuplicated
     CHECK(b.Has<RotatorComponent>() && b.Get<RotatorComponent>().degreesPerSecond == 90.0f);
     CHECK(b.Has<RiverComponent>() && b.Get<RiverComponent>().points.size() == 1 && !b.Get<RiverComponent>().bed);

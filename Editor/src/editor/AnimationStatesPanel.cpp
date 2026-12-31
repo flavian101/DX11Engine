@@ -171,9 +171,9 @@ namespace DXEngine
     void AnimationStatesPanel::PassOn(EditorContext& ctx, Entity entity) { LinkedCopies::SyncFrom(*ctx.scene, { entity }); }
 
     // A state has another name: also in what is chosen, and in a menu that opened while the name was still being typed.
-    void AnimationStatesPanel::Rename(AnimationStatesComponent& states, const std::string& state, const std::string& name)
+    void AnimationStatesPanel::Rename(AnimationStatesComponent& states, AnimationStatesRuntime& now, const std::string& state, const std::string& name)
     {
-        const std::string from = state, to = AnimationStates::RenameState(states, from, name);      // ('state' may be the name that changes)
+        const std::string from = state, to = AnimationStates::RenameState(states, from, name, &now);      // ('state' may be the name that changes)
         for (std::string* held : { &m_State, &m_From, &m_To, &m_MenuState, &m_MenuFrom, &m_MenuTo, &m_JoinFrom })
             if (*held == from) *held = to;
     }
@@ -186,8 +186,9 @@ namespace DXEngine
         AnimationStatesComponent* states = entity.IsValid() ? entity.TryGet<AnimationStatesComponent>() : nullptr;
         if (!states || m_Typing.empty() || m_Typing == m_TypingFor) return;
         if (m_TypingState ? !AnimationStates::FindState(*states, m_TypingFor) : !AnimationStates::FindValue(*states, m_TypingFor)) return;
-        if (m_TypingState) Rename(*states, m_TypingFor, m_Typing);
-        else               AnimationStates::RenameValue(*states, m_TypingFor, m_Typing);
+        AnimationStatesRuntime& now = entity.Runtime<AnimationStatesComponent>();
+        if (m_TypingState) Rename(*states, now, m_TypingFor, m_Typing);
+        else               AnimationStates::RenameValue(*states, m_TypingFor, m_Typing, &now);
         ctx.MarkEdited();
         PassOn(ctx, entity);
     }
@@ -246,8 +247,8 @@ namespace DXEngine
             return;
         }
 
-        Shown s{ ctx, entity, animator, entity.Get<AnimationStatesComponent>() };
-        AnimationStates::SyncValues(s.states, s.states.runtime.values);
+        Shown s{ ctx, entity, animator, entity.Get<AnimationStatesComponent>(), entity.Runtime<AnimationStatesComponent>() };
+        AnimationStates::SyncValues(s.states, s.now.values);
         // (undo, or somebody else, may have taken what was chosen away)
         if (!m_State.empty() && !AnimationStates::FindState(s.states, m_State)) m_State.clear();
         if (m_Arrow && std::none_of(s.states.transitions.begin(), s.states.transitions.end(), [&](const AnimationTransition& t) { return t.from == m_From && t.to == m_To; })) m_Arrow = false;
@@ -351,7 +352,7 @@ namespace DXEngine
     {
         AnimationValue& v = s.states.values[index];
         const bool wasOpen = m_OpenValue == v.name;
-        const auto live = std::find_if(s.states.runtime.values.begin(), s.states.runtime.values.end(), [&](const AnimationLive& l) { return l.name == v.name; });
+        const auto live = std::find_if(s.now.values.begin(), s.now.values.end(), [&](const AnimationLive& l) { return l.name == v.name; });
 
         if (EditorIcons::Button("##open", wasOpen ? Icon::ChevronDown : Icon::ChevronRight, false, nullptr, ImGui::GetFrameHeight())) m_OpenValue = wasOpen ? std::string() : v.name;
         ImGui::SameLine(0.0f, 2.0f * EditorTheme::Scale());
@@ -366,7 +367,7 @@ namespace DXEngine
                 if (ImGui::CalcTextSize(keys.c_str()).x + ImGui::GetStyle().ItemSpacing.x < room) { ImGui::SameLine(); ImGui::TextDisabled("%s", keys.c_str()); }
             }
 
-        if (live != s.states.runtime.values.end())               // to try it
+        if (live != s.now.values.end())               // to try it
         {
             const float indent = ImGui::GetFrameHeight() + 2.0f * EditorTheme::Scale();
             switch (v.kind)
@@ -433,13 +434,13 @@ namespace DXEngine
             if (v.source == AnimationSource::Key && InputFields::Action(s.ctx, s.entity, v.action, v.name)) Changed(s);
             if (v.kind == AnimationValueKind::Number)
             {
-                if (PropertyGrid::Float("Starts at", v.start, 0.05f, -1.0e6f, 1.0e6f) && live != s.states.runtime.values.end()) live->now = v.start;
+                if (PropertyGrid::Float("Starts at", v.start, 0.05f, -1.0e6f, 1.0e6f) && live != s.now.values.end()) live->now = v.start;
                 PropertyGrid::Float("Smooth", v.smooth, 0.005f, 0.0f, 10.0f, "%.2f s", "How long a blend takes to follow it, so that a walk does not jump into a run. Conditions see it at once.");
             }
             else if (v.kind == AnimationValueKind::YesNo)
             {
                 bool yes = v.start != 0.0f;
-                if (PropertyGrid::Checkbox("Starts as yes", yes)) { v.start = yes ? 1.0f : 0.0f; if (live != s.states.runtime.values.end()) live->now = v.start; }
+                if (PropertyGrid::Checkbox("Starts as yes", yes)) { v.start = yes ? 1.0f : 0.0f; if (live != s.now.values.end()) live->now = v.start; }
             }
             else PropertyGrid::Float("Waits for", v.keep, 0.005f, 0.0f, 10.0f, "%.2f s", "How long it waits for a transition that wants it. Then it is forgotten, so it does not go off later when nobody expects it.");
             PropertyGrid::End();
@@ -449,14 +450,14 @@ namespace DXEngine
         ImGui::Spacing();
 
         if (remove) { AnimationStates::RemoveValue(s.states, std::string(v.name)); m_OpenValue.clear(); Changed(s); }
-        else if (!renamed.empty() && renamed != v.name) { m_OpenValue = AnimationStates::RenameValue(s.states, std::string(v.name), renamed); Changed(s); }
+        else if (!renamed.empty() && renamed != v.name) { m_OpenValue = AnimationStates::RenameValue(s.states, std::string(v.name), renamed, &s.now); Changed(s); }
     }
 
     // ------------------------------------------------------------------ the middle: the graph
     void AnimationStatesPanel::Graph(Shown& s, ImVec2 size)
     {
         const auto& colors = EditorTheme::Colors();
-        const AnimationStatePlayer* player = s.states.runtime.player.get();
+        const AnimationStatePlayer* player = s.now.player.get();
         const AnimationState* start = AnimationStates::StartOf(s.states);
         const std::vector<AnimationStates::Problem> problems = Problems(s);
         const auto hasProblem = [&](const std::string& state) { return std::any_of(problems.begin(), problems.end(), [&](const auto& p) { return p.state == state; }); };
@@ -522,7 +523,7 @@ namespace DXEngine
 
         const auto wayName = [&](int i) { return std::pair(ways[i].from < 0 ? std::string() : s.states.states[ways[i].from].name, s.states.states[ways[i].to].name); };
         if (!pressed.empty()) ChooseState(pressed);
-        if (play) AnimationStates::GoTo(s.states, pressed);
+        if (play) AnimationStates::GoTo(s.entity, pressed);
         if (sheet.arrowClicked >= 0) { const auto [from, to] = wayName(sheet.arrowClicked); ChooseArrow(from, to); }
         if (sheet.clicked) { m_State.clear(); m_Arrow = false; }
         if (moved) Changed(s);
@@ -608,7 +609,7 @@ namespace DXEngine
             const std::string name = m_MenuState;
             if (AnimationStates::FindState(s.states, name))
             {
-                if (ImGui::MenuItem("Play it now")) AnimationStates::GoTo(s.states, name);
+                if (ImGui::MenuItem("Play it now")) AnimationStates::GoTo(s.entity, name);
                 if (ImGui::MenuItem("Start here", nullptr, AnimationStates::StartOf(s.states)->name == name)) { s.states.start = name; Changed(s); }
                 if (ImGui::BeginMenu("Transition to", s.states.states.size() > 1))
                 {
@@ -727,7 +728,7 @@ namespace DXEngine
         ImGui::SetNextItemWidth(-FLT_MIN);
         NameField(state.name, true, renamed);
         const bool starts = AnimationStates::StartOf(s.states) == &state;
-        if (ImGui::Button("Play it now")) AnimationStates::GoTo(s.states, state.name);
+        if (ImGui::Button("Play it now")) AnimationStates::GoTo(s.entity, state.name);
         PropertyGrid::SameLineIfFits("Start here");
         if (starts)
         {
@@ -742,7 +743,7 @@ namespace DXEngine
         ImGui::Separator();
         const AnimationStatePlayer::Mix mix = [&]
         {
-            const AnimationLive* v = AnimationStates::FindLive(s.states.runtime.values, state.blendBy);
+            const AnimationLive* v = AnimationStates::FindLive(s.now.values, state.blendBy);
             return AnimationStatePlayer::MixOf(state, v ? v->smooth : 0.0f);
         }();
         const AnimationValue* by = AnimationStates::FindValue(s.states, state.blendBy);
@@ -883,7 +884,7 @@ namespace DXEngine
         }
         if (none) PropertyGrid::Note("Nowhere: drag from its knob to another state.");
 
-        if (!renamed.empty()) { Rename(s.states, state.name, renamed); Changed(s); }
+        if (!renamed.empty()) { Rename(s.states, s.now, state.name, renamed); Changed(s); }
     }
 
     void AnimationStatesPanel::ArrowDetails(Shown& s)
@@ -910,7 +911,7 @@ namespace DXEngine
     {
         const auto& colors = EditorTheme::Colors();
         AnimationTransition& t = s.states.transitions[index];
-        const AnimationStatePlayer* player = s.states.runtime.player.get();
+        const AnimationStatePlayer* player = s.now.player.get();
         const bool here = player && (t.from.empty() || player->Current() == t.from);
         const auto tick = [&](bool holds)
         {
@@ -928,7 +929,7 @@ namespace DXEngine
         {
             AnimationCondition& c = t.conditions[i];
             ImGui::PushID(i);
-            tick(AnimationStates::Holds(c, s.states.runtime.values));
+            tick(AnimationStates::Holds(c, s.now.values));
             const AnimationValue* v = AnimationStates::FindValue(s.states, c.value);
             const float room = ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemInnerSpacing.x * 3.0f;
             const bool number = v && v->kind == AnimationValueKind::Number;

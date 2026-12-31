@@ -121,10 +121,10 @@ static Entity TheScatter(Scene& scene, size_t* count = nullptr)
 }
 
 struct Seen { XMFLOAT4X4 world; uint32_t item; uint64_t id; Uuid surface; };
-static std::vector<Seen> All(const ScatterComponent& s)
+static std::vector<Seen> All(const ScatterRuntime& now)
 {
     std::vector<Seen> out;
-    for (const auto& draw : s.runtime.draws)
+    for (const auto& draw : now.draws)
         for (const ScatterPatch::Tiles* tiles : draw.patch->All())
             for (const auto& tile : *tiles)
                 for (size_t v = 0; tile && v < tile->matrices.size(); ++v)
@@ -136,7 +136,7 @@ static std::vector<Seen> All(const ScatterComponent& s)
                     }
     return out;
 }
-static std::vector<Seen> All(Entity e) { return All(e.Get<ScatterComponent>()); }
+static std::vector<Seen> All(Entity e) { return All(e.Runtime<ScatterComponent>()); }
 
 static float Off(const XMFLOAT4X4& a, const XMFLOAT4X4& b)
 {
@@ -204,9 +204,9 @@ static void TestOldFoliageBecomesAScatter()
         const ScatterComponent& s = e.Get<ScatterComponent>();
         CHECK(s.surfaces.size() == 1 && s.items.size() == 2 && s.planted.size() == 2 && s.edits.empty() && s.masks.empty());
         CHECK(s.planted[0].Count() + s.planted[1].Count() == plants[n].Count());
-        CHECK(s.Count() + 1 == plants[n].Count());           // (the one over the hole)
+        CHECK(e.Runtime<ScatterComponent>().Count() + 1 == plants[n].Count());           // (the one over the hole)
         const float worst = Compare(All(e), Uuid{ terrains[n].id }, { s.items[0].id, s.items[1].id }, plants[n], *ground[n], { 0.7f, 0.0f }, terrain.Get<TransformComponent>().World());
-        std::printf("    %zu plants of terrain %d: the farthest off by %g\n", s.Count(), n + 1, worst);
+        std::printf("    %zu plants of terrain %d: the farthest off by %g\n", e.Runtime<ScatterComponent>().Count(), n + 1, worst);
         CHECK(worst < (n == 0 ? 2e-4f : 1e-4f));             // (a tenth of a millimetre: rounding, 900 m from the middle of the world)
 
         // what each type said
@@ -268,7 +268,7 @@ static void TestJoinedTerrainsShareOne()
         Entity e = TheScatter(scene, &count);
         CHECK(count == 1);
         if (!e) return;
-        CHECK(e.Get<NameComponent>().name == "Foliage" && e.Get<ScatterComponent>().surfaces.size() == 3 && e.Get<ScatterComponent>().Count() == plants[0].Count() + plants[1].Count() + plants[2].Count() - 3);
+        CHECK(e.Get<NameComponent>().name == "Foliage" && e.Get<ScatterComponent>().surfaces.size() == 3 && e.Runtime<ScatterComponent>().Count() == plants[0].Count() + plants[1].Count() + plants[2].Count() - 3);
     }
     // the last one's stones are another size: a Scatter of its own
     const size_t at = text.rfind("\"spacing\": 3, \"minScale\": 0.5");
@@ -300,7 +300,7 @@ static void TestOldestForms()
     CHECK(r.ok && r.warnings.empty());
     Settle(planted);
     Entity e = TheScatter(planted, &count);
-    CHECK(count == 1 && e && e.Get<ScatterComponent>().items.size() == 4 && e.Get<ScatterComponent>().Count() == plants.Count() - 1);
+    CHECK(count == 1 && e && e.Get<ScatterComponent>().items.size() == 4 && e.Runtime<ScatterComponent>().Count() == plants.Count() - 1);
 
     Scene ruled;                                             // no plants, but a rule somebody changed
     r = SceneSerializer::Load(scene(bare + kinds + "}"), ruled, p.bridge);
@@ -311,7 +311,7 @@ static void TestOldestForms()
     {
         const ScatterItem& pine = e.Get<ScatterComponent>().items[1];
         CHECK(pine.name == "Pine" && pine.spacing == 7.0f && pine.minScale == 0.5f && pine.maxScale == 2.0f && pine.viewDistance == 900.0f && !pine.castsShadows && pine.rules[0].Get("most") == 20.0f);
-        CHECK(e.Get<ScatterComponent>().Count() == 0);
+        CHECK(e.Runtime<ScatterComponent>().Count() == 0);
     }
     Scene empty;
     CHECK(SceneSerializer::Load(scene(bare + "}"), empty, p.bridge).ok);
@@ -388,8 +388,8 @@ struct Field
 static void TestTheRulesLeaveThemRoom()
 {
     Field f;
-    CHECK(f.S().Count() == 400 && f.Rules() == 0);
-    const size_t made = f.S().runtime.placed->tilesMade;
+    CHECK(f.e.Runtime<ScatterComponent>().Count() == 400 && f.Rules() == 0);
+    const size_t made = f.e.Runtime<ScatterComponent>().placed->tilesMade;
     CHECK(made > 0);
 
     // filled up by the rules: those keep off the planted, which do not move
@@ -410,7 +410,7 @@ static void TestTheRulesLeaveThemRoom()
     // one taken away gives its room back, and only the tiles about it are worked out again
     f.S().planted[0].Change(-57.5f, -57.5f, -56.5f, -56.5f, [](ScatterPlant& p) { return !(p.x == -57.0f && p.z == -57.0f); });
     Settle(f.scene);
-    CHECK(f.S().runtime.placed->tilesMade <= 5 && f.S().runtime.placed->tilesMade > 0);
+    CHECK(f.e.Runtime<ScatterComponent>().placed->tilesMade <= 5 && f.e.Runtime<ScatterComponent>().placed->tilesMade > 0);
 
     // they follow the ground, and only where it changed
     Heightfield& ground = *f.ground.Get<TerrainComponent>().heightfield;
@@ -418,7 +418,7 @@ static void TestTheRulesLeaveThemRoom()
     Settle(f.scene);
     size_t lifted = 0;
     for (const Seen& s : All(f.e)) if (ScatterPlanted::IsId(s.id)) { lifted += s.world._42 > 1.0f; CHECK(std::fabs(s.world._42 - ground.HeightAt(s.world._41, s.world._43)) < 1e-3f); }
-    CHECK(lifted > 0 && f.S().runtime.placed->tilesMade < f.S().runtime.placed->tilesKept);
+    CHECK(lifted > 0 && f.e.Runtime<ScatterComponent>().placed->tilesMade < f.e.Runtime<ScatterComponent>().placed->tilesKept);
 
     // a rule about others counts them too
     ScatterItem moss;
@@ -429,7 +429,7 @@ static void TestTheRulesLeaveThemRoom()
     f.S().items[0].density = 0.0f;
     const uint32_t mossId = f.S().AddItem(moss)->id;
     Settle(f.scene);
-    CHECK(f.S().Count(mossId) > 100);
+    CHECK(f.e.Runtime<ScatterComponent>().Count(mossId) > 100);
 }
 
 static void TestOneByHand()
@@ -442,25 +442,25 @@ static void TestOneByHand()
     if (!hit) return;
     ScatterThing thing = hit.thing;
     ScatterEditing::Standing was, now;
-    CHECK(ScatterEditing::Find(f.scene, f.S(), thing, was) && !was.byHand);
+    CHECK(ScatterEditing::Find(f.e, thing, was) && !was.byHand);
     XMFLOAT4X4 to = was.world;
     to._41 += 3.0f; to._42 += 2.0f;
-    CHECK(ScatterEditing::Place(f.scene, f.S(), thing, to) && thing.edit != 0 && f.S().edits.size() == 1);
+    CHECK(ScatterEditing::Place(f.e, thing, to) && thing.edit != 0 && f.S().edits.size() == 1);
     Settle(f.scene);
-    CHECK(f.S().Count() == 400 && ScatterEditing::Find(f.scene, f.S(), thing, now) && now.byHand && Off(now.world, to) < 1e-3f);
+    CHECK(f.e.Runtime<ScatterComponent>().Count() == 400 && ScatterEditing::Find(f.e, thing, now) && now.byHand && Off(now.world, to) < 1e-3f);
     size_t there = 0;
     for (const Seen& s : All(f.e)) there += Off(s.world, to) < 1e-3f;
     CHECK(there == 1);
     CHECK(ScatterEditing::Reset(f.S(), thing));
     Settle(f.scene);
     thing.edit = 0;
-    CHECK(ScatterEditing::Find(f.scene, f.S(), thing, now) && Off(now.world, was.world) < 1e-6f && f.S().Count() == 400);
+    CHECK(ScatterEditing::Find(f.e, thing, now) && Off(now.world, was.world) < 1e-6f && f.e.Runtime<ScatterComponent>().Count() == 400);
 
     // taken away: gone, nothing remembers it, whether it was changed before or not
-    CHECK(ScatterEditing::Place(f.scene, f.S(), thing, to) && ScatterEditing::Remove(f.scene, f.S(), thing) && f.S().edits.empty() && f.S().planted[0].Count() == 399);
-    CHECK(!ScatterEditing::Find(f.scene, f.S(), thing, now) && !ScatterEditing::Remove(f.scene, f.S(), thing));
+    CHECK(ScatterEditing::Place(f.e, thing, to) && ScatterEditing::Remove(f.e, thing) && f.S().edits.empty() && f.S().planted[0].Count() == 399);
+    CHECK(!ScatterEditing::Find(f.e, thing, now) && !ScatterEditing::Remove(f.e, thing));
     Settle(f.scene);
-    CHECK(f.S().Count() == 399);
+    CHECK(f.e.Runtime<ScatterComponent>().Count() == 399);
 
     // the item goes: so do they
     f.S().RemoveItem(0);
@@ -473,16 +473,16 @@ static void TestTheBrush()
     const uint32_t items[]{ f.Item() };
     ScatterThing thing = ScatterEditing::Raycast(f.scene, Ray(XMVectorSet(-57.0f, 20.0f, -57.0f, 1), XMVectorSet(0, -1, 0, 0)), FLT_MAX, {}, true).thing;
     ScatterEditing::Standing at;
-    CHECK(ScatterEditing::Find(f.scene, f.S(), thing, at));
+    CHECK(ScatterEditing::Find(f.e, thing, at));
     at.world._41 = 0.0f; at.world._43 = 0.0f;                // one from far away, put under the brush
-    CHECK(ScatterEditing::Place(f.scene, f.S(), thing, at.world));
+    CHECK(ScatterEditing::Place(f.e, thing, at.world));
     Settle(f.scene);
     ScatterPainting::Dab dab;
     dab.point = { 0, 0, 0 };
     dab.radius = 13.0f;
     dab.hardness = 1.0f;
     dab.tool = ScatterPainting::Tool::Erase;
-    CHECK(ScatterPainting::Apply(f.scene, f.S(), items, dab));
+    CHECK(ScatterPainting::Apply(f.e, items, dab));
     Settle(f.scene);
     CHECK(f.S().edits.empty() && f.S().planted[0].Count() < 400 && f.S().planted[0].Count() > 370);
     for (const Seen& s : All(f.e)) CHECK(std::hypot(s.world._41, s.world._43) > 12.0f);
@@ -490,9 +490,9 @@ static void TestTheBrush()
 
     // painting puts new ones where there is room; the planted stay
     dab.tool = ScatterPainting::Tool::Clear;
-    ScatterPainting::Apply(f.scene, f.S(), items, dab);
+    ScatterPainting::Apply(f.e, items, dab);
     dab.tool = ScatterPainting::Tool::Paint;
-    CHECK(ScatterPainting::Apply(f.scene, f.S(), items, dab));
+    CHECK(ScatterPainting::Apply(f.e, items, dab));
     Settle(f.scene);
     CHECK(f.Rules() > 5 && f.S().planted[0].Count() == left);
 }
@@ -511,7 +511,7 @@ static void TestUndo()
 
     f.S().planted[0].Change([](ScatterPlant& o) { o.scale *= 2.0f; return o.x > 0.0f; });
     Settle(f.scene);
-    CHECK(f.S().Count() == 200);
+    CHECK(f.e.Runtime<ScatterComponent>().Count() == 200);
     CHECK(snapshot.Restore(f.scene, p.bridge).ok);
     f.e = f.scene.FindByUuid(id);
     CHECK(f.S().planted[0].Count() == 400);
@@ -524,7 +524,7 @@ static void TestUndo()
     CHECK(snapshot.Take(f.scene, p.bridge).ok && snapshot.Restore(f.scene, p.bridge).ok);
     f.e = f.scene.FindByUuid(id);
     Settle(f.scene);
-    CHECK(f.S().Count() == 400 && f.S().runtime.placed->tilesMade == 0);
+    CHECK(f.e.Runtime<ScatterComponent>().Count() == 400 && f.e.Runtime<ScatterComponent>().placed->tilesMade == 0);
 }
 
 // ---------------------------------------------------------------- materials of an item's own
@@ -532,7 +532,7 @@ static void TestMaterials()
 {
     Project p;
     Field f;
-    const FoliageModel* model = f.S().items[0].ModelOf(0, f.S().runtime.shapes.get());
+    const FoliageModel* model = f.S().items[0].ModelOf(0, f.e.Runtime<ScatterComponent>().shapes.get());
     CHECK(model && !model->materials.empty());
     if (!model) return;
     std::shared_ptr<Material> red = MaterialFactory::CreateOverride(model->materials[0]);

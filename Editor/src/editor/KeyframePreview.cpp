@@ -14,14 +14,14 @@ namespace DXEngine
         {
             std::vector<Entity> found;
             if (ctx.scene)
-                for (const auto [id, k] : ctx.scene->Registry().view<KeyframesComponent>().each())
-                    if (k.runtime.previewed) found.push_back(ctx.scene->Wrap(id));
+                for (const auto [id, k] : ctx.scene->Registry().view<KeyframesRuntime>().each())
+                    if (k.previewed) found.push_back(ctx.scene->Wrap(id));
             return found;
         }
         void ShowAt(Entity e, float time)
         {
             Keyframes::Apply(e, time);
-            e.Get<KeyframesComponent>().runtime.previewed = time > 0.0f;
+            e.Runtime<KeyframesComponent>().previewed = time > 0.0f;
         }
     }
 
@@ -130,7 +130,7 @@ namespace DXEngine
             Look(shown);
         }
         // What has keys and was changed at another time than 0 without recording: it goes back to where they say.
-        else if (shown.IsValid() && shown == m_Handle && !m_Stale && !m_Playing && shown.Has<KeyframesComponent>() && shown.Get<KeyframesComponent>().runtime.previewed)
+        else if (shown.IsValid() && shown == m_Handle && !m_Stale && !m_Playing && shown.Has<KeyframesComponent>() && shown.Runtime<KeyframesComponent>().previewed)
             for (const KeyframeTrack& t : shown.Get<KeyframesComponent>().tracks)
             {
                 const auto seen = m_Seen.find(t.property);
@@ -202,6 +202,6 @@ namespace DXEngine
     KeyframePreview::AtRest::~AtRest()
     {
         for (const Value& v : m_Values) KeyframeProperties::Set(v.entity, v.property, v.value);
-        for (Entity e : m_Entities) e.Get<KeyframesComponent>().runtime.previewed = true;
+        for (Entity e : m_Entities) e.Runtime<KeyframesComponent>().previewed = true;
     }
 }

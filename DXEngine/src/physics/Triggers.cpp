@@ -41,7 +41,7 @@ namespace DXEngine
     void TriggerWatch::Reset(Scene& scene)
     {
         m_Feet.clear();
-        for (auto [id, trigger] : scene.Registry().view<TriggerComponent>().each()) trigger.runtime = {};
+        ForgetRuntime<TriggerComponent>(scene.Registry());
     }
 
     void TriggerWatch::Update(Scene& scene)
@@ -56,14 +56,14 @@ namespace DXEngine
             w.height = std::max(c.height, 0.02f);
             w.reach = w.height + w.radius;
             XMStoreFloat3(&w.feet, TransformSystem::WorldNow(scene, scene.Wrap(id)).r[3]);
-            w.feet.y += c.runtime.stepLag;
+            w.feet.y += RuntimeOf<CharacterControllerComponent>(registry, id).stepLag;
             walkers.push_back(std::move(w));
         }
         bool things = false;
         for (auto [id, trigger] : registry.view<TriggerComponent>().each()) things |= trigger.things;
         if (things)
             for (auto [id, body] : registry.view<RigidBodyComponent>().each())
-                if (const RigidBodyRuntime& rt = body.runtime; rt.shape && !registry.all_of<CharacterControllerComponent>(id))
+                if (const RigidBodyRuntime& rt = RuntimeOf<RigidBodyComponent>(registry, id); rt.shape && !registry.all_of<CharacterControllerComponent>(id))
                 {
                     const float reach = PhysicsShapes::Reach(*rt.shape);
                     walkers.push_back({ id, rt.position, {}, std::max(reach * 0.5f, 0.01f), reach, rt.shape, rt.rotation });
@@ -79,7 +79,7 @@ namespace DXEngine
 
         for (auto [id, trigger, t] : registry.view<TriggerComponent, TransformComponent>().each())
         {
-            TriggerRuntime& rt = trigger.runtime;
+            TriggerRuntime& rt = RuntimeOf<TriggerComponent>(registry, id);
             rt.entered.clear();
             rt.left.clear();
             std::vector<entt::entity> inside;
@@ -139,8 +139,7 @@ namespace DXEngine
     {
         if (trigger.IsNull()) return false;
         Entity e = scene.FindByUuid(trigger);
-        const TriggerComponent* t = e.IsValid() ? e.TryGet<TriggerComponent>() : nullptr;
-        return t && !t->runtime.inside.empty();
+        return e.IsValid() && !RuntimeOf<TriggerComponent>(std::as_const(scene.Registry()), e.Id()).inside.empty();
     }
 
     std::vector<Triggers::Waiting> Triggers::WaitingFor(Scene& scene, Entity trigger)

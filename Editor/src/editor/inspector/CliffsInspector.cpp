@@ -90,10 +90,11 @@ namespace DXEngine
         for (const char* key : { "onlyPainted", "soft", "reach", "variation", "cavity" }) changed |= rows.Row(key);
         rows.EndGroup();
         changed |= rows.Rest();
-        if (cliffs.runtime.job) PropertyGrid::Note("Working on the rock ... the last one is shown until it is done.");
-        else if (cliffs.runtime.skin)
+        const CliffsRuntime& now = e.Runtime<CliffsComponent>();
+        if (now.job) PropertyGrid::Note("Working on the rock ... the last one is shown until it is done.");
+        else if (now.skin)
             PropertyGrid::Note("Rock: %zu thousand triangles up close, fewer from afar. It follows the ground as it is sculpted, and is solid when the terrain is.",
-                               (cliffs.runtime.skin->Triangles() + 999) / 1000);
+                               (now.skin->Triangles() + 999) / 1000);
         else PropertyGrid::Note("No ground here is steep enough: raise a cliff, or lower \"Steeper than\".");
         if (changed) { s.Sanitize(); ctx.MarkEdited(); }
         return changed;

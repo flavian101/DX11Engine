@@ -312,16 +312,15 @@ namespace DXEngine
         return changed;
     }
 
-    bool DrawParticleEmitterBody(ParticleEmitterComponent& c)
+    bool DrawParticleEmitterBody(ParticleEmitterComponent& c, ParticleEmitterRuntime& now)
     {
-
         bool changed = false;
         EmitterSettings& s = c.settings;
 
         // ---- transport: look at the effect, not at numbers
         if (ImGui::Button(c.playing ? "Pause" : "Play")) c.playing = !c.playing;
         ImGui::SameLine();
-        if (ImGui::Button("Restart")) c.Restart();
+        if (ImGui::Button("Restart")) now.Restart();
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::SliderFloat("##speed", &c.timeScale, 0.0f, 4.0f, "speed %.2fx");
@@ -329,9 +328,9 @@ namespace DXEngine
 
         const EditorTheme::Palette& pal = EditorTheme::Colors();
         ImGui::PushStyleColor(ImGuiCol_Text, pal.textDim);
-        if (c.runtime.emitter)
+        if (now.emitter)
         {
-            const Emitter& e = *c.runtime.emitter;
+            const Emitter& e = *now.emitter;
             ImGui::TextWrapped("%zu alive of %d   born %llu   dropped %llu   t = %.1f s%s", e.Count(), e.Settings().maxParticles,
                         static_cast<unsigned long long>(e.Spawned()), static_cast<unsigned long long>(e.Dropped()), e.Time(),
                         e.IsFinished() ? "   (finished: Restart)" : "");
@@ -347,7 +346,7 @@ namespace DXEngine
             struct Preset { const char* name; EmitterSettings (*make)(); };
             for (const Preset& p : { Preset{ "Campfire", CampfireEffect }, Preset{ "Embers", EmbersEffect }, Preset{ "Smoke", SmokeEffect }, Preset{ "Mist", MistEffect },
                                      Preset{ "Rain", RainEffect }, Preset{ "Dust", DustEffect } })
-                if (ImGui::Selectable(p.name)) { s = p.make(); c.Restart(); changed = true; }
+                if (ImGui::Selectable(p.name)) { s = p.make(); now.Restart(); changed = true; }
             ImGui::EndCombo();
         }
 
@@ -373,7 +372,7 @@ namespace DXEngine
             ImGui::TreePop();
         }
 
-        if (changed) c.MarkChanged();
+        if (changed) now.MarkChanged();
         return changed;
     }
 }
@@ -412,7 +411,7 @@ namespace DXEngine
             void Draw(EditorContext& ctx, Entity e) override
             {
                 ParticleEmitterComponent& c = e.Get<ParticleEmitterComponent>();
-                if (DrawParticleEmitterBody(c)) ctx.MarkEdited();      // the settings changed: an undo step
+                if (DrawParticleEmitterBody(c, e.Runtime<ParticleEmitterComponent>())) ctx.MarkEdited();      // the settings changed: an undo step
                 if (!ctx.scene) return;
                 if (PropertyGrid::Begin("starts"))
                 {

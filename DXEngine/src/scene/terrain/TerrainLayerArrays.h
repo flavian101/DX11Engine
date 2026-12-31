@@ -27,6 +27,7 @@ namespace DXEngine
     class Material;
     struct TerrainLayer;
     struct TerrainComponent;
+    struct TerrainRuntime;
     namespace RHI { class IGraphicsDevice; class ITexture; }
 
     struct TerrainLayerArraySet
@@ -80,7 +81,7 @@ namespace DXEngine
                                                         uint32_t maxSize = kDefaultSize);
 
         // Makes the terrain's set current (when its layers' images changed) and puts it, the height blending and the masks into the material.
-        void Bind(TerrainComponent& terrain, Material& material, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        void Bind(const TerrainComponent& terrain, TerrainRuntime& now, Material& material, const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
         // Bind for every terrain of the scene that draws texture layers (the Terrain shading model).
         void Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device);

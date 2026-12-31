@@ -18,9 +18,6 @@ namespace DXEngine
         DirectX::XMFLOAT3 position{ 0.0f, 0.0f, 0.0f };
         DirectX::XMFLOAT4 rotation{ 0.0f, 0.0f, 0.0f, 1.0f };
 
-        RigidBodyRuntime() = default;
-        RigidBodyRuntime(const RigidBodyRuntime&) {}
-        RigidBodyRuntime& operator=(const RigidBodyRuntime&) { Clear(); return *this; }
         void Clear()
         {
             velocity = turning = push = position = { 0.0f, 0.0f, 0.0f };
@@ -38,6 +35,8 @@ namespace DXEngine
     // ------------------------------------------------------------------
     struct RigidBodyComponent
     {
+        using Runtime = RigidBodyRuntime;
+
         float mass = 0.0f;                                   // kg; 0: from its size, as if it were of light wood (300 kg a cubic metre)
         float gravity = 1.0f;                                // times the usual one; 0: it floats
         float damping = 0.05f;                               // how much of its speed it loses in a second, by itself
@@ -45,8 +44,6 @@ namespace DXEngine
         bool  lockX = false, lockY = false, lockZ = false;   // does not move along this axis of the world
         bool  lockTurnX = false, lockTurnY = false, lockTurnZ = false;    // does not turn about it
         bool  fast = false;                                  // never goes through a thin wall, however fast (costs more)
-
-        RigidBodyRuntime runtime;
 
         bool SameSettings(const RigidBodyComponent& o) const
         {

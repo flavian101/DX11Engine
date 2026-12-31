@@ -31,11 +31,13 @@ namespace DXEngine::ScatterPainting
         }
     }
 
-    bool Covers(Scene& scene, const ScatterComponent& s, Entity surface)
+    bool Covers(Entity scatter, Entity surface)
     {
-        if (!surface.IsValid() || !s.runtime.placed) return false;
+        Scene& scene = *scatter.GetScene();
+        const ScatterRuntime& run = scatter.Runtime<ScatterComponent>();
+        if (!surface.IsValid() || !run.placed) return false;
         const Uuid id = scene.GetUuid(surface);
-        return std::any_of(s.runtime.placed->inputs.surfaces.begin(), s.runtime.placed->inputs.surfaces.end(), [&](const ScatterSurface& o) { return o.entity == id; });
+        return std::any_of(run.placed->inputs.surfaces.begin(), run.placed->inputs.surfaces.end(), [&](const ScatterSurface& o) { return o.entity == id; });
     }
 
     bool ClearAll(ScatterComponent& s, uint32_t item) { return std::erase_if(s.masks, [&](const ScatterMask& m) { return item == 0 || m.item == item; }) > 0; }
@@ -45,9 +47,12 @@ namespace DXEngine::ScatterPainting
         return std::any_of(s.masks.begin(), s.masks.end(), [&](const ScatterMask& m) { return (item == 0 || m.item == item) && !m.Empty(); });
     }
 
-    bool Apply(Scene& scene, ScatterComponent& s, std::span<const uint32_t> items, const Dab& dab)
+    bool Apply(Entity scatter, std::span<const uint32_t> items, const Dab& dab)
     {
-        if (!s.runtime.placed || dab.radius <= 0.0f || !(dab.amount > 0.0f)) return false;
+        Scene& scene = *scatter.GetScene();
+        ScatterComponent& s = scatter.Get<ScatterComponent>();
+        const ScatterRuntime& run = scatter.Runtime<ScatterComponent>();
+        if (!run.placed || dab.radius <= 0.0f || !(dab.amount > 0.0f)) return false;
         bool any = false;
 
         // where the brush meets each surface
@@ -70,7 +75,7 @@ namespace DXEngine::ScatterPainting
             }
         };
         std::vector<Meets> met;
-        for (const ScatterSurface& covered : s.runtime.placed->inputs.surfaces)
+        for (const ScatterSurface& covered : run.placed->inputs.surfaces)
         {
             Entity e = scene.FindByUuid(covered.entity);
             if (!e || !ScatterSystem::IsSurface(e)) continue;

@@ -187,6 +187,15 @@ namespace DXEngine
         }
     };
 
+    // What is worked out for a body of water, whatever its shape (WaterBodies).
+    struct PlacedStones;
+    struct WaterRuntime
+    {
+        std::shared_ptr<PlacedStones> stones;                     // those that lie at it (StoneSettings)
+        std::shared_ptr<RHI::ITexture> stoneRelief;               // the normal map of the rock of the ground they lie on, null = none
+        bool spills = false;                                      // a lake: the water reaches its 'reach' and would run on further
+    };
+
     // ------------------------------------------------------------------
     // WATER. A body of water is built from the ground (scene/TerrainWater.h) and is put together from two components: this one
     // says what the water LOOKS like and how it moves, the same for every kind; one of River / Lake / Sea below says what SHAPE
@@ -194,6 +203,8 @@ namespace DXEngine
     // ------------------------------------------------------------------
     struct WaterComponent
     {
+        using Runtime = WaterRuntime;
+
         DirectX::XMFLOAT3 deepColor{ 0.012f, 0.070f, 0.095f };        // linear
         DirectX::XMFLOAT3 shallowColor{ 0.09f, 0.28f, 0.24f };
         float clarity = 4.0f;            // metres of water that look deep: more = clearer
@@ -235,7 +246,6 @@ namespace DXEngine
     using RiverBed = GroundRecord;       // what a river dug
 
     // Stones that lie at the water (rock/LooseStones): along a river's banks and in its rapids, on the shore of a lake or a sea.
-    struct PlacedStones;
     struct StoneSettings
     {
         float stones = 0.0f;             // 0 (none) .. 1
@@ -243,8 +253,6 @@ namespace DXEngine
         DirectX::XMFLOAT3 stoneColor{ 0.30f, 0.27f, 0.23f };      // linear
         float stoneMoss = 0.0f;          // how much of what faces up is grown over, 0..1
         bool  stonesSolid = false;       // whether they stop who walks into them while the game runs
-        std::shared_ptr<PlacedStones> placed;                     // worked out, never saved (WaterBodies)
-        std::shared_ptr<RHI::ITexture> stoneRelief;               // the same: the normal map of the rock of the ground they lie on, null = none
     };
 
     struct RiverComponent : StoneSettings
@@ -271,13 +279,12 @@ namespace DXEngine
 
     // Water that fills only the hollow its entity stands in; the entity's Y is the level. It spreads at most 'reach' metres from
     // the entity (0 = as far as the hollow goes): with the level above the rim of its hollow, or on a slope, the water would
-    // otherwise run on over the land. Where it is stopped, it is cut off, and 'spills' says so.
+    // otherwise run on over the land. Where it is stopped, it is cut off, and WaterRuntime::spills says so.
     struct LakeComponent : StoneSettings
     {
         LakeComponent() = default;
         explicit LakeComponent(float r) : reach(r) {}
         float reach = 250.0f;
-        bool spills = false;             // set by WaterBodies: the water reaches 'reach' and would run on further
     };
 
     // All ground below the entity's Y, and out to 'reach' metres round the land (0 = only over the land).
@@ -336,8 +343,8 @@ namespace DXEngine
     //
     // The skeleton and the clips are asset data (shared by every instance). The settings (clip, speed, mode, playing, time)
     // are plain values the inspector edits; the system reads them every frame, so changing one is all it takes. The
-    // controller that does the stepping is a cache the system builds when it is missing: copying an Animator (duplicating
-    // an entity) gives the copy its own controller, never a shared one.
+    // controller that does the stepping is a cache the system builds when it is missing (AnimatorRuntime): a duplicate gets its
+    // own, never a shared one.
     // ------------------------------------------------------------------
     struct AnimatorRuntime
     {
@@ -346,14 +353,13 @@ namespace DXEngine
         float lastTime  = 0.0f;      // the time the system wrote last: a different 'time' means someone scrubbed
         bool  restart   = false;     // SetClip asked for the clip to start from 0
         float pendingFade = -1.0f;   // CrossFade asked for this many seconds of blend for the next clip change (< 0 = use blendTime)
-
-        AnimatorRuntime() = default;
-        AnimatorRuntime(const AnimatorRuntime&) {}                                  // a copy starts without a controller
-        AnimatorRuntime& operator=(const AnimatorRuntime&) { controller.reset(); clipIndex = -1; lastTime = 0.0f; restart = false; pendingFade = -1.0f; return *this; }
+        std::vector<DirectX::XMFLOAT4X4> boneMatrices;   // the pose that is drawn: one matrix per bone, empty until the first update
     };
 
     struct AnimatorComponent
     {
+        using Runtime = AnimatorRuntime;
+
         std::shared_ptr<Skeleton>                   skeleton;
         std::vector<std::shared_ptr<AnimationClip>> clips;
 
@@ -363,10 +369,6 @@ namespace DXEngine
         bool         playing = true;
         float        time    = 0.0f;                 // seconds into the clip; the system keeps it current, writing it scrubs
         float        blendTime = 0.2f;               // seconds a change of clip takes to blend into the new one (0 = cut)
-
-        std::vector<DirectX::XMFLOAT4X4> boneMatrices;   // output: one matrix per bone, empty until the first update
-
-        AnimatorRuntime runtime;
     };
 
     // A mesh drawn with bones: it uses the bone matrices of the nearest Animator among its ancestors (found when it is
@@ -383,16 +385,33 @@ namespace DXEngine
     // from its height image ('gpu': one instanced draw of a patch per quadtree node in view). A scene file stores the settings only:
     // loading builds the ground again, so a terrain saves, loads and duplicates like any other object.
     // ------------------------------------------------------------------
+    struct TerrainRuntime
+    {
+        // The two RGBA8 images the terrain shader reads the paint from, and the one with the mix of the biomes.
+        std::array<std::shared_ptr<RHI::ITexture>, 2> splatTextures;
+        std::shared_ptr<RHI::ITexture> mixTexture;
+        // The layers' images as the shader reads them (TerrainLayerArrays, made by WorldSystems) and what they were made from. Terrains
+        // whose layers name the same files share one set.
+        std::shared_ptr<const TerrainLayerArraySet> layerArrays;
+        std::string layerArraysKey;
+        // The heights and holes as images, the level-of-detail quadtree, the patch every node draws (TerrainGpu; made and kept current by
+        // WorldSystems). Shared with a duplicate while both have the same Heightfield.
+        std::shared_ptr<TerrainGpuGround> gpu;
+
+        TerrainRuntime ForCopy() const { return *this; }       // (images of the same ground and paint, until one of the two is edited)
+    };
+
     struct TerrainComponent
     {
+        using Runtime = TerrainRuntime;
+
         TerrainSettings settings;
         // A duplicate shares this with its original until one of them is sculpted: the tool then gives that terrain its own copy
         // first (Heightfield copies share tiles, so that is cheap), and the other one is never touched.
         std::shared_ptr<Heightfield> heightfield;
-        // The texture layers painted on the ground (null = never painted: the first layer everywhere) and the two RGBA8 images the terrain
-        // shader reads them from. Shared with a duplicate and copied before the first stroke, like the heightfield.
+        // The texture layers painted on the ground (null = never painted: the first layer everywhere). Shared with a duplicate and copied
+        // before the first stroke, like the heightfield.
         std::shared_ptr<Splatmap> splat;
-        std::array<std::shared_ptr<RHI::ITexture>, 2> splatTextures;
         // The texture layers (TerrainLayers.h): name, flat colour, tile size, images and the rule by which the ground asks for each. The
         // material is derived from them (TerrainLayers::SyncMaterial). Empty = an ordinary material, no layers.
         std::vector<TerrainLayer> layers;
@@ -402,10 +421,6 @@ namespace DXEngine
         // How much the ground varies by itself, 0..1: no two repeats of a texture look the same, and there is lighter and darker, warmer and
         // cooler country tens of metres across. 0 = the textures as they are (what a terrain made before this had).
         float variation = 0.0f;
-        // Worked out, never saved: the layers' images as the shader reads them (TerrainLayerArrays, made by WorldSystems) and what they were
-        // made from. Terrains whose layers name the same files share one set.
-        std::shared_ptr<const TerrainLayerArraySet> layerArrays;
-        std::string layerArraysKey;
         // The paint is what the rules gave, with nothing painted by hand since: replacing it loses nothing, so it follows the rules' sliders.
         bool paintFromRules = false;
         // Characters stand on it and cameras are stopped by it while a game runs (physics/ScenePhysics.h); false: it is only looked at.
@@ -413,18 +428,13 @@ namespace DXEngine
         // The biome preset the layers last came from (TerrainBiomes), empty for none. Editing a layer does not change it.
         std::string biome;
         // Biome blending (TerrainBlend.h): other biomes' layers, each set standing in for the own layers of the same numbers where the MIX
-        // gives it a share (mix channel 0 = the own layers, s = blends[s - 1]; null = the own layers everywhere), and the RGBA8 image the
-        // shader reads the mix from. The sets are saved in the scene; the mix is the terrain's data, versioned with the ground and the paint.
+        // gives it a share (mix channel 0 = the own layers, s = blends[s - 1]; null = the own layers everywhere). The sets are saved in the scene; the mix is the terrain's data, versioned with the ground and the paint.
         // Shared with a duplicate and copied before the first stroke, like the paint.
         std::vector<TerrainBlendSet> blends;
         std::shared_ptr<Splatmap> mix;
-        std::shared_ptr<RHI::ITexture> mixTexture;
         // Rocks and plants its file holds (null = none): how foliage was kept before Scatters. A scene from then has them turned into a
         // Scatter when it is loaded (ScatterFromFoliage); nothing else reads them. They stay in the file, for other scenes that use it.
         std::shared_ptr<FoliageMap> foliage;
-        // The GPU terrain's view of the ground (TerrainGpu): the heights and holes as images, the level-of-detail quadtree, the patch every
-        // node draws. Made and kept current by WorldSystems; never saved. Shared with a duplicate while both have the same Heightfield.
-        std::shared_ptr<TerrainGpuGround> gpu;
     };
 
     // ------------------------------------------------------------------
@@ -501,6 +511,8 @@ namespace DXEngine
 
     struct SpringArmComponent
     {
+        using Runtime = SpringArmRuntime;
+
         float length = 4.0f;               // metres behind the arm
         DirectX::XMFLOAT3 offset{ 0.5f, 0.3f, 0.0f };   // across (x) and up (y) from the arm's line: over the right shoulder
         float lagSpeed = 12.0f;            // how fast the camera catches up with the arm (1/s); 0 = it does not trail
@@ -514,14 +526,12 @@ namespace DXEngine
         float followAfter = 0.0f;
 
         bool CanZoom() const { return length > 0.0f && farthest > nearest; }
-
-        SpringArmRuntime runtime;          // never saved
     };
 
     // ------------------------------------------------------------------
     // GAMEPLAY. Plain settings that the built-in systems (game/GameSystems.h) act on while the game runs. What a system keeps
-    // between frames (a velocity, where a mover started) is a Runtime member: never saved, and a copy starts without it, so a
-    // duplicate or a scene put back after Play begins afresh.
+    // between frames (a velocity, where a mover started) is not in them: it is the component's Runtime, which stands beside it (core/Runtime.h).
+    // So it is never saved, and a duplicate or a scene put back after Play begins afresh.
     // ------------------------------------------------------------------
 
     // A walking character: WASD moves it over whatever is solid (terrain, Colliders: physics/ScenePhysics.h), the way its camera looks; the
@@ -565,19 +575,12 @@ namespace DXEngine
         // What an animation that goes somewhere takes it along in this frame (scene/animation/RootMotion.h): so far (x, z in metres), turned so much
         // (radians about +Y). 'weight' 1: only the animation moves it, 0: only the keys; in between, as the animations are blended
         struct Carried { DirectX::XMFLOAT2 move{ 0.0f, 0.0f }; float turn = 0.0f; float weight = 0.0f; } carried;
-
-        CharacterRuntime() = default;
-        CharacterRuntime(const CharacterRuntime&) {}
-        CharacterRuntime& operator=(const CharacterRuntime&)
-        {
-            started = false; yaw = heading = pitch = verticalSpeed = stepLag = 0.0f; velocity = { 0.0f, 0.0f, 0.0f }; grounded = false;
-            carried = {}; going = { 0.0f, 0.0f }; sinceLook = sinceGround = 0.0f; sinceJumpKey = 1000.0f; jumpHeld = jumped = hasStood = false;
-            return *this;
-        }
     };
 
     struct CharacterControllerComponent
     {
+        using Runtime = CharacterRuntime;
+
         CharacterDriver driver = CharacterDriver::Player;
         float walkSpeed = 4.0f;            // metres a second
         float runSpeed = 8.0f;             // with Shift held
@@ -599,8 +602,6 @@ namespace DXEngine
         float braking = 0.0f;              // the same for getting slower; 0 = at once
         float airControl = 1.0f;           // 0..1: how much of its turning and accelerating is left in the air
         float jumpGrace = 0.1f;            // seconds: a jump still works so long after an edge was passed, and when pressed so long before landing
-
-        CharacterRuntime runtime;
     };
 
     // Turns its entity at a constant rate about an axis (a fan, a windmill, a coin).
@@ -627,14 +628,12 @@ namespace DXEngine
         float time = 0.0f;                              // with a trigger: seconds of the way it has gone
         bool  out = false;                              // with a trigger: on its way to the end, or there
         float alone = 0.0f;                             // with a trigger: seconds since the last one left it
-
-        MoverRuntime() = default;
-        MoverRuntime(const MoverRuntime&) {}
-        MoverRuntime& operator=(const MoverRuntime&) { started = false; origin = { 0.0f, 0.0f, 0.0f }; time = 0.0f; out = false; alone = 0.0f; return *this; }
     };
 
     struct MoverComponent
     {
+        using Runtime = MoverRuntime;
+
         DirectX::XMFLOAT3 offset{ 0.0f, 2.0f, 0.0f };   // in the parent's space, as the position is
         float duration = 2.0f;             // seconds for one way
         bool  pingPong = true;             // back and forth for ever (false: once, then it stays at the end)
@@ -645,7 +644,5 @@ namespace DXEngine
         // While there is no such Trigger it stands still.
         Uuid  trigger{};
         float stay = 1.0f;
-
-        MoverRuntime runtime;
     };
 }

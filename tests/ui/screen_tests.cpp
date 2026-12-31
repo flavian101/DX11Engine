@@ -186,42 +186,42 @@ static void Times()
     r.delay = 1; r.fadeIn = 1; r.seconds = 3; r.fadeOut = 0.5f;
     const auto run = [&](float seconds, float game = 0.1f) { for (float t = 0; t < seconds - 0.05f; t += 0.1f) screen.Update(scene, {}, game, 0.1f, 1920, 1080); };
     screen.Update(scene, {}, 0.0f, 0.0f, 1920, 1080);
-    run(0.9f);  CHECK(r.runtime.shown == 0.0f);
-    run(0.6f);  CHECK(Near(r.runtime.shown, 0.5f, 0.11f));
-    run(1.5f);  CHECK(r.runtime.shown == 1.0f);
-    run(3.0f, 0.0f); CHECK(r.runtime.shown == 1.0f);                                     // the game stands still: so does this
-    run(1.3f);  CHECK(r.runtime.shown < 0.7f);
-    run(1.0f);  CHECK(r.runtime.shown == 0.0f && ScreenDrawing::Build(scene, 1920, 1080, {}).draws.empty());
+    run(0.9f);  CHECK(title.Runtime<ScreenRectComponent>().shown == 0.0f);
+    run(0.6f);  CHECK(Near(title.Runtime<ScreenRectComponent>().shown, 0.5f, 0.11f));
+    run(1.5f);  CHECK(title.Runtime<ScreenRectComponent>().shown == 1.0f);
+    run(3.0f, 0.0f); CHECK(title.Runtime<ScreenRectComponent>().shown == 1.0f);                                     // the game stands still: so does this
+    run(1.3f);  CHECK(title.Runtime<ScreenRectComponent>().shown < 0.7f);
+    run(1.0f);  CHECK(title.Runtime<ScreenRectComponent>().shown == 0.0f && ScreenDrawing::Build(scene, 1920, 1080, {}).draws.empty());
 
     // ---- while somebody is in a Trigger
     Entity area = scene.CreateEntity("area");
     area.Add<TriggerComponent>();
     Entity somebody = scene.CreateEntity("somebody");
-    const auto inside = [&](bool is) { auto& in = area.Get<TriggerComponent>().runtime.inside; in.clear(); if (is) in.push_back(somebody.Id()); };
+    const auto inside = [&](bool is) { auto& in = area.Runtime<TriggerComponent>().inside; in.clear(); if (is) in.push_back(somebody.Id()); };
     r = {};
     r.trigger = scene.GetUuid(area);
-    inside(false); run(0.3f); CHECK(r.runtime.shown == 0.0f);
-    inside(true);  run(0.1f); CHECK(r.runtime.shown == 1.0f);
-    inside(false); run(0.1f); CHECK(r.runtime.shown == 0.0f);
+    inside(false); run(0.3f); CHECK(title.Runtime<ScreenRectComponent>().shown == 0.0f);
+    inside(true);  run(0.1f); CHECK(title.Runtime<ScreenRectComponent>().shown == 1.0f);
+    inside(false); run(0.1f); CHECK(title.Runtime<ScreenRectComponent>().shown == 0.0f);
     r.once = true;                                                                       // (seen before: not again)
-    inside(true);  run(0.1f); CHECK(r.runtime.shown == 1.0f);
-    inside(false); run(0.5f); CHECK(r.runtime.shown == 1.0f);                            // it stays
+    inside(true);  run(0.1f); CHECK(title.Runtime<ScreenRectComponent>().shown == 1.0f);
+    inside(false); run(0.5f); CHECK(title.Runtime<ScreenRectComponent>().shown == 1.0f);                            // it stays
     r = {};
     r.trigger = scene.GetUuid(area);
     r.seconds = 1;                                                                       // the name of a place: a while from coming in, whether they stay or not
-    inside(true);  run(0.2f); inside(false); run(0.5f); CHECK(r.runtime.shown == 1.0f);
-    run(0.6f); CHECK(r.runtime.shown == 0.0f);
-    inside(true);  run(0.2f); CHECK(r.runtime.shown == 1.0f);
-    run(2.0f); CHECK(r.runtime.shown == 0.0f);
+    inside(true);  run(0.2f); inside(false); run(0.5f); CHECK(title.Runtime<ScreenRectComponent>().shown == 1.0f);
+    run(0.6f); CHECK(title.Runtime<ScreenRectComponent>().shown == 0.0f);
+    inside(true);  run(0.2f); CHECK(title.Runtime<ScreenRectComponent>().shown == 1.0f);
+    run(2.0f); CHECK(title.Runtime<ScreenRectComponent>().shown == 0.0f);
     r.once = true;
-    inside(false); run(0.2f); inside(true); run(0.2f); CHECK(r.runtime.shown == 0.0f);
+    inside(false); run(0.2f); inside(true); run(0.2f); CHECK(title.Runtime<ScreenRectComponent>().shown == 0.0f);
 
     // ---- its own Trigger, while the other one is full of people
     r = {};
     title.Add<TriggerComponent>();
-    run(0.2f); CHECK(r.runtime.shown == 0.0f);
-    title.Get<TriggerComponent>().runtime.inside.push_back(somebody.Id());
-    run(0.1f); CHECK(r.runtime.shown == 1.0f);
+    run(0.2f); CHECK(title.Runtime<ScreenRectComponent>().shown == 0.0f);
+    title.Runtime<TriggerComponent>().inside.push_back(somebody.Id());
+    run(0.1f); CHECK(title.Runtime<ScreenRectComponent>().shown == 1.0f);
 }
 
 static ScreenInput Keys(std::vector<int> keys) { ScreenInput i; i.keys = std::move(keys); return i; }
@@ -266,7 +266,7 @@ static void Menus()
     step(Keys({ 0x1B }));
     step(Mouse(960, 280, false));
     for (int i = 0; i < 5; ++i) step(Mouse(960, 280, false));
-    CHECK(resume.Get<ScreenButtonComponent>().runtime.hover == 1.0f && leave.Get<ScreenButtonComponent>().runtime.hover == 0.0f);
+    CHECK(resume.Runtime<ScreenButtonComponent>().hover == 1.0f && leave.Runtime<ScreenButtonComponent>().hover == 0.0f);
     step(Mouse(960, 280, true));
     step(Mouse(960, 480, true));
     step(Mouse(960, 480, false));                                                        // let go over another one
@@ -306,15 +306,15 @@ static void Menus()
     Entity words = Rect(other, "words", start, { 0.5f, 0.5f }, {}, { 600, 600 });
     words.Get<ScreenRectComponent>().fadeIn = 1.0f;
     title.Update(other, {}, 0.0f, 0.5f, 1920, 1080);
-    CHECK(GameScreen::IsOpen(start) && !title.Paused() && !title.WantsPointer() && Near(words.Get<ScreenRectComponent>().runtime.shown, 0.5f));
+    CHECK(GameScreen::IsOpen(start) && !title.Paused() && !title.WantsPointer() && Near(words.Runtime<ScreenRectComponent>().shown, 0.5f));
     title.Update(other, {}, 0.0f, 0.5f, 1920, 1080);
-    CHECK(words.Get<ScreenRectComponent>().runtime.shown == 1.0f);
+    CHECK(words.Runtime<ScreenRectComponent>().shown == 1.0f);
     GameScreen::CloseMenu(other, start);
     title.Update(other, {}, 0.0f, 0.5f, 1920, 1080);
     CHECK(ScreenLayout::Place(other, 1920, 1080, {}).empty());
     GameScreen::OpenMenu(other, start);
     title.Update(other, {}, 0.0f, 0.25f, 1920, 1080);
-    CHECK(Near(words.Get<ScreenRectComponent>().runtime.shown, 0.25f));
+    CHECK(Near(words.Runtime<ScreenRectComponent>().shown, 0.25f));
     // a click that began before the game is not one for it
     Scene third;
     GameScreen fresh;

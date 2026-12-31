@@ -33,10 +33,10 @@ namespace DXEngine
             for (const ScatterItem& i : s.items) if (i.id == id) return &i;
             return nullptr;
         }
-        const FoliageModel* ModelOf(const ScatterComponent& s, const ScatterThing& thing, uint32_t variant)
+        const FoliageModel* ModelOf(Entity scatter, const ScatterThing& thing, uint32_t variant)
         {
-            const ScatterItem* item = ItemOf(s, thing.item);
-            return item ? item->ModelOf(variant, s.runtime.shapes.get()) : nullptr;
+            const ScatterItem* item = ItemOf(scatter.Get<ScatterComponent>(), thing.item);
+            return item ? item->ModelOf(variant, scatter.Runtime<ScatterComponent>().shapes.get()) : nullptr;
         }
         float LargestAxis(const XMFLOAT4X4& m)
         {
@@ -45,11 +45,11 @@ namespace DXEngine
         }
 
         // The surface of the Scatter that this entity is, or null
-        Uuid SurfaceOf(Scene& scene, const ScatterComponent& s, Entity e)
+        Uuid SurfaceOf(Scene& scene, const ScatterRuntime& now, Entity e)
         {
             const Uuid id = e.IsValid() ? scene.GetUuid(e) : Uuid{};
-            if (id && s.runtime.placed)
-                for (const ScatterSurface& surface : s.runtime.placed->inputs.surfaces) if (surface.entity == id) return id;
+            if (id && now.placed)
+                for (const ScatterSurface& surface : now.placed->inputs.surfaces) if (surface.entity == id) return id;
             return {};
         }
 
@@ -99,7 +99,7 @@ namespace DXEngine
         Entity e = ctx.selection.Get();
         if (!e.IsValid() || !e.Has<ScatterComponent>() || ctx.scene->GetUuid(e) != m_Scatter) return Entity();
         ScatterEditing::Standing at;
-        return ScatterEditing::Find(*ctx.scene, e.Get<ScatterComponent>(), m_Thing, standing ? *standing : at) ? e : Entity();
+        return ScatterEditing::Find(e, m_Thing, standing ? *standing : at) ? e : Entity();
     }
 
     bool ScatterHand::Bounds(const EditorContext& ctx, XMFLOAT3& centre, float& radius) const
@@ -107,7 +107,7 @@ namespace DXEngine
         ScatterEditing::Standing at;
         Entity e = Scatter(ctx, &at);
         if (!e) return false;
-        const FoliageModel* model = ModelOf(e.Get<ScatterComponent>(), m_Thing, at.variant);
+        const FoliageModel* model = ModelOf(e, m_Thing, at.variant);
         const float height = model ? model->height : 1.0f;
         XMStoreFloat3(&centre, XMVector3TransformCoord(XMVectorSet(0.0f, height * 0.5f, 0.0f, 1.0f), XMLoadFloat4x4(&at.world)));
         // (the model's ball is round its foot, not its middle)
@@ -119,7 +119,7 @@ namespace DXEngine
     bool ScatterHand::Place(EditorContext& ctx, const XMFLOAT4X4& world, Uuid on)
     {
         Entity e = Scatter(ctx);
-        if (!e || !ScatterEditing::Place(*ctx.scene, e.Get<ScatterComponent>(), m_Thing, world, on)) return false;
+        if (!e || !ScatterEditing::Place(e, m_Thing, world, on)) return false;
         ctx.MarkEdited();
         return true;
     }
@@ -127,7 +127,7 @@ namespace DXEngine
     bool ScatterHand::SetVariant(EditorContext& ctx, uint32_t variant)
     {
         Entity e = Scatter(ctx);
-        if (!e || !ScatterEditing::SetVariant(*ctx.scene, e.Get<ScatterComponent>(), m_Thing, variant)) return false;
+        if (!e || !ScatterEditing::SetVariant(e, m_Thing, variant)) return false;
         ctx.MarkEdited();
         return true;
     }
@@ -135,7 +135,7 @@ namespace DXEngine
     bool ScatterHand::Duplicate(EditorContext& ctx)
     {
         Entity e = Scatter(ctx);
-        if (!e || !ScatterEditing::Duplicate(*ctx.scene, e.Get<ScatterComponent>(), m_Thing)) return false;
+        if (!e || !ScatterEditing::Duplicate(e, m_Thing)) return false;
         ctx.MarkEdited();
         return true;
     }
@@ -151,7 +151,7 @@ namespace DXEngine
     bool ScatterHand::Delete(EditorContext& ctx)
     {
         Entity e = Scatter(ctx);
-        if (!e || !ScatterEditing::Remove(*ctx.scene, e.Get<ScatterComponent>(), m_Thing)) return false;
+        if (!e || !ScatterEditing::Remove(e, m_Thing)) return false;
         ctx.MarkEdited();
         Clear();
         ctx.selection.Clear();
@@ -183,7 +183,7 @@ namespace DXEngine
         m.r[3] = XMVectorSetW(XMLoadFloat3(&hit.point) - up * sink, 1.0f);
         XMFLOAT4X4 world;
         XMStoreFloat4x4(&world, m);
-        return Place(ctx, world, SurfaceOf(*ctx.scene, s, hit.entity));
+        return Place(ctx, world, SurfaceOf(*ctx.scene, e.Runtime<ScatterComponent>(), hit.entity));
     }
 
     bool ScatterHand::Drop(EditorContext& ctx)
@@ -192,7 +192,7 @@ namespace DXEngine
         Entity e = Scatter(ctx, &at);
         if (!e) return false;
         // from its top, so that one that is sunk in comes out
-        const FoliageModel* model = ModelOf(e.Get<ScatterComponent>(), m_Thing, at.variant);
+        const FoliageModel* model = ModelOf(e, m_Thing, at.variant);
         const float tall = (model ? model->height : 1.0f) * LargestAxis(at.world);
         return OnSurface(ctx, { at.world._41, at.world._42 + tall, at.world._43 }, { 0.0f, -1.0f, 0.0f }, ctx.gizmoSettings.alignToSurface);
     }
@@ -205,7 +205,7 @@ namespace DXEngine
         Scene& scene = *ctx.scene;
         const ScatterComponent& s = e.Get<ScatterComponent>();
         const ScatterItem* item = ItemOf(s, m_Thing.item);
-        const FoliageModel* model = ModelOf(s, m_Thing, at.variant);
+        const FoliageModel* model = ModelOf(e, m_Thing, at.variant);
         if (!item || !model) return Entity();
         const ScatterVariant variant = item->variants[at.variant];
         const std::string name = item->name.empty() ? "Object" : item->name;
@@ -275,7 +275,7 @@ namespace DXEngine
             if (MeshRendererComponent* r = all[i].TryGet<MeshRendererComponent>()) r->castsShadows = castsShadows;
             for (Entity c = scene.FirstChild(all[i]); c; c = scene.NextSibling(c)) all.push_back(c);
         }
-        ScatterEditing::Remove(scene, e.Get<ScatterComponent>(), m_Thing);
+        ScatterEditing::Remove(e, m_Thing);
         Clear();
         ctx.MarkEdited();
         ctx.selection.Set(made);

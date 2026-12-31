@@ -5,14 +5,14 @@
 
 namespace DXEngine
 {
-    int AnimationEvents::Happened(const AnimationEventsComponent& events, const std::string& name)
+    int AnimationEvents::Happened(const AnimationEventsRuntime& now, const std::string& name)
     {
-        return static_cast<int>(std::count_if(events.runtime.happened.begin(), events.runtime.happened.end(), [&](const AnimationHappened& h) { return h.name == name; }));
+        return static_cast<int>(std::count_if(now.happened.begin(), now.happened.end(), [&](const AnimationHappened& h) { return h.name == name; }));
     }
 
-    void AnimationEvents::Collect(AnimationEventsComponent& events, const std::vector<AnimationPlayed>& heard)
+    void AnimationEvents::Collect(const AnimationEventsComponent& events, AnimationEventsRuntime& now, const std::vector<AnimationPlayed>& heard)
     {
-        std::vector<AnimationHappened>& out = events.runtime.happened;
+        std::vector<AnimationHappened>& out = now.happened;
         out.clear();
         if (events.events.empty()) return;
         struct Found { int event; float when; };

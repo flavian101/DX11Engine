@@ -99,7 +99,7 @@ int main(int argc, char** argv)
     TransformSystem::Update(scene);
     std::shared_ptr<const FoliageModels> shapes;
     ScatterSystem::Finish(scene, shapes, device);
-    const size_t plants = cover.Get<ScatterComponent>().Count();
+    const size_t plants = cover.Runtime<ScatterComponent>().Count();
 
     const float half = 0.5f * static_cast<float>(samples - 1) * settings.spacing;
     auto boxMaterial = std::make_shared<Material>("Box");

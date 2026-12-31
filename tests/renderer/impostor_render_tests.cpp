@@ -161,8 +161,8 @@ namespace
             TransformSystem::Update(scene);
             std::shared_ptr<const FoliageModels> shapes;
             ScatterSystem::Finish(scene, shapes, renderer.GetDevice());
-            CHECK(Things().Count() > 0);
-            for (const auto& draw : Things().runtime.draws)
+            CHECK(scatter.Runtime<ScatterComponent>().Count() > 0);
+            for (const auto& draw : scatter.Runtime<ScatterComponent>().draws)
                 for (const auto* tiles : draw.patch->All())
                     for (const auto& tile : *tiles)
                         if (tile && !tile->matrices.empty() && !tile->matrices[0].empty())
@@ -344,8 +344,8 @@ namespace
         meshes.Save("wood_a");
         const Difference d = Compare(meshes, pictures);
         std::printf("  %zu trees, %u as pictures: %.1f %% of the pixels are another one's, the colour is off by %.1f; %u triangles, not %u\n",
-                    s.Things().Count(), drawn, 100 * d.outline, d.colour, triangles, s.view->GetStats().trianglesRendered);
-        CHECK(drawn == s.Things().Count());
+                    s.scatter.Runtime<ScatterComponent>().Count(), drawn, 100 * d.outline, d.colour, triangles, s.view->GetStats().trianglesRendered);
+        CHECK(drawn == s.scatter.Runtime<ScatterComponent>().Count());
         CHECK(triangles * 5 < s.view->GetStats().trianglesRendered);
         CHECK(d.outline < 0.12 && d.colour < 4.0);
     }
@@ -362,7 +362,7 @@ namespace
         s.LookFrom(0.4f, 0.35f, 150.0f, 2.0f, 84.0f);
         CHECK(s.TakePictures());
         for (int i = 0; i < 8; ++i) { s.LookFrom(0.4f + 0.02f * i, 0.35f, 150.0f, 2.0f, 84.0f); s.Draw(); }
-        CHECK(s.DrawnAsPictures() > 0 && s.DrawnAsPictures() < s.Things().Count());
+        CHECK(s.DrawnAsPictures() > 0 && s.DrawnAsPictures() < s.scatter.Runtime<ScatterComponent>().Count());
     }
 
     // What the debug layer of D3D11 has said (a Release build has none): nothing is what it should say

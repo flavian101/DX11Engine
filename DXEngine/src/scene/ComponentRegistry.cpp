@@ -69,7 +69,7 @@ namespace DXEngine
         for (auto [id, storage] : scene.Registry().storage())
         {
             if (!storage.contains(entity)) continue;
-            if (Find(storage.info().hash())) continue;
+            if (Find(storage.info().hash()) || RuntimeTypes::Has(scene.Registry(), storage.info().hash())) continue;
             names.emplace_back(storage.info().name());
         }
         return names;

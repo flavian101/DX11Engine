@@ -94,20 +94,14 @@ namespace DXEngine
     {
         std::shared_ptr<RootMotionPaths> paths;
         RootMotionStep step;                                // of the last AnimationSystem::Update; the game takes it once
-
-        RootMotionRuntime() = default;
-        RootMotionRuntime(const RootMotionRuntime&) {}
-        RootMotionRuntime& operator=(const RootMotionRuntime&) { paths.reset(); step = {}; return *this; }
-        RootMotionRuntime(RootMotionRuntime&&) = default;
-        RootMotionRuntime& operator=(RootMotionRuntime&&) = default;
     };
 
     struct RootMotionComponent
     {
+        using Runtime = RootMotionRuntime;
+
         bool turn = true;                                   // it turns its entity too
         std::string bone;                                   // "" = found by itself
         std::vector<std::string> leaveOut;                  // clips (by name) that stay as they are
-
-        RootMotionRuntime runtime;
     };
 }

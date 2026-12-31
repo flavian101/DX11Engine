@@ -181,13 +181,13 @@ namespace DXEngine
         KeyframesComponent* k = entity.IsValid() ? entity.TryGet<KeyframesComponent>() : nullptr;
         if (!k) return;
         Apply(entity, 0.0f);
-        k->runtime.previewed = false;
+        entity.Runtime<KeyframesComponent>().previewed = false;
     }
 
     bool Keyframes::FollowEdits(Entity entity)
     {
         KeyframesComponent* k = entity.IsValid() ? entity.TryGet<KeyframesComponent>() : nullptr;
-        if (!k || k->runtime.previewed) return false;
+        if (!k || entity.Runtime<KeyframesComponent>().previewed) return false;
         bool any = false;
         for (KeyframeTrack& track : k->tracks)
         {
@@ -226,15 +226,17 @@ namespace DXEngine
     // ------------------------------------------------------------------ the game
     void Keyframes::Start(Entity entity, float seconds)
     {
-        if (KeyframesComponent* k = entity.TryGet<KeyframesComponent>()) { k->runtime.started = k->runtime.begun = true; k->runtime.time = std::max(seconds, 0.0f); }
+        if (!entity.Has<KeyframesComponent>()) return;
+        KeyframesRuntime& rt = entity.Runtime<KeyframesComponent>();
+        rt.started = rt.begun = true;
+        rt.time = std::max(seconds, 0.0f);
     }
     void Keyframes::Stop(Entity entity)
     {
-        if (KeyframesComponent* k = entity.TryGet<KeyframesComponent>()) k->runtime.started = false;
+        if (entity.Has<KeyframesComponent>()) entity.Runtime<KeyframesComponent>().started = false;
     }
     bool Keyframes::Running(Entity entity)
     {
-        const KeyframesComponent* k = entity.TryGet<KeyframesComponent>();
-        return k && k->runtime.started;
+        return entity.Has<KeyframesComponent>() && entity.Runtime<KeyframesComponent>().started;
     }
 }

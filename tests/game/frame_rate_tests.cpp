@@ -94,7 +94,7 @@ static std::vector<Result> Jump(const Rate& rate)
     {
         w.keys.jump = false;
         highest = std::max(highest, w.At().y);
-        if (landed == 0.0f && w.time > 0.1f && w.Body().runtime.grounded) { landed = w.time; far = w.At().z - from; }
+        if (landed == 0.0f && w.time > 0.1f && w.player.Runtime<CharacterControllerComponent>().grounded) { landed = w.time; far = w.At().z - from; }
     });
     return { { "height", highest, 0.02f }, { "in the air", landed, 0.05f }, { "far after 0.8 s", w.At().z - from, 0.05f } };
 }
@@ -154,7 +154,7 @@ static std::vector<Result> Fall(const Rate& rate)
     w.Start(rate);
     w.keys.moveZ = 1.0f;
     float landed = 0.0f;
-    w.Go(rate, 2.0f, [&] { if (landed == 0.0f && w.time > 0.5f && w.Body().runtime.grounded) landed = w.time; });
+    w.Go(rate, 2.0f, [&] { if (landed == 0.0f && w.time > 0.5f && w.player.Runtime<CharacterControllerComponent>().grounded) landed = w.time; });
     return { { "down after", landed, 0.07f }, { "far", w.At().z, 0.05f } };      // (a picture late twice: that the edge was passed, and that it is down)
 }
 

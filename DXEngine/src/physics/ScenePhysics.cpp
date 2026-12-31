@@ -105,7 +105,7 @@ namespace DXEngine
         entt::registry& registry = scene.Registry();
         for (auto& [id, f] : m_Falling)
         {
-            XMFLOAT3& push = registry.get<RigidBodyComponent>(id).runtime.push;
+            XMFLOAT3& push = RuntimeOf<RigidBodyComponent>(registry, id).push;
             if (push.x != 0.0f || push.y != 0.0f || push.z != 0.0f) m_World->Push(f.body, push);
             push = { 0.0f, 0.0f, 0.0f };
         }
@@ -124,7 +124,7 @@ namespace DXEngine
         for (const auto& [depth, id] : order)
         {
             Falling& f = m_Falling[id];
-            RigidBodyRuntime& runtime = registry.get<RigidBodyComponent>(id).runtime;
+            RigidBodyRuntime& runtime = RuntimeOf<RigidBodyComponent>(registry, id);
             const BodyState now = m_World->StateOf(f.body);
             if (now.resting && runtime.resting && f.written && depth == 0) continue;
             runtime.velocity = now.velocity;
@@ -166,7 +166,7 @@ namespace DXEngine
             if (registry.valid(kept.first) && RigidBodies::Falls(scene, scene.Wrap(kept.first))) return false;
             m_World->Remove(kept.second.body);
             if (registry.valid(kept.first))
-                if (RigidBodyComponent* body = registry.try_get<RigidBodyComponent>(kept.first)) body->runtime.Clear();
+                if (registry.all_of<RigidBodyComponent>(kept.first)) RuntimeOf<RigidBodyComponent>(registry, kept.first).Clear();
             return true;
         });
         std::erase_if(m_Walkers, [&](const auto& kept)
@@ -276,8 +276,9 @@ namespace DXEngine
             }
             now.settings = body;
             now.scale = t.scale;
-            body.runtime.resting = false;
-            body.runtime.shape = nullptr;
+            RigidBodyRuntime& runtime = RuntimeOf<RigidBodyComponent>(registry, id);
+            runtime.resting = false;
+            runtime.shape = nullptr;
             if (stands)
             {
                 now.own = RigidBodies::RotationOf(scene, e, pose.rotation);
@@ -298,8 +299,7 @@ namespace DXEngine
             const auto found = m_Grounds.find(id);
             ColliderShapes::Pose pose;
             const bool stands = terrain.solid && terrain.heightfield && ColliderShapes::PoseOf(t.world, pose);
-            const CliffsComponent* rock = registry.try_get<CliffsComponent>(id);
-            const std::shared_ptr<const CliffSkin> cliffs = rock ? rock->runtime.skin : nullptr;
+            const std::shared_ptr<const CliffSkin> cliffs = RuntimeOf<CliffsComponent>(std::as_const(registry), id).skin;
             if (found != m_Grounds.end())
             {
                 Ground& ground = found->second;
@@ -344,11 +344,11 @@ namespace DXEngine
             if (p.kind == Planned::Kind::Solid) body.shape = shapes[p.number];
             else if (p.kind == Planned::Kind::Falls)
             {
-                RigidBodyComponent& falls = registry.get<RigidBodyComponent>(p.owner);
-                body.shape = falls.runtime.shape = RigidBodies::Together(p.parts, shapes.data() + p.number);
-                falls.runtime.position = p.pose.position;
-                falls.runtime.rotation = p.pose.rotation;
-                body.falls = RigidBodies::HowItFalls(falls);
+                RigidBodyRuntime& runtime = RuntimeOf<RigidBodyComponent>(registry, p.owner);
+                body.shape = runtime.shape = RigidBodies::Together(p.parts, shapes.data() + p.number);
+                runtime.position = p.pose.position;
+                runtime.rotation = p.pose.rotation;
+                body.falls = RigidBodies::HowItFalls(registry.get<RigidBodyComponent>(p.owner));
             }
             else
             {

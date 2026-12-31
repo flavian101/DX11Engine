@@ -98,7 +98,7 @@ namespace DXEngine
         void* (*of)(Scene& scene, entt::entity entity) = nullptr;                                      // that of an entity that has one
         void  (*add)(Scene& scene, entt::entity entity) = nullptr;                                     // gives it a new one
         std::shared_ptr<const void> (*copyOf)(const void* component) = nullptr;
-        void  (*take)(void* component, const void* from) = nullptr;                                    // every setting of another one; what runs (T::runtime) stays
+        void  (*take)(void* component, const void* from) = nullptr;                                    // every setting of another one (what runs, T::Runtime, stays)
         std::function<void(ComponentLoadContext& ctx, void* component)> repair;
 
         const ComponentField* Find(const std::string& fieldKey) const;
@@ -261,11 +261,7 @@ namespace DXEngine
         of->add = [](Scene& scene, entt::entity e) { scene.Registry().emplace_or_replace<T>(e); };
         of->copyOf = [](const void* c) -> std::shared_ptr<const void> { return std::make_shared<const T>(*static_cast<const T*>(c)); };
         of->take = [](void* c, const void* from)
-        {
-            T value = *static_cast<const T*>(from);
-            if constexpr (requires(T t) { t.runtime; }) value.runtime = static_cast<const T*>(c)->runtime;
-            *static_cast<T*>(c) = std::move(value);
-        };
+        { *static_cast<T*>(c) = *static_cast<const T*>(from); };
         type.description = of;
 
         type.save = [of](ComponentSaveContext&, Entity e, Json::Value& out) { out.Set(of->key, of->ToJson(&e.Get<T>())); };
@@ -282,15 +278,10 @@ namespace DXEngine
         {
             T value = fromScene.Registry().get<T>(from);
             const T* own = toScene.Registry().try_get<T>(to);
-            if constexpr (requires(T t) { t.runtime; })
-            {
-                if (own) value.runtime = own->runtime;
-                else     value.runtime = {};
-            }
             if (own)
                 for (const ComponentField& field : of->fields)
                     if (field.ownPerCopy) field.Copy(own, &value);
-            toScene.Registry().emplace_or_replace<T>(to, std::move(value));
+            ComponentRegistry::ShareThis<T>(std::move(value), fromScene, from, toScene, to);
         };
         return { type, of, usual.get() };
     }

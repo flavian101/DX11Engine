@@ -296,8 +296,8 @@ int main()
         ScatterThing chosen;
         float best = FLT_MAX;
         size_t all = 0;
-        if (s.runtime.placed)
-            for (const ScatterPatch& p : s.runtime.placed->patches)
+        if (scatter.Runtime<ScatterComponent>().placed)
+            for (const ScatterPatch& p : scatter.Runtime<ScatterComponent>().placed->patches)
                 for (const auto& tile : p.tiles)
                     for (size_t i = 0; tile && !tile->ids.empty() && i < tile->ids[0].size(); ++i, ++all)
                     {
@@ -315,7 +315,7 @@ int main()
         const Picture after = Draw(renderer, *view, scene, camera);
         // the thing's box in the picture and the outline's width more
         ScatterEditing::Standing stands;
-        CHECK(ScatterEditing::Find(scene, s, chosen, stands));
+        CHECK(ScatterEditing::Find(scatter, chosen, stands));
         const DirectX::XMFLOAT4X4 lookView = camera->GetViewMatrix4X4(), lookProjection = camera->GetProjection4X4();
         float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
         for (const FoliagePart& part : shapes->Shape("bush")->parts)

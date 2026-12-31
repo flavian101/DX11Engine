@@ -16,14 +16,14 @@ namespace DXEngine
     //
     //   Values        what the rules look at: a number (speed), a yes or no (on the ground), a signal (hit!: true once, then used up). The engine
     //                 fills in the ones that have a source while the game runs (game/AnimationSources.h); a game's code sets the others:
-    //                     AnimationStates::SetNumber(states, "Anger", 0.8f);   AnimationStates::Fire(states, "Attack");
+    //                     AnimationStates::SetNumber(who, "Anger", 0.8f);   AnimationStates::Fire(who, "Attack");     (scene/AnimationSystem.h)
     //   States        what can be on screen: one clip, or several blended by a number (idle, walk and run by the speed: ONE state, their feet
     //                 kept in step), over and over or once
     //   Transitions   when to go from one state to another, and how long the two are blended: all its conditions hold, at any moment or when
     //                 the clip has got somewhere. From "Any" (empty): whatever plays
     //
     // Everything names everything else by its name; the helpers below keep the names unique and follow a rename. Plain data: the scene file
-    // stores it, undo and prefabs work on it. What plays right now is in 'runtime', which is neither saved nor copied.
+    // stores it, undo and prefabs work on it. What plays right now is its Runtime, which is neither saved nor copied.
     // ==================================================================
     enum class AnimationValueKind { Number, YesNo, Signal };
 
@@ -115,39 +115,20 @@ namespace DXEngine
     {
         std::vector<AnimationLive> values;
         std::shared_ptr<AnimationStatePlayer> player;
-
-        AnimationStatesRuntime() = default;
-        AnimationStatesRuntime(const AnimationStatesRuntime&) {}                       // a copy starts at the start
-        AnimationStatesRuntime& operator=(const AnimationStatesRuntime&) { values.clear(); player.reset(); return *this; }
-        AnimationStatesRuntime(AnimationStatesRuntime&&) = default;
-        AnimationStatesRuntime& operator=(AnimationStatesRuntime&&) = default;
     };
 
     struct AnimationStatesComponent
     {
+        using Runtime = AnimationStatesRuntime;
+
         std::vector<AnimationValue>      values;
         std::vector<AnimationState>      states;
         std::vector<AnimationTransition> transitions;     // the first one that can be taken is; those from Any before the others
         std::string                      start;           // the first state ("" or unknown: the first of the list)
-
-        AnimationStatesRuntime runtime;
     };
 
     namespace AnimationStates
     {
-        // ---- for a game's code. False (and nothing happens) when there is no value of that name and kind.
-        bool SetNumber(AnimationStatesComponent& states, const std::string& value, float number);
-        bool SetYesNo(AnimationStatesComponent& states, const std::string& value, bool yes);
-        bool Fire(AnimationStatesComponent& states, const std::string& signal);
-        // As it is now (0 when there is no such value; yes = 1; a signal: 1 while it waits).
-        float Get(const AnimationStatesComponent& states, const std::string& value);
-        // Goes to a state whatever the rules say. It is on screen after the next AnimationSystem::Update.
-        bool GoTo(AnimationStatesComponent& states, const std::string& state, float seconds = 0.2f);
-        // The state that plays (while two are blended: the one it goes to). "" before the first update.
-        const std::string& Current(const AnimationStatesComponent& states);
-        // Back to the start state and the start values.
-        void Restart(AnimationStatesComponent& states);
-
         // The live values made to match the described ones (by name): new ones begin at their start.
         void SyncValues(const AnimationStatesComponent& states, std::vector<AnimationLive>& live);
         const AnimationLive* FindLive(const std::vector<AnimationLive>& live, const std::string& name);
@@ -166,9 +147,10 @@ namespace DXEngine
         // (A state's box goes to 'place', or under what is there already.)
         AnimationState& AddState(AnimationStatesComponent& states, const std::string& name, DirectX::XMFLOAT2 place = { 0.0f, 0.0f });
         AnimationValue& AddValue(AnimationStatesComponent& states, const std::string& name, AnimationValueKind kind);
-        // Everything that names it follows. Gives the name it got (made unique; unchanged when 'name' is empty).
-        std::string RenameState(AnimationStatesComponent& states, const std::string& from, const std::string& name);
-        std::string RenameValue(AnimationStatesComponent& states, const std::string& from, const std::string& name);
+        // Everything that names it follows. Gives the name it got (made unique; unchanged when 'name' is empty). 'playing': what plays of
+        // them goes on under the new name.
+        std::string RenameState(AnimationStatesComponent& states, const std::string& from, const std::string& name, AnimationStatesRuntime* playing = nullptr);
+        std::string RenameValue(AnimationStatesComponent& states, const std::string& from, const std::string& name, AnimationStatesRuntime* playing = nullptr);
         // A state takes its transitions along; a value the conditions that ask about it.
         void RemoveState(AnimationStatesComponent& states, const std::string& name);
         void RemoveValue(AnimationStatesComponent& states, const std::string& name);

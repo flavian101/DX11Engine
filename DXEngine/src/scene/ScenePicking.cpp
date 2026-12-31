@@ -224,12 +224,12 @@ namespace DXEngine
                     bestNormal = worldNormal(XMVectorSet(nx, ny, nz, 0.0f), inverse, direction);
                 }
                 // the rock on its steep ground
-                if (const CliffsComponent* cliffs = reg.try_get<CliffsComponent>(entity); cliffs && cliffs->runtime.skin)
+                if (const std::shared_ptr<const CliffSkin> skin = RuntimeOf<CliffsComponent>(std::as_const(reg), entity).skin)
                 {
                     XMFLOAT3 origin, along, normal;
                     XMStoreFloat3(&origin, o);
                     XMStoreFloat3(&along, d);
-                    if (cliffs->runtime.skin->Raycast(origin, along, best.distance, waitForTriangles, t, normal) && t < best.distance)
+                    if (skin->Raycast(origin, along, best.distance, waitForTriangles, t, normal) && t < best.distance)
                     {
                         best.entity = scene.Wrap(entity);
                         best.distance = t;

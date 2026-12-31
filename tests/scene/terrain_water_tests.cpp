@@ -55,7 +55,7 @@ static void TestStonesOnAShore()
     Scene scene;
     MakeGround(scene, [](float x, float z) { return std::hypot(x, z) * 0.1f - 3.0f; });              // a bowl: at 0 the shore is a ring 30 m out
     Entity lake = TerrainWater::CreateLake(scene, 0.0f, 0.0f, 0.0f, nullptr);
-    CHECK(TerrainWater::Build(scene, lake).stones.empty() && !lake.Get<LakeComponent>().placed);
+    CHECK(TerrainWater::Build(scene, lake).stones.empty() && !lake.Runtime<WaterComponent>().stones);
     lake.Get<LakeComponent>().stones = 0.6f;
     lake.Get<LakeComponent>().stoneSize = 0.5f;
     WaterBodies bodies;
@@ -73,7 +73,7 @@ static void TestStonesOnAShore()
         ++quarter[(stones[i].at.x > 0.0f ? 1 : 0) + (stones[i].at.z > 0.0f ? 2 : 0)];
     }
     for (const size_t n : quarter) CHECK(n > stones.size() / 8);                                     // all round
-    CHECK(lake.Get<LakeComponent>().placed && lake.Get<LakeComponent>().placed->scatter.Count() == stones.size());
+    CHECK(lake.Runtime<WaterComponent>().stones && lake.Runtime<WaterComponent>().stones->now.Count() == stones.size());
 
     // nobody runs into them, unless that is asked for
     PhysicsWorld world;
@@ -93,13 +93,13 @@ static void TestStonesOnAShore()
     copy.Add<LakeComponent>(lake.Get<LakeComponent>());
     TransformSystem::Update(scene);
     CHECK(bodies.Update(scene, nullptr));
-    CHECK(copy.Get<LakeComponent>().placed && copy.Get<LakeComponent>().placed != lake.Get<LakeComponent>().placed);
-    CHECK(lake.Get<LakeComponent>().placed->scatter.runtime.draws[0].world._42 == 0.0f && copy.Get<LakeComponent>().placed->scatter.runtime.draws[0].world._42 == -1.0f);
+    CHECK(copy.Runtime<WaterComponent>().stones && copy.Runtime<WaterComponent>().stones != lake.Runtime<WaterComponent>().stones);
+    CHECK(lake.Runtime<WaterComponent>().stones->now.draws[0].world._42 == 0.0f && copy.Runtime<WaterComponent>().stones->now.draws[0].world._42 == -1.0f);
 
     // what is not to be seen is not drawn, nor are its stones
     lake.Get<MeshRendererComponent>().visible = false;
     bodies.Update(scene, nullptr);
-    CHECK(lake.Get<LakeComponent>().placed->scatter.runtime.draws[0].item >= 1);
+    CHECK(lake.Runtime<WaterComponent>().stones->now.draws[0].item >= 1);
 
     // the open sea
     Entity sea = TerrainWater::CreateSea(scene, -1.0f, 300.0f, nullptr);
@@ -241,10 +241,10 @@ static void TestARiverRunsDownAndFalls()
     CHECK(surface.stones.size() > 100);
     {
         // they are placed as scattered things are, by tile
-        const std::shared_ptr<PlacedStones> placed = river.Get<RiverComponent>().placed;
-        CHECK(placed && placed->scatter.runtime.placed && placed->scatter.runtime.placed->count == surface.stones.size());
+        const std::shared_ptr<PlacedStones> placed = river.Runtime<WaterComponent>().stones;
+        CHECK(placed && placed->now.placed && placed->now.placed->count == surface.stones.size());
         size_t seen = 0;
-        EachScatter(scene.Registry(), [&](entt::entity id, const ScatterComponent& s) { if (id == river.Id()) seen += s.runtime.placed->count; });
+        EachScatter(scene.Registry(), [&](entt::entity id, const ScatterComponent&, const ScatterRuntime& now) { if (id == river.Id()) seen += now.placed->count; });
         CHECK(seen == surface.stones.size());
         // a click on one is a click on the river, and its normal points out of it
         const LooseStone& one = *std::max_element(surface.stones.begin(), surface.stones.end(), [](const LooseStone& a, const LooseStone& b) { return a.half.y < b.half.y; });
@@ -381,11 +381,11 @@ static void TestALakeStaysWithinItsReach()
 
     lake.Get<LakeComponent>().reach = 20.0f;
     WaterBodies bodies;
-    CHECK(bodies.Update(scene, nullptr) && lake.Get<LakeComponent>().spills);
+    CHECK(bodies.Update(scene, nullptr) && lake.Runtime<WaterComponent>().spills);
     lake.Get<TransformComponent>().position.y = 1.0f;       // in its hollow
     lake.Get<TransformComponent>().MarkDirty();
     TransformSystem::Update(scene);
-    CHECK(bodies.Update(scene, nullptr) && !lake.Get<LakeComponent>().spills);
+    CHECK(bodies.Update(scene, nullptr) && !lake.Runtime<WaterComponent>().spills);
 
     const float rim = TerrainWater::LakeLevel(scene, -30.0f, 0.0f, 6.0f, 20.0f);
     CHECK(rim > 4.9f && rim <= 5.0f);                        // filled to the rim, not over it
@@ -469,12 +469,12 @@ static void TestWaterIsSavedAndBuiltAgain()
         CHECK(renderer.mesh != nullptr && !renderer.materials.empty() && renderer.materials[0]);
         CHECK(renderer.materials[0]->GetShadingModel() == ShadingModel::Water);
         if (const SeaComponent* s = e.TryGet<SeaComponent>()) { ++seas; CHECK(s->reach == 250.0f && water.clarity == 9.5f && s->stones == 0.25f && s->stoneSize == 1.5f && s->stoneMoss == 0.5f && s->stonesSolid); }
-        if (const LakeComponent* l = e.TryGet<LakeComponent>()) { ++lakes; CHECK(l->stones == 0.0f && !l->placed); }
+        if (const LakeComponent* l = e.TryGet<LakeComponent>()) { ++lakes; CHECK(l->stones == 0.0f && !e.Runtime<WaterComponent>().stones); }
         if (const RiverComponent* r = e.TryGet<RiverComponent>())
         {
             ++rivers;
             again = e;
-            CHECK(r->width == 6.0f && r->stones == 0.7f && r->stoneColor.y == 0.25f && !r->stonesSolid && r->placed && r->points.size() == 2 && r->bed && !r->bed->terrains.empty());
+            CHECK(r->width == 6.0f && r->stones == 0.7f && r->stoneColor.y == 0.25f && !r->stonesSolid && e.Runtime<WaterComponent>().stones && r->points.size() == 2 && r->bed && !r->bed->terrains.empty());
             CHECK(renderer.materials.size() == 2 && renderer.materials[1]);                  // water and falls
             CHECK(renderer.materials[1] && renderer.materials[1]->GetShadingModel() == ShadingModel::Waterfall);
             CHECK(renderer.materials[0]->GetProperties().metallic > 0.0f);                   // it runs
@@ -511,7 +511,7 @@ static void TestUndoTakesBackTheWaterMade()
     TransformSystem::Update(scene);
     WaterBodies bodies;
     bodies.Update(scene, nullptr);
-    const std::shared_ptr<PlacedStones> strewn = lake.Get<LakeComponent>().placed;
+    const std::shared_ptr<PlacedStones> strewn = lake.Runtime<WaterComponent>().stones;
     CHECK(strewn != nullptr);
     const std::shared_ptr<Mesh> made = lake.Get<MeshRendererComponent>().mesh;
     CHECK(made != nullptr);
@@ -522,7 +522,7 @@ static void TestUndoTakesBackTheWaterMade()
     CHECK(TerrainWater::KeptCount(scene) == 1);
     CHECK(!bodies.Update(scene, nullptr));                            // nothing made
     CHECK(TerrainWater::KeptCount(scene) == 0);
-    CHECK(scene.FindByUuid(id).Get<MeshRendererComponent>().mesh == made && scene.FindByUuid(id).Get<LakeComponent>().placed == strewn);
+    CHECK(scene.FindByUuid(id).Get<MeshRendererComponent>().mesh == made && scene.FindByUuid(id).Runtime<WaterComponent>().stones == strewn);
     CHECK(!bodies.Update(scene, nullptr));
 
     // put back, then the ground under it changed before the next update: made again

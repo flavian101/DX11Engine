@@ -81,9 +81,8 @@ namespace DXEngine
         }
 
         // One terrain's turn. True when nothing is left to do.
-        bool UpdateOne(Entity entity, CliffsComponent& c, const TerrainComponent* terrain, const XMFLOAT3& origin, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool wait, bool& changed)
+        bool UpdateOne(Entity entity, const CliffsComponent& c, CliffsRuntime& run, const TerrainComponent* terrain, const XMFLOAT3& origin, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool wait, bool& changed)
         {
-            CliffsRuntime& run = c.runtime;
             if (!terrain || !terrain->heightfield)
             {
                 changed |= run.skin != nullptr;
@@ -140,10 +139,11 @@ namespace DXEngine
             for (auto [id, c, t] : scene.Registry().view<CliffsComponent, TransformComponent>().each())
             {
                 const Entity e = scene.Wrap(id);
-                if (!c.runtime.from && !c.runtime.job)
-                    if (const auto k = kept.find(scene.GetUuid(e)); k != kept.end()) { c.runtime = k->second; changed = true; }
+                CliffsRuntime& run = RuntimeOf<CliffsComponent>(scene.Registry(), id);
+                if (!run.from && !run.job)
+                    if (const auto k = kept.find(scene.GetUuid(e)); k != kept.end()) { run = k->second.ForCopy(); changed = true; }
                 const XMFLOAT3 origin{ t.world._41, t.world._42, t.world._43 };
-                while (!UpdateOne(e, c, e.TryGet<TerrainComponent>(), origin, device, wait, changed) && wait) {}
+                while (!UpdateOne(e, c, run, e.TryGet<TerrainComponent>(), origin, device, wait, changed) && wait) {}
             }
             return changed;
         }
@@ -175,7 +175,7 @@ namespace DXEngine
     {
         Kept kept;
         for (auto [id, c] : alive.Registry().view<CliffsComponent>().each())
-            if (c.runtime.from) kept[alive.GetUuid(alive.Wrap(id))] = c.runtime;
+            if (const CliffsRuntime& run = RuntimeOf<CliffsComponent>(alive.Registry(), id); run.from) kept[alive.GetUuid(alive.Wrap(id))] = run.ForCopy();
         if (kept.empty()) AllKept().erase(&alive);
         else AllKept()[&alive] = std::move(kept);
     }

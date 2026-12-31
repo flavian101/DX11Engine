@@ -223,7 +223,7 @@ static void TestNothingIsMissed()
     game.doors.GoTo({ "second", "", 0.0f, {} });
     for (int i = 0; i < 60 && game.changes == 2; ++i) game.Step();
     CHECK(game.changes == 3);
-    game.scene.FindByName("Door").Get<SceneDoorComponent>().runtime.entered = true;
+    game.scene.FindByName("Door").Runtime<SceneDoorComponent>().entered = true;
     for (int i = 0; i < 60 && game.changes == 3; ++i) game.Step();
     CHECK(game.changes == 4 && game.doors.Current() == "third");
 }
@@ -322,13 +322,13 @@ static void TestWhoGoes()
     TransformSystem::Update(scene);
     CHECK(runtime.Start(scene));
     bool fell = false;
-    for (int i = 0; i < 80; ++i) { runtime.Update(scene, 1.0f / 60.0f); fell |= !area.Get<TriggerComponent>().runtime.inside.empty(); }
-    CHECK(fell && !door.Get<SceneDoorComponent>().runtime.entered);
+    for (int i = 0; i < 80; ++i) { runtime.Update(scene, 1.0f / 60.0f); fell |= !area.Runtime<TriggerComponent>().inside.empty(); }
+    CHECK(fell && !door.Runtime<SceneDoorComponent>().entered);
     who.Get<TransformComponent>().position = { 1.4f, 0, 0 };      // through it in one frame
     runtime.Update(scene, 1.0f / 60.0f);
-    CHECK(door.Get<SceneDoorComponent>().runtime.entered);
+    CHECK(door.Runtime<SceneDoorComponent>().entered);
     runtime.Stop(scene);
-    CHECK(!door.Get<SceneDoorComponent>().runtime.entered && !door.Get<SceneDoorComponent>().runtime.ready);
+    CHECK(!door.Runtime<SceneDoorComponent>().entered && !door.Runtime<SceneDoorComponent>().ready);
 }
 
 static void TestArrive()
@@ -365,14 +365,14 @@ static void TestSavedCopiedNamed()
     area.Add<TriggerComponent>();
     Entity door = Door(scene, { 0, 0, 0 }, "assets/scenes/crypt.dxscene", "gate/left.png");
     door.Get<SceneDoorComponent>().trigger = scene.GetUuid(area);
-    door.Get<SceneDoorComponent>().runtime.ready = true;
+    door.Runtime<SceneDoorComponent>().ready = true;
     const std::string text = Text(scene);
     Scene back;
     Files files;
     const SceneSerializer::LoadResult r = SceneSerializer::Load(text, back, files);
     CHECK(r.ok && r.warnings.empty());
     const SceneDoorComponent& d = back.FindByName("Door").Get<SceneDoorComponent>();
-    CHECK(d.scene == "assets/scenes/crypt.dxscene" && d.arriveAt == "gate/left.png" && Near(d.fade, 0.5f) && d.colour.y == 0.5f && d.trigger == scene.GetUuid(area) && !d.runtime.ready);
+    CHECK(d.scene == "assets/scenes/crypt.dxscene" && d.arriveAt == "gate/left.png" && Near(d.fade, 0.5f) && d.colour.y == 0.5f && d.trigger == scene.GetUuid(area) && !back.FindByName("Door").Runtime<SceneDoorComponent>().ready);
     CHECK(Text(back) == text);
 
     // a copy of both: its door waits for its own area

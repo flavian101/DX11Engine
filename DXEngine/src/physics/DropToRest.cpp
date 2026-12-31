@@ -214,8 +214,7 @@ namespace DXEngine
                     }
                     else if (const TerrainComponent* terrain = e.TryGet<TerrainComponent>(); terrain && terrain->heightfield)
                         {
-                        const CliffsComponent* cliffs = e.TryGet<CliffsComponent>();
-                        AddGround(*terrain->heightfield, cliffs ? cliffs->runtime.skin.get() : nullptr, pose);
+                        AddGround(*terrain->heightfield, RuntimeOf<CliffsComponent>(std::as_const(m_Scene.Registry()), e.Id()).skin.get(), pose);
                     }
                 }
                 for (Entity c = m_Scene.FirstChild(e); c.IsValid(); c = m_Scene.NextSibling(c)) AddStill(c, covered);

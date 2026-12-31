@@ -32,11 +32,11 @@ namespace DXEngine::ScatterSelection
         Uuid on;                                         // the surface it stands on now
     };
     // Every one of 'items' (empty: of every item that is on) that stands now.
-    std::vector<Where> All(Scene& scene, const ScatterComponent& scatter, std::span<const uint32_t> items = {});
+    std::vector<Where> All(Entity scatter, std::span<const uint32_t> items = {});
     // Those with their foot in a ball; 'onTerrain': on a terrain it is measured along the ground, as the brush is (ScatterPainting::Dab).
-    std::vector<Where> Within(Scene& scene, const ScatterComponent& scatter, std::span<const uint32_t> items, const DirectX::XMFLOAT3& point, float radius, bool onTerrain);
+    std::vector<Where> Within(Entity scatter, std::span<const uint32_t> items, const DirectX::XMFLOAT3& point, float radius, bool onTerrain);
     // Those of 'which' that still stand, and where.
-    std::vector<Where> Of(Scene& scene, const ScatterComponent& scatter, const Set& which);
+    std::vector<Where> Of(Entity scatter, const Set& which);
     Set SetOf(const std::vector<Where>& things);
 
     // ---- changing them. Each returns what the things are called afterwards (some get another number), without those that went.
@@ -47,26 +47,26 @@ namespace DXEngine::ScatterSelection
         size_t noRoom = 0;                               // how many stayed as they were because there are too many edits
     };
     // Those the rules placed become things that stand by hand, exactly where they are. (The others do it first; before a drag it is done once.)
-    Result Take(Scene& scene, ScatterComponent& scatter, const Set& which);
+    Result Take(Entity scatter, const Set& which);
 
     // Along the surface they stand on, by a distance in the world. On a terrain they follow the ground, and go over to the next terrain of the
     // Scatter at its edge (where there is none they stay on it). On anything else 'settle' (may be empty) is given the new place and puts it on
     // the surface there; false: it stays where it was.
     using Settle = std::function<bool(DirectX::XMFLOAT3& point, Uuid& surface)>;
-    Result Move(Scene& scene, ScatterComponent& scatter, const Set& which, const DirectX::XMFLOAT3& by, const Settle& settle = {});
-    Result Turn(Scene& scene, ScatterComponent& scatter, const Set& which, float radians);          // about their own upright
-    Result TurnAnyhow(Scene& scene, ScatterComponent& scatter, const Set& which, uint32_t seed);     // each its own way
-    Result Resize(Scene& scene, ScatterComponent& scatter, const Set& which, float factor);
-    Result Remove(Scene& scene, ScatterComponent& scatter, const Set& which);
+    Result Move(Entity scatter, const Set& which, const DirectX::XMFLOAT3& by, const Settle& settle = {});
+    Result Turn(Entity scatter, const Set& which, float radians);          // about their own upright
+    Result TurnAnyhow(Entity scatter, const Set& which, uint32_t seed);     // each its own way
+    Result Resize(Entity scatter, const Set& which, float factor);
+    Result Remove(Entity scatter, const Set& which);
 
     // Their item's settings again, for things that do not follow them by themselves (planted ones and those changed by hand; what the rules
     // placed is as they say already): a new size, a new turn, and gone where the rules let nothing stand. ScatterSystem's last result is what
     // the rules are asked about.
     struct Again { bool size = true, turn = true, ground = true; };
-    Result Reapply(Scene& scene, ScatterComponent& scatter, const Set& which, const Again& what, uint32_t seed);
+    Result Reapply(Entity scatter, const Set& which, const Again& what, uint32_t seed);
 
     // They become another item: the same place and turn, a size of that item's.
-    Result Replace(Scene& scene, ScatterComponent& scatter, const Set& which, uint32_t item, uint32_t seed);
+    Result Replace(Entity scatter, const Set& which, uint32_t item, uint32_t seed);
 
     // ---- whole items. How many of them changed.
     // As many as their spacing and rules allow, everywhere: the density goes to 1 and what was painted for them is forgotten.

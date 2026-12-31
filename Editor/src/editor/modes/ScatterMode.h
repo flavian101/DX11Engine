@@ -68,7 +68,7 @@ namespace DXEngine
         void Choose(EditorContext& ctx, Tool now);
         // Reapply or Replace for the ticked items: under the brush, or all of them ('at' null). True when it changed something.
         bool Again(EditorContext& ctx, Entity scatter, const PickResult* at, uint32_t seed);
-        void DrawBrush(EditorContext& ctx, const ViewportInput& in, const ScatterComponent& scatter, const PickResult& hit, bool covered, Tool now) const;
+        void DrawBrush(EditorContext& ctx, const ViewportInput& in, const ScatterComponent& scatter, const ScatterRuntime& places, const PickResult& hit, bool covered, Tool now) const;
 
         bool m_Stroking = false;
         bool m_Changed = false;                  // the stroke changed something: one undo step when it ends

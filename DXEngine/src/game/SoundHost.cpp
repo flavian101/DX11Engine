@@ -107,8 +107,7 @@ namespace DXEngine
     // ---------------------------------------------------------------- when
     void SoundHost::When(Scene& scene, Entity entity, SoundComponent& s, State& state, float seconds)
     {
-        const bool asked = s.runtime.asked > 0;
-        s.runtime.asked = 0;
+        const bool asked = std::exchange(entity.Runtime<SoundComponent>().asked, 0) > 0;
         state.music = s.group == SoundGroup::Music && !s.inWorld && s.Gapless();
         if (!s.on)
         {
@@ -195,7 +194,7 @@ namespace DXEngine
             cutoff *= 1.0f + (0.55f - 1.0f) * std::max(-XMVectorGetX(XMVector3Dot(XMLoadFloat3(&ear.forward), to)), 0.0f) * close;
             if (s.walls)
             {
-                const float behind = std::clamp(s.runtime.behind, 0.0f, 1.0f);
+                const float behind = std::clamp(entity.Runtime<SoundComponent>().behind, 0.0f, 1.0f);
                 gain *= 1.0f - 0.45f * behind;
                 cutoff *= std::pow(0.06f, behind);
             }

@@ -403,7 +403,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Rigid bodies on an event: wait, wake, get a push; and Keyframes on them (importance 2, small)
 
-- **What is there:** Bodies are awake from the first frame (sc/physics/PhysicsWorld.cpp:248); runtime.push is for C++ (RigidBodyComponent.h:14). RigidBodies::Falls excludes Movers and Rotators but not Keyframes (RigidBodies.cpp:38), so keys and physics would both write such an entity.
+- **What is there:** Bodies are awake from the first frame (sc/physics/PhysicsWorld.cpp:248); RigidBodyRuntime::push is for C++ (RigidBodyComponent.h). RigidBodies::Falls excludes Movers and Rotators but not Keyframes (RigidBodies.cpp:38), so keys and physics would both write such an entity.
 - **Today:** A rock rests on a plate that a Mover pulls away on the Trigger; what lies on it is woken by the moving plate. A Mover that shoves it.
 - **Others:** Unity/Godot: sleeping, impulses from scripts. Unreal: simulate physics switched by Blueprint.
 - **Proposal:** RigidBodyComponent: waitsFor (Trigger) and push at that moment. Until then it is fixed. Let Falls() exclude Keyframes with position/rotation tracks.

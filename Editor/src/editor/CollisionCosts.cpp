@@ -67,12 +67,12 @@ namespace DXEngine
             const NameComponent* name = e.TryGet<NameComponent>();
             put(name ? name->name : "?", e, ColliderShapes::PlanFor(scene, e, collider, pose), false);
         }
-        EachScatter(registry, [&](entt::entity id, const ScatterComponent& scatter)
+        EachScatter(registry, [&](entt::entity id, const ScatterComponent& scatter, const ScatterRuntime& now)
         {
             const NameComponent* name = registry.try_get<NameComponent>(id);
             for (const ScatterItem& item : scatter.items)
                 for (size_t v = 0; v < item.variants.size(); ++v)
-                    if (const ScatterSolids::Shape shape = ScatterSolids::ShapeOf(item, v, scatter.runtime.shapes.get()); shape.solid == ScatterItem::Solid::Hull || shape.solid == ScatterItem::Solid::Exact)
+                    if (const ScatterSolids::Shape shape = ScatterSolids::ShapeOf(item, v, now.shapes.get()); shape.solid == ScatterItem::Solid::Hull || shape.solid == ScatterItem::Solid::Exact)
                         put((name ? name->name : std::string("Scatter")) + ": " + item.name, scene.Wrap(id), shape.plan, true);
         });
 

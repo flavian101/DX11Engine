@@ -58,7 +58,7 @@ struct Wood
     std::vector<XMFLOAT4X4> Things()
     {
         std::vector<XMFLOAT4X4> all;
-        for (const auto& draw : S().runtime.draws)
+        for (const auto& draw : scatter.Runtime<ScatterComponent>().draws)
             for (const ScatterPatch::Tiles* list : draw.patch->All())
                 for (const auto& tile : *list)
                     if (tile)
@@ -96,7 +96,7 @@ static void TestOnlyWhenAsked()
 {
     Wood w("pine", Solid::No, 9.0f);
     w.Frame();
-    CHECK(w.S().Count() > 50 && w.physics.Running() && w.physics.ScatteredCount() == 0);
+    CHECK(w.scatter.Runtime<ScatterComponent>().Count() > 50 && w.physics.Running() && w.physics.ScatteredCount() == 0);
     // solid trees alone make no physics world: nobody could walk into them
     Wood empty("pine", Solid::Trunk, 9.0f);
     CHECK(ScenePhysics::Needed(empty.scene));
@@ -116,7 +116,7 @@ static void TestATrunkStopsThePlayer()
     w.Frame();
     const XMFLOAT4X4 tree = w.Nearest(0, 0);
     const float size = Size(tree);
-    const ScatterSolids::Trunk trunk = ScatterSolids::TrunkOf(*w.Item().ModelOf(0, w.S().runtime.shapes.get()));
+    const ScatterSolids::Trunk trunk = ScatterSolids::TrunkOf(*w.Item().ModelOf(0, w.scatter.Runtime<ScatterComponent>().shapes.get()));
     CHECK(trunk.radius > 0.12f && trunk.radius < 0.21f && Near(trunk.x, 0.0f, 0.03f) && Near(trunk.z, 0.0f, 0.03f) && Near(trunk.height, 4.0f));     // the trunk, not the needles
 
     // straight at it: stopped where the trunk begins; past it, under the needles: not
@@ -147,7 +147,7 @@ static void TestRocksShareAShape()
     w.Frame();
     CHECK(w.physics.ScatteredCount() > 100 && ShapeCache::Get().Count() == 1);
     // as large as it is drawn: never above the model's highest point, and close to it
-    const FoliageModel& model = *w.Item().ModelOf(0, w.S().runtime.shapes.get());
+    const FoliageModel& model = *w.Item().ModelOf(0, w.scatter.Runtime<ScatterComponent>().shapes.get());
     int looked = 0;
     for (const XMFLOAT4X4& m : w.Things())
     {
@@ -166,7 +166,7 @@ static void TestRocksShareAShape()
 static void TestOnlyNearSomebody()
 {
     Wood w("pine", Solid::Trunk, 5.0f, 1025);
-    const size_t all = w.S().Count();
+    const size_t all = w.scatter.Runtime<ScatterComponent>().Count();
     w.Go({ -400, 0, -400 });
     w.Frame();
     const size_t here = w.physics.ScatteredCount();

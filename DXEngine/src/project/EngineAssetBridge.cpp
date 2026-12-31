@@ -124,7 +124,10 @@ namespace DXEngine
     {
         m_PreviousTerrains.clear();
         for (auto [entity, terrain] : alive.Registry().view<TerrainComponent>().each())
-            m_PreviousTerrains.push_back({ terrain.settings, TerrainBuild{ terrain.heightfield, terrain.splat, terrain.splatTextures, {}, {}, terrain.mix, terrain.mixTexture } });
+        {
+            const TerrainRuntime& images = RuntimeOf<TerrainComponent>(alive.Registry(), entity);
+            m_PreviousTerrains.push_back({ terrain.settings, TerrainBuild{ terrain.heightfield, terrain.splat, images.splatTextures, {}, {}, terrain.mix, images.mixTexture } });
+        }
         for (auto [entity, renderer] : alive.Registry().view<MeshRendererComponent>().each())
         {
             for (const std::shared_ptr<Material>& material : renderer.materials)

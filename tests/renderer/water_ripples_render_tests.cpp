@@ -308,14 +308,14 @@ int main(int argc, char** argv)
         CHECK(Same(s, plain));                          // (nothing in it moves by itself)
         water.Add<WaterRipplesComponent>();
         CHECK(Same(s, plain));                          // not running: another shader, the same picture
-        const RippleDraw* draw = water.Get<WaterRipplesComponent>().runtime.draw.get();
+        const RippleDraw* draw = water.Runtime<WaterRipplesComponent>().draw.get();
         CHECK(draw && draw->uploads == 1);
 
         s.game.Start(s.scene);
         Entity boat = Boat(s, { 3.0f, 0, -2.0f });
         for (int i = 0; i < 10; ++i) s.Frame();
         CHECK(Same(s, plain));                          // stands still
-        draw = water.Get<WaterRipplesComponent>().runtime.draw.get();
+        draw = water.Runtime<WaterRipplesComponent>().draw.get();
         const uint32_t uploads = draw->uploads;
         s.Draw();
         CHECK(draw->uploads == uploads);

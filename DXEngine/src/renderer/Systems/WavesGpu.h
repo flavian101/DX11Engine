@@ -11,6 +11,7 @@ namespace DXEngine
     class Scene;
     struct WaterBed;
     struct WaterWavesComponent;
+    struct WaterWavesRuntime;
     namespace RHI { class IGraphicsDevice; class ITexture; }
 
     // What a lake or a sea with waves is drawn from, the same for every view: made once for each bed.
@@ -39,7 +40,7 @@ namespace DXEngine
         // WaterWavesRuntime::draw of every water with waves (Renderer::Render, once a view): nothing at all while the ground stays as it is.
         void Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device);
         // The numbers of a draw for an eye at 'eye'.
-        WaveDraw DrawFor(const WaterWavesComponent& waves, const DirectX::XMFLOAT3& eye);
+        WaveDraw DrawFor(const WaterWavesComponent& waves, const WaterWavesRuntime& now, const DirectX::XMFLOAT3& eye);
         std::shared_ptr<Mesh> MakePatch(const std::shared_ptr<RHI::IGraphicsDevice>& device, int order = 0);      // 0..7, see PatchFor
     }
 }

@@ -53,7 +53,10 @@ struct Rig
 {
     std::shared_ptr<Skeleton> skeleton = OneBone();
     std::vector<std::shared_ptr<AnimationClip>> clips;
-    AnimationStatesComponent states;
+    std::shared_ptr<Scene> scene = std::make_shared<Scene>();
+    Entity who = scene->CreateEntity("Who");
+    AnimationStatesComponent& states = who.Add<AnimationStatesComponent>();
+    AnimationStatesRuntime& now = who.Runtime<AnimationStatesComponent>();
 
     AnimationState& State(const char* name, const char* clip, bool loop = true)
     {
@@ -71,10 +74,10 @@ struct Rig
     }
     AnimationStatePlayer& Player()
     {
-        if (!states.runtime.player) states.runtime.player = std::make_shared<AnimationStatePlayer>();
-        return *states.runtime.player;
+        if (!now.player) now.player = std::make_shared<AnimationStatePlayer>();
+        return *now.player;
     }
-    void Step(float seconds = 0.1f) { Player().Update(states, states.runtime.values, skeleton, clips, seconds); }
+    void Step(float seconds = 0.1f) { Player().Update(states, now.values, skeleton, clips, seconds); }
     float X() { return Player().Shown().bones[0].translation.x; }
     const std::string& Now() { return Player().Current(); }
 };
@@ -101,25 +104,25 @@ static void ConditionsDecide()
     r.Way("Go", "Still", { { "Speed", AnimationTest::Below, 0.5f } });
     r.Step();
     CHECK(r.Now() == "Still" && Near(r.X(), 0.0f));
-    AnimationStates::SetNumber(r.states, "Speed", 2.0f);
-    AnimationStates::SetYesNo(r.states, "Up", true);
+    AnimationStates::SetNumber(r.who, "Speed", 2.0f);
+    AnimationStates::SetYesNo(r.who, "Up", true);
     r.Step();
     CHECK(r.Now() == "Still");                                   // all of them, not one
-    AnimationStates::SetYesNo(r.states, "Up", false);
+    AnimationStates::SetYesNo(r.who, "Up", false);
     r.Step();
     CHECK(r.Now() == "Go" && Near(r.X(), 10.0f) && r.Player().LastTaken() == 0);
-    AnimationStates::SetNumber(r.states, "Speed", 0.75f);        // between the two: it stays what it is
+    AnimationStates::SetNumber(r.who, "Speed", 0.75f);        // between the two: it stays what it is
     r.Step();
     CHECK(r.Now() == "Go");
-    AnimationStates::SetNumber(r.states, "Speed", 0.0f);
+    AnimationStates::SetNumber(r.who, "Speed", 0.0f);
     r.Step();
     CHECK(r.Now() == "Still");
 
     // what is not there, or of another kind, is never true (and nothing breaks)
-    CHECK(!AnimationStates::SetNumber(r.states, "Up", 1.0f) && !AnimationStates::SetNumber(r.states, "nothing", 1.0f) && !AnimationStates::Fire(r.states, "Speed"));
-    CHECK(AnimationStates::SetNumber(r.states, "Speed", NAN) && AnimationStates::Get(r.states, "Speed") == 0.0f);
-    CHECK(!AnimationStates::Holds({ "Up", AnimationTest::Below, 5.0f }, r.states.runtime.values));
-    CHECK(!AnimationStates::Holds({ "nothing", AnimationTest::IsNot }, r.states.runtime.values));
+    CHECK(!AnimationStates::SetNumber(r.who, "Up", 1.0f) && !AnimationStates::SetNumber(r.who, "nothing", 1.0f) && !AnimationStates::Fire(r.who, "Speed"));
+    CHECK(AnimationStates::SetNumber(r.who, "Speed", NAN) && AnimationStates::Get(r.who, "Speed") == 0.0f);
+    CHECK(!AnimationStates::Holds({ "Up", AnimationTest::Below, 5.0f }, r.now.values));
+    CHECK(!AnimationStates::Holds({ "nothing", AnimationTest::IsNot }, r.now.values));
 }
 
 static void OrderAndAny()
@@ -128,7 +131,7 @@ static void OrderAndAny()
     r.Way("Still", "Go", { { "Up", AnimationTest::Is } });
     r.Way("Still", "Hit", { { "Up", AnimationTest::Is } });
     r.Step();
-    AnimationStates::SetYesNo(r.states, "Up", true);
+    AnimationStates::SetYesNo(r.who, "Up", true);
     r.Step();
     CHECK(r.Now() == "Go");                                      // the first of the list
 
@@ -136,7 +139,7 @@ static void OrderAndAny()
     q.Way("Still", "Go", { { "Up", AnimationTest::Is } });
     q.Way("", "Hit", { { "Up", AnimationTest::Is } });
     q.Step();
-    AnimationStates::SetYesNo(q.states, "Up", true);
+    AnimationStates::SetYesNo(q.who, "Up", true);
     q.Step();
     CHECK(q.Now() == "Hit");                                     // Any comes first
     for (int i = 0; i < 3; ++i) q.Step();
@@ -147,7 +150,7 @@ static void OrderAndAny()
     w.Way("Still", "Go", { { "Up", AnimationTest::Is } });
     w.Way("Go", "Still", { { "Up", AnimationTest::Is } });
     w.Step();
-    AnimationStates::SetYesNo(w.states, "Up", true);
+    AnimationStates::SetYesNo(w.who, "Up", true);
     w.Step(); CHECK(w.Now() == "Go");
     w.Step(); CHECK(w.Now() == "Still");
 
@@ -183,9 +186,9 @@ static void Signals()
     AnimationTransition& back = r.Way("Hit", "Still", {});
     back.moment = AnimationMoment::AtEnd;
     r.Step();
-    CHECK(AnimationStates::Fire(r.states, "Hit!") && AnimationStates::Get(r.states, "Hit!") == 1.0f);
+    CHECK(AnimationStates::Fire(r.who, "Hit!") && AnimationStates::Get(r.who, "Hit!") == 1.0f);
     r.Step();
-    CHECK(r.Now() == "Hit" && AnimationStates::Get(r.states, "Hit!") == 0.0f);       // used up
+    CHECK(r.Now() == "Hit" && AnimationStates::Get(r.who, "Hit!") == 0.0f);       // used up
     for (int i = 0; i < 4; ++i) r.Step();
     CHECK(r.Now() == "Hit");
     r.Step();
@@ -194,17 +197,17 @@ static void Signals()
     CHECK(r.Now() == "Still");
 
     // one that nobody wants is forgotten (0.2 s) and does not go off later
-    AnimationStates::GoTo(r.states, "Go", 0.0f);
+    AnimationStates::GoTo(r.who, "Go", 0.0f);
     r.Step();
-    AnimationStates::Fire(r.states, "Hit!");
+    AnimationStates::Fire(r.who, "Hit!");
     for (int i = 0; i < 4; ++i) r.Step();
-    AnimationStates::GoTo(r.states, "Still", 0.0f);
+    AnimationStates::GoTo(r.who, "Still", 0.0f);
     for (int i = 0; i < 4; ++i) r.Step();
     CHECK(r.Now() == "Still");
     // ... but one given a moment too early is still there
-    AnimationStates::GoTo(r.states, "Go", 0.0f); r.Step();
-    AnimationStates::Fire(r.states, "Hit!");
-    AnimationStates::GoTo(r.states, "Still", 0.0f); r.Step();
+    AnimationStates::GoTo(r.who, "Go", 0.0f); r.Step();
+    AnimationStates::Fire(r.who, "Hit!");
+    AnimationStates::GoTo(r.who, "Still", 0.0f); r.Step();
     r.Step();
     CHECK(r.Now() == "Hit");
 
@@ -213,7 +216,7 @@ static void Signals()
     q.Way("Still", "Go", { { "Hit!", AnimationTest::Fired }, { "Up", AnimationTest::Is } });
     q.Way("Still", "Hit", { { "Hit!", AnimationTest::Fired } });
     q.Step();
-    AnimationStates::Fire(q.states, "Hit!");
+    AnimationStates::Fire(q.who, "Hit!");
     q.Step();
     CHECK(q.Now() == "Hit");
 
@@ -223,13 +226,13 @@ static void Signals()
     w.Step();
     const auto hitTwice = [&]
     {
-        AnimationStates::Fire(w.states, "Hit!"); w.Step(); w.Step(); w.Step();
-        AnimationStates::Fire(w.states, "Hit!"); w.Step();
+        AnimationStates::Fire(w.who, "Hit!"); w.Step(); w.Step(); w.Step();
+        AnimationStates::Fire(w.who, "Hit!"); w.Step();
         return w.Player().Progress();
     };
     CHECK(Near(hitTwice(), 0.6f));
     again.restarts = true;
-    AnimationStates::Restart(w.states);
+    AnimationStates::Restart(w.who);
     CHECK(Near(hitTwice(), 0.0f));
 }
 
@@ -268,7 +271,7 @@ static void Moments()
         w.Step(0.0f);
         time = 0.0f;
         while (time < 0.6f) { w.Step(dt); time += dt; }
-        AnimationStates::SetYesNo(w.states, "Up", true);
+        AnimationStates::SetYesNo(w.who, "Up", true);
         if (time < 1.4f) { w.Step(0.01f); CHECK(w.Now() == "Still"); time += 0.01f; }
         while (w.Now() == "Still" && time < 5.0f) { w.Step(dt); time += dt; }
         CHECK(time >= 1.5f && time < 1.5f + dt + 0.01f);
@@ -282,13 +285,13 @@ static void BlendsAndTheirInterruption()
     r.Way("Still", "Go", { { "Up", AnimationTest::Is } }, 1.0f);
     r.Way("Go", "Hit", { { "Speed", AnimationTest::Above, 0.5f } }, 1.0f);
     r.Step();
-    AnimationStates::SetYesNo(r.states, "Up", true);
+    AnimationStates::SetYesNo(r.who, "Up", true);
     r.Step();
     CHECK(r.Now() == "Go" && r.Player().Leaving() == "Still" && Near(r.X(), 0.0f));      // begins where it was
     for (int i = 0; i < 5; ++i) r.Step();
     CHECK(Near(r.X(), 5.0f, 0.01f) && Near(r.Player().BlendProgress(), 0.5f));
     // left in the middle: on from the picture on screen
-    AnimationStates::SetNumber(r.states, "Speed", 1.0f);
+    AnimationStates::SetNumber(r.who, "Speed", 1.0f);
     const float before = r.X();
     r.Step(0.001f);
     CHECK(r.Now() == "Hit" && std::fabs(r.X() - before) < 0.1f);
@@ -305,7 +308,7 @@ static void BlendsAndTheirInterruption()
     q.Way("Walk", "Jump", { { "Up", AnimationTest::Is } }, 1000.0f);         // (so long that only the walk is seen)
     q.Step(0.0f);
     q.Step(0.75f);
-    AnimationStates::SetYesNo(q.states, "Up", true);
+    AnimationStates::SetYesNo(q.who, "Up", true);
     q.Step(0.05f);
     CHECK(q.Now() == "Jump" && Near(q.X(), 8.0f, 0.01f));
     q.Step(0.5f);
@@ -322,21 +325,21 @@ static void WhatEndedStays()
     for (int i = 0; i < 10; ++i) r.Step();
     CHECK(Near(r.X(), 10.0f) && Near(r.Player().Progress(), 1.0f));
     // a blend INTO something short goes on after that has ended (it neither stops nor jumps)
-    AnimationStates::GoTo(r.states, "Still", 0.0f); r.Step();
-    AnimationStates::GoTo(r.states, "Jump", 2.0f); r.Step();
+    AnimationStates::GoTo(r.who, "Still", 0.0f); r.Step();
+    AnimationStates::GoTo(r.who, "Jump", 2.0f); r.Step();
     for (int i = 0; i < 10; ++i) r.Step();
     CHECK(r.Player().IsBlending() && Near(r.X(), 30.0f, 0.1f));  // half of 50 and 10
     // to itself, with a blend: from what it showed to its beginning
     for (int i = 0; i < 11; ++i) r.Step();
     CHECK(Near(r.X(), 10.0f));
-    AnimationStates::GoTo(r.states, "Jump", 0.2f); r.Step();
+    AnimationStates::GoTo(r.who, "Jump", 0.2f); r.Step();
     CHECK(Near(r.X(), 10.0f, 0.01f));
     r.Step(0.1f);
     CHECK(Near(r.X(), 6.0f, 0.01f));                             // half of 10 and of 2
 
     // backwards
     r.states.states[0].speed = -1.0f;
-    AnimationStates::GoTo(r.states, "Jump", 0.0f); r.Step();
+    AnimationStates::GoTo(r.who, "Jump", 0.0f); r.Step();
     CHECK(Near(r.X(), 10.0f));
     r.Step(0.25f); CHECK(Near(r.X(), 5.0f));
     r.Step(1.0f);  CHECK(Near(r.X(), 0.0f));
@@ -348,8 +351,8 @@ static void ClipsThatAreNotThere()
     r.State("Nothing", "no such clip", false);
     r.Way("Nothing", "Go", {}).moment = AnimationMoment::AtEnd;
     r.Step();
-    AnimationStates::GoTo(r.states, "Hit", 0.0f); r.Step();
-    AnimationStates::GoTo(r.states, "Nothing", 0.0f); r.Step();
+    AnimationStates::GoTo(r.who, "Hit", 0.0f); r.Step();
+    AnimationStates::GoTo(r.who, "Nothing", 0.0f); r.Step();
     CHECK(r.Now() == "Nothing" && Near(r.X(), 20.0f));           // the last picture stays, not the first clip of the model
     r.Step();
     CHECK(r.Now() == "Go");                                      // and nobody is stuck in it
@@ -358,7 +361,7 @@ static void ClipsThatAreNotThere()
     AnimationState& both = AnimationStates::AddState(r.states, "Both");
     both.clips = { { "gone", 0.0f }, { "go", 1.0f } };
     both.blendBy = "Speed";
-    AnimationStates::GoTo(r.states, "Both", 0.0f); r.Step();
+    AnimationStates::GoTo(r.who, "Both", 0.0f); r.Step();
     CHECK(Near(r.X(), 10.0f));
 
     // a model with no clips, no skeleton, no states: nothing is shown, nothing breaks
@@ -398,13 +401,13 @@ static void FeetInStep()
     CHECK(mix(2).a == 2 && Near(mix(2).weightB, 0.0f) && mix(5).a == 2 && mix(5).b == 0 && Near(mix(5).weightB, 0.75f));
 
     // half walk, half run: both at the same place of their stride, which takes 0.75 s
-    AnimationStates::SetNumber(r.states, "Speed", 4.0f);
+    AnimationStates::SetNumber(r.who, "Speed", 4.0f);
     r.Step(0.0f);
     for (int i = 0; i < 6; ++i) r.Step(0.05f);
     CHECK(Near(r.Player().Progress(), 0.3f / 0.75f) && Near(r.X(), 0.4f));
     // half idle, half walk: the walk is as quick as ever (4 s of idle do not slow it down)
     Rig q = Gaits();
-    AnimationStates::SetNumber(q.states, "Speed", 1.0f);
+    AnimationStates::SetNumber(q.who, "Speed", 1.0f);
     q.Step(0.0f);
     q.Step(0.5f);
     CHECK(Near(q.Player().Progress(), 0.5f) && Near(q.X(), 0.25f));
@@ -414,7 +417,7 @@ static void FeetInStep()
     CHECK(Near(s.Player().Progress(), 0.25f));
 
     // a change of the number is no jump of the stride
-    AnimationStates::SetNumber(r.states, "Speed", 6.0f);
+    AnimationStates::SetNumber(r.who, "Speed", 6.0f);
     const float phase = r.Player().Progress();
     r.Step(0.05f);
     CHECK(Near(r.Player().Progress(), phase + 0.1f));
@@ -426,7 +429,7 @@ static void FeetKeepUp()
     const auto pace = [](float speed)
     {
         Rig r = Gaits(true);
-        AnimationStates::SetNumber(r.states, "Speed", speed);
+        AnimationStates::SetNumber(r.who, "Speed", speed);
         r.Step(0.0f); r.Step(0.1f);
         return r.Player().Progress() / 0.1f;                     // strides a second
     };
@@ -447,18 +450,18 @@ static void NumbersAreFollowed()
         Rig r = Gaits();
         r.states.values[0].smooth = 0.1f;
         r.Step(0.0f);
-        AnimationStates::SetNumber(r.states, "Speed", 10.0f);
+        AnimationStates::SetNumber(r.who, "Speed", 10.0f);
         for (int i = 0; i < frames; ++i) r.Step(0.1f / frames);
-        reached[k++] = AnimationStates::FindLive(r.states.runtime.values, "Speed")->smooth;
-        CHECK(AnimationStates::Holds({ "Speed", AnimationTest::Above, 9.0f }, r.states.runtime.values));
+        reached[k++] = AnimationStates::FindLive(r.now.values, "Speed")->smooth;
+        CHECK(AnimationStates::Holds({ "Speed", AnimationTest::Above, 9.0f }, r.now.values));
     }
     CHECK(Near(reached[0], reached[1], 0.01f) && Near(reached[0], 10.0f * (1.0f - std::exp(-1.0f)), 0.01f));
     // the first value is where it is, not a way up from 0
     Rig q = Gaits();
     q.states.values[0].smooth = 1.0f;
-    AnimationStates::SetNumber(q.states, "Speed", 6.0f);
+    AnimationStates::SetNumber(q.who, "Speed", 6.0f);
     q.Step(0.0f);
-    CHECK(Near(AnimationStates::FindLive(q.states.runtime.values, "Speed")->smooth, 6.0f));
+    CHECK(Near(AnimationStates::FindLive(q.now.values, "Speed")->smooth, 6.0f));
 }
 
 // ------------------------------------------------------------------ editing
@@ -469,23 +472,23 @@ static void NamesAreFollowed()
     r.Way("Still", "Go", { { "Speed", AnimationTest::Above, 1.0f } }, 1.0f);
     r.Way("", "Hit", { { "Hit!", AnimationTest::Fired } });
     r.Step();
-    AnimationStates::SetNumber(r.states, "Speed", 3.0f);
+    AnimationStates::SetNumber(r.who, "Speed", 3.0f);
     r.Step(); r.Step();
-    CHECK(AnimationStates::RenameState(r.states, "Go", "Hit") == "Hit 2");           // taken
-    CHECK(AnimationStates::RenameState(r.states, "Hit 2", "Walk") == "Walk" && r.states.transitions[0].to == "Walk");
-    CHECK(AnimationStates::RenameState(r.states, r.states.states[0].name, "Rest") == "Rest" && r.states.transitions[0].from == "Rest" && r.states.start == "Rest");
-    CHECK(AnimationStates::RenameState(r.states, "Rest", "") == "Rest" && AnimationStates::RenameState(r.states, "nobody", "x") == "nobody");
-    CHECK(AnimationStates::RenameValue(r.states, "Speed", "Pace") == "Pace" && r.states.transitions[0].conditions[0].value == "Pace" && r.states.states[1].blendBy == "Pace");
+    CHECK(AnimationStates::RenameState(r.states, "Go", "Hit", &r.now) == "Hit 2");           // taken
+    CHECK(AnimationStates::RenameState(r.states, "Hit 2", "Walk", &r.now) == "Walk" && r.states.transitions[0].to == "Walk");
+    CHECK(AnimationStates::RenameState(r.states, r.states.states[0].name, "Rest", &r.now) == "Rest" && r.states.transitions[0].from == "Rest" && r.states.start == "Rest");
+    CHECK(AnimationStates::RenameState(r.states, "Rest", "", &r.now) == "Rest" && AnimationStates::RenameState(r.states, "nobody", "x", &r.now) == "nobody");
+    CHECK(AnimationStates::RenameValue(r.states, "Speed", "Pace", &r.now) == "Pace" && r.states.transitions[0].conditions[0].value == "Pace" && r.states.states[1].blendBy == "Pace");
     const float x = r.X();
     r.Step(0.001f);
     CHECK(r.Now() == "Walk" && r.Player().IsBlending() && std::fabs(r.X() - x) < 0.1f);   // what plays goes on
-    CHECK(AnimationStates::Get(r.states, "Pace") == 3.0f);
+    CHECK(AnimationStates::Get(r.who, "Pace") == 3.0f);
 
     // a value more: the others keep what they are. Another kind under the same name: a new one
     AnimationStates::AddValue(r.states, "Pace", AnimationValueKind::Number).start = 7.0f;
     CHECK(r.states.values.back().name == "Pace 2");
     r.Step(0.001f);
-    CHECK(AnimationStates::Get(r.states, "Pace") == 3.0f && AnimationStates::Get(r.states, "Pace 2") == 7.0f);
+    CHECK(AnimationStates::Get(r.who, "Pace") == 3.0f && AnimationStates::Get(r.who, "Pace 2") == 7.0f);
 
     AnimationStates::RemoveValue(r.states, "Pace");
     CHECK(r.states.transitions[0].conditions.empty() && r.states.states[1].blendBy.empty());
@@ -505,7 +508,7 @@ static void OtherClipsAndBones()
 {
     // the model was imported again: other clips, other bones. The state is found again by its name
     Rig r = ThreeStates();
-    AnimationStates::GoTo(r.states, "Go", 0.0f);
+    AnimationStates::GoTo(r.who, "Go", 0.0f);
     r.Step();
     r.clips = { Clip("go", 1.0f, 77, 77) };
     r.Step();
@@ -531,20 +534,20 @@ static void TheSystem()
         e.Add<AnimatorComponent>(std::move(a));
         e.Add<AnimationStatesComponent>(r.states);
     }
-    const auto x = [&](Entity who) { return who.Get<AnimatorComponent>().boneMatrices.at(0)._14; };      // (transposed: the translation is in the last column)
+    const auto x = [&](Entity who) { return who.Runtime<AnimatorComponent>().boneMatrices.at(0)._14; };      // (transposed: the translation is in the last column)
     AnimationSystem::Update(scene, 0.1f);
     CHECK(Near(x(e), 0.0f));                                     // the states' clip, not the Animator's own
-    AnimationStates::SetYesNo(e.Get<AnimationStatesComponent>(), "Up", true);
+    AnimationStates::SetYesNo(e, "Up", true);
     AnimationSystem::Update(scene, 0.1f);
-    CHECK(Near(x(e), 10.0f) && AnimationStates::Current(e.Get<AnimationStatesComponent>()) == "Go");
+    CHECK(Near(x(e), 10.0f) && AnimationStates::Current(e) == "Go");
     // what is saved of the Animator does not change because the states play
     CHECK(e.Get<AnimatorComponent>().clip == 2 && e.Get<AnimatorComponent>().time == 0.25f && e.Get<AnimatorComponent>().playing);
 
     // paused: nothing moves on and nothing is decided
-    AnimationStates::Restart(e.Get<AnimationStatesComponent>());
+    AnimationStates::Restart(e);
     AnimationSystem::Pause(e.Get<AnimatorComponent>());
     AnimationSystem::Update(scene, 0.1f);
-    AnimationStates::SetYesNo(e.Get<AnimationStatesComponent>(), "Up", true);
+    AnimationStates::SetYesNo(e, "Up", true);
     AnimationSystem::Update(scene, 0.1f);
     CHECK(Near(x(e), 0.0f));
     AnimationSystem::Play(e.Get<AnimatorComponent>());
@@ -554,7 +557,7 @@ static void TheSystem()
     // a copy begins at the start and plays on its own
     Entity copy = scene.CreateEntity("Copy");
     ComponentRegistry::Get().CopyComponents(scene, e.Id(), scene, copy.Id());
-    CHECK(copy.Has<AnimationStatesComponent>() && !copy.Get<AnimationStatesComponent>().runtime.player && copy.Get<AnimationStatesComponent>().transitions.size() == 1);
+    CHECK(copy.Has<AnimationStatesComponent>() && !copy.Runtime<AnimationStatesComponent>().player && copy.Get<AnimationStatesComponent>().transitions.size() == 1);
     AnimationSystem::Update(scene, 0.1f);
     CHECK(Near(x(copy), 0.0f) && Near(x(e), 10.0f));
 
@@ -583,13 +586,13 @@ static void SharedByLinkedCopies()
     CHECK(b.Get<AnimationStatesComponent>().states.size() == 3 && b.Get<AnimationStatesComponent>().values.back().trigger == Uuid{ 1 });
     AnimationStatesComponent& own = b.Get<AnimationStatesComponent>();
     own.values.back().trigger = Uuid{ 2 };
-    AnimationStates::SetNumber(own, "Speed", 5.0f);
-    AnimationStates::GoTo(own, "Go", 0.0f);
+    AnimationStates::SetNumber(b, "Speed", 5.0f);
+    AnimationStates::GoTo(b, "Go", 0.0f);
     a.Get<AnimationStatesComponent>().states[0].speed = 3.0f;
     type->share(scene, a.Id(), scene, b.Id());
     const AnimationStatesComponent& now = b.Get<AnimationStatesComponent>();
     CHECK(now.states[0].speed == 3.0f && now.values.back().trigger == Uuid{ 2 });        // the change, but its own Trigger
-    CHECK(AnimationStates::Get(now, "Speed") == 5.0f && now.runtime.player);             // and what it was doing
+    CHECK(AnimationStates::Get(b, "Speed") == 5.0f && b.Runtime<AnimationStatesComponent>().player);             // and what it was doing
 }
 
 struct NoAssets : IAssetBridge
@@ -636,7 +639,7 @@ static void SavedAndLoaded()
     CHECK(back.transitions[1].from.empty() && back.transitions[1].restarts && back.transitions[2].moment == AnimationMoment::AtEnd);
 
     // what plays is not written: trying things out does not change the file
-    r.Step(); AnimationStates::SetNumber(s, "Speed", 5.0f); r.Step();
+    r.Step(); AnimationStates::SetNumber(r.who, "Speed", 5.0f); r.Step();
     CHECK(AnimationStatesJson::Write(s).Dump() == written.Dump());
 
     // a file that is wrong: said, and the rest is kept
@@ -653,11 +656,13 @@ static void SavedAndLoaded()
         { "value": "N", "above": "5" }, { "value": "N", "over": 5 }, { "value": "N", "below": null }, { "value": "Y", "is": "maybe" }, { "value": "S", "is": 1 } ] } ] })");
     CHECK(odd.ok);
     warnings.clear();
-    AnimationStatesComponent never = AnimationStatesJson::Read(ctx, odd.value);
+    Rig n;
+    AnimationStatesComponent& never = n.states;
+    never = AnimationStatesJson::Read(ctx, odd.value);
     CHECK(warnings.size() == 5 && never.values.size() == 3 && never.transitions.size() == 1 && never.transitions[0].conditions.size() == 5);
-    AnimationStates::SyncValues(never, never.runtime.values);
-    AnimationStates::SetNumber(never, "N", 100.0f); AnimationStates::SetYesNo(never, "Y", true); AnimationStates::Fire(never, "S");
-    for (const AnimationCondition& c : never.transitions[0].conditions) CHECK(!AnimationStates::Holds(c, never.runtime.values));
+    AnimationStates::SyncValues(never, n.now.values);
+    AnimationStates::SetNumber(n.who, "N", 100.0f); AnimationStates::SetYesNo(n.who, "Y", true); AnimationStates::Fire(n.who, "S");
+    for (const AnimationCondition& c : never.transitions[0].conditions) CHECK(!AnimationStates::Holds(c, n.now.values));
 }
 
 // ------------------------------------------------------------------ an animation on a key
@@ -673,7 +678,7 @@ static void OnAKey()
     CHECK(v && v->kind == AnimationValueKind::Signal && v->source == AnimationSource::Key && v->action == "Attack" && !AnimationStates::FindState(s, "hit")->loop);
     r.Step();
     CHECK(r.Now() == "Still");
-    AnimationStates::Fire(s, "Attack"); r.Step(0.02f);
+    AnimationStates::Fire(r.who, "Attack"); r.Step(0.02f);
     CHECK(r.Now() == "hit");
     for (int i = 0; i < 10; ++i) r.Step();
     CHECK(r.Now() == "Still");                                           // played, and back by itself
@@ -682,20 +687,20 @@ static void OnAKey()
     CHECK(AnimationSetup::AddOnKey(s, "hit", "Attack") == hit && s.states.size() == states && s.transitions.size() == ways);
     const std::string held = AnimationSetup::AddOnKey(s, "go", "Block", AnimationSetup::OnKey::Held);
     for (const AnimationState& a : s.states) for (const AnimationState& b : s.states) CHECK(&a == &b || std::fabs(a.place.x - b.place.x) > 100.0f || std::fabs(a.place.y - b.place.y) > 50.0f);
-    AnimationStates::SyncValues(s, s.runtime.values);
-    AnimationStates::SetYesNo(s, "Block", true); r.Step();
+    AnimationStates::SyncValues(s, r.now.values);
+    AnimationStates::SetYesNo(r.who, "Block", true); r.Step();
     for (int i = 0; i < 30; ++i) r.Step();
     CHECK(r.Now() == held && AnimationStates::FindState(s, held)->loop);
-    AnimationStates::Fire(s, "Attack"); r.Step(0.02f);                   // hits out of it, and holds it up again
+    AnimationStates::Fire(r.who, "Attack"); r.Step(0.02f);                   // hits out of it, and holds it up again
     CHECK(r.Now() == "hit");
     for (int i = 0; i < 10; ++i) r.Step();
     CHECK(r.Now() == held);
-    AnimationStates::SetYesNo(s, "Block", false); r.Step();
+    AnimationStates::SetYesNo(r.who, "Block", false); r.Step();
     CHECK(r.Now() == "Still");
     // who dies stays down
     const std::string dead = AnimationSetup::AddOnKey(s, "Rig|Death", "Death");
-    AnimationStates::SyncValues(s, s.runtime.values);
-    AnimationStates::Fire(s, "Death");
+    AnimationStates::SyncValues(s, r.now.values);
+    AnimationStates::Fire(r.who, "Death");
     for (int i = 0; i < 30; ++i) r.Step();
     CHECK(r.Now() == dead && AnimationStates::Problems(s, r.clips).empty());
     // one that waits for no action yet: said
@@ -743,7 +748,7 @@ static void WhichClipIsTheWalk()
         const std::string ground = r.Now();
         const auto say = [&](float up, bool on, float air)
         {
-            AnimationStates::SetNumber(r.states, "Up", up); AnimationStates::SetYesNo(r.states, "On the ground", on); AnimationStates::SetNumber(r.states, "In the air", air);
+            AnimationStates::SetNumber(r.who, "Up", up); AnimationStates::SetYesNo(r.who, "On the ground", on); AnimationStates::SetNumber(r.who, "In the air", air);
         };
         say(5.0f, false, 0.01f); r.Step(0.016f);
         if (some.jump >= 0) CHECK(r.Now() == "Jump" || some.idle + some.walk + some.run == -3);
@@ -769,13 +774,13 @@ static void WhatWentWrongOnce()
     r.Way("", "Hit", { { "Dead", AnimationTest::Is } }, 0.2f);
     r.Way("", "Go", { { "Up", AnimationTest::Is } }, 0.2f);
     r.Step();
-    AnimationStates::SetYesNo(r.states, "Up", true);
+    AnimationStates::SetYesNo(r.who, "Up", true);
     r.Step();
     CHECK(r.Now() == "Go");
-    AnimationStates::SetYesNo(r.states, "Dead", true);
+    AnimationStates::SetYesNo(r.who, "Dead", true);
     for (int i = 0; i < 5; ++i) { r.Step(); CHECK(r.Now() == "Hit"); }
     CHECK(Near(r.X(), 20.0f) && !r.Player().IsBlending());
-    AnimationStates::SetYesNo(r.states, "Dead", false);
+    AnimationStates::SetYesNo(r.who, "Dead", false);
     r.Step();
     CHECK(r.Now() == "Go");
 
@@ -790,10 +795,10 @@ static void WhatWentWrongOnce()
         move.blendBy = "Speed";
         w.State("Other", "other");
         w.Way("Move", "Other", {}, 0.2f).moment = AnimationMoment::AtEnd;
-        AnimationStates::SyncValues(w.states, w.states.runtime.values);
-        AnimationStates::SetNumber(w.states, "Speed", 2.0f);
+        AnimationStates::SyncValues(w.states, w.now.values);
+        AnimationStates::SetNumber(w.who, "Speed", 2.0f);
         for (int i = 0; i < 1 + start * 2; ++i) w.Step(0.02f);
-        AnimationStates::SetNumber(w.states, "Speed", 6.0f);
+        AnimationStates::SetNumber(w.who, "Speed", 6.0f);
         for (int i = 0; i < 17 && w.Now() == "Move"; ++i) w.Step(0.02f);
         CHECK(w.Now() == "Other");                               // at 0.6 of the run at the latest, not a round later
     }
@@ -802,17 +807,17 @@ static void WhatWentWrongOnce()
     Rig n = ThreeStates();
     n.State("Nothing", "no such clip");
     n.Step();
-    AnimationStates::GoTo(n.states, "Go", 0.0f); n.Step();
-    AnimationStates::GoTo(n.states, "Nothing", 0.0f); n.Step();
-    AnimationStates::GoTo(n.states, "Still", 0.4f); n.Step();
+    AnimationStates::GoTo(n.who, "Go", 0.0f); n.Step();
+    AnimationStates::GoTo(n.who, "Nothing", 0.0f); n.Step();
+    AnimationStates::GoTo(n.who, "Still", 0.4f); n.Step();
     CHECK(Near(n.X(), 10.0f, 0.01f));
     n.Step();
     CHECK(n.X() > 5.0f && n.X() < 10.0f);
     // and out of one that is taken away in the middle of it
     const float was = n.X();
-    AnimationStates::GoTo(n.states, "Hit", 0.4f); n.Step(); n.Step();
-    AnimationStates::GoTo(n.states, "Go", 0.0f); n.Step();
-    AnimationStates::GoTo(n.states, "Still", 0.4f); n.Step(); n.Step();
+    AnimationStates::GoTo(n.who, "Hit", 0.4f); n.Step(); n.Step();
+    AnimationStates::GoTo(n.who, "Go", 0.0f); n.Step();
+    AnimationStates::GoTo(n.who, "Still", 0.4f); n.Step(); n.Step();
     const float before = n.X();
     AnimationStates::RemoveState(n.states, "Go");
     n.Step(0.01f);
@@ -822,13 +827,13 @@ static void WhatWentWrongOnce()
     Rig b;
     b.clips = { Clip("move", 1.0f, 0, 10) };
     b.State("Move", "move");
-    b.Player().Update(b.states, b.states.runtime.values, b.skeleton, b.clips, 0.1f, 1.0f);
-    b.Player().Update(b.states, b.states.runtime.values, b.skeleton, b.clips, 0.3f, 1.0f);
+    b.Player().Update(b.states, b.now.values, b.skeleton, b.clips, 0.1f, 1.0f);
+    b.Player().Update(b.states, b.now.values, b.skeleton, b.clips, 0.3f, 1.0f);
     CHECK(Near(b.X(), 3.0f, 0.05f));
-    b.Player().Update(b.states, b.states.runtime.values, b.skeleton, b.clips, 0.1f, -1.0f);
+    b.Player().Update(b.states, b.now.values, b.skeleton, b.clips, 0.1f, -1.0f);
     CHECK(Near(b.X(), 2.0f, 0.05f));
     b.states.states[0].speed = -1.0f;
-    b.Player().Update(b.states, b.states.runtime.values, b.skeleton, b.clips, 0.1f, -1.0f);
+    b.Player().Update(b.states, b.now.values, b.skeleton, b.clips, 0.1f, -1.0f);
     CHECK(Near(b.X(), 3.0f, 0.05f));
 
     // the same for the one that keeps its own time (standing, beside a walk)
@@ -840,7 +845,7 @@ static void WhatWentWrongOnce()
         AnimationState& stands = AnimationStates::AddState(o.states, "Move");
         stands.clips = { { "stand", 0.0f, false }, { "walk", 2.0f } };
         stands.blendBy = "Speed"; stands.loop = loop;
-        const auto step = [&](float seconds, float speed) { o.Player().Update(o.states, o.states.runtime.values, o.skeleton, o.clips, seconds, speed); return o.X(); };
+        const auto step = [&](float seconds, float speed) { o.Player().Update(o.states, o.now.values, o.skeleton, o.clips, seconds, speed); return o.X(); };
         step(0.1f, 1.0f);
         CHECK(Near(step(1.0f, 1.0f), 10.0f, 0.05f));
         CHECK(Near(step(0.1f, -1.0f), 9.0f, 0.05f));
@@ -850,7 +855,7 @@ static void WhatWentWrongOnce()
             CHECK(Near(step(60.0f, 1.0f), 40.0f, 0.05f));        // over: its last picture
             CHECK(Near(step(1.0f, -1.0f), 30.0f, 0.05f));        // and back from there
         }
-        AnimationStates::Restart(o.states);                      // entered backwards: from its end
+        AnimationStates::Restart(o.who);                      // entered backwards: from its end
         step(0.1f, -1.0f);
         CHECK(Near(step(1.0f, -1.0f), 30.0f, 0.05f));
     }

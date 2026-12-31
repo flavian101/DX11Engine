@@ -148,7 +148,7 @@ struct Bench
             }
         return false;
     }
-    float FootAt(int bone) { return model.Get<AnimatorComponent>().boneMatrices.at(bone)._34; }
+    float FootAt(int bone) { return model.Runtime<AnimatorComponent>().boneMatrices.at(bone)._34; }
 };
 
 static void TheStrip()
@@ -172,7 +172,7 @@ static void TheStrip()
     const float by = (b.On(0.6f).x - b.On(0.25f).x);
     b.Mouse(ImVec2(at.x + by, at.y));
     CHECK(Near(b.Events()[0].at, 0.6f, 0.012f) && b.ctx.editsPending);
-    const AnimationEventsRuntime& rt = b.model.Get<AnimationEventsComponent>().runtime;
+    const AnimationEventsRuntime& rt = b.model.Runtime<AnimationEventsComponent>();
     CHECK(rt.lookClip == "Rig|Walk" && Near(rt.lookPart, 0.6f, 0.012f));
     AnimationSystem::Update(b.scene, 1.0f / 60.0f);
     CHECK(b.model.Get<AnimatorComponent>().time == 0.0f && rt.lookPart < 0.0f);
@@ -222,12 +222,12 @@ static void Footsteps()
     CHECK(dust.IsValid() && dust.Has<ParticleEmitterComponent>() && b.scene.GetParent(dust) == b.model);
     if (!dust.IsValid()) return;
     ParticleSystem::Update(b.scene, 0.5f);
-    CHECK(ParticleSystem::AliveCount(dust.Get<ParticleEmitterComponent>()) == 0);
+    CHECK(ParticleSystem::AliveCount(dust.Runtime<ParticleEmitterComponent>()) == 0);
     b.Draw(2);
     b.ctx.editsPending = false;
     CHECK(b.Click("Try it", row));
     ParticleSystem::Update(b.scene, 0.05f);
-    CHECK(ParticleSystem::AliveCount(dust.Get<ParticleEmitterComponent>()) == 33 && !b.ctx.editsPending);
+    CHECK(ParticleSystem::AliveCount(dust.Runtime<ParticleEmitterComponent>()) == 33 && !b.ctx.editsPending);
     if (!g_look.empty()) { b.Mouse(ImVec2(5, 5)); Picture(g_look + "/events.ppm"); }
     // ... and a sound of its own, that waits to be asked for: not the one that is there from the start
     b.scene.CreateEntity("Breath", b.model).Add<SoundComponent>();

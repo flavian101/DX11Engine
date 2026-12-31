@@ -93,7 +93,7 @@ int main(int argc, char** argv)
     TransformSystem::Update(scene);
     std::shared_ptr<const FoliageModels> shapes;
     ScatterSystem::Finish(scene, shapes, device);
-    const size_t plants = cover.Get<ScatterComponent>().Count();
+    const size_t plants = cover.Runtime<ScatterComponent>().Count();
     const float half = 0.5f * static_cast<float>(samples - 1) * settings.spacing;
     float lakeY = 0.0f;
     TerrainQuery::HeightAt(scene, 0.0f, 0.0f, lakeY);
@@ -252,12 +252,12 @@ int main(int argc, char** argv)
         const auto settle = [&](Entity scatter)
         {
             double worst = 0.0;
-            const double ms = Ms([&] { do worst = std::max(worst, frame().first); while (scatter.Get<ScatterComponent>().Working()); });
+            const double ms = Ms([&] { do worst = std::max(worst, frame().first); while (scatter.Runtime<ScatterComponent>().Working()); });
             return std::pair<double, double>(ms, worst);
         };
         const auto [madeMs, madeWorst] = settle(e);
         std::printf("a Scatter of 3 items on the terrain and 10 rocks: %zu things in %.0f ms, the slowest frame's world part %.1f ms\n",
-                    e.Get<ScatterComponent>().Count(), madeMs, madeWorst);
+                    e.Runtime<ScatterComponent>().Count(), madeMs, madeWorst);
         for (int i = 0; i < 5; ++i) frame();
         const auto [w1, r1] = frame();
         std::printf("    a frame: world %.1f + render %.1f ms (without it %.1f + %.1f)\n", w1, r1, w0, r0);
@@ -269,14 +269,14 @@ int main(int argc, char** argv)
         {
             ScatterComponent& s = e.Get<ScatterComponent>();
             std::vector<ScatterThing> some;
-            for (const ScatterPatch& p : s.runtime.placed->patches)
+            for (const ScatterPatch& p : e.Runtime<ScatterComponent>().placed->patches)
                 for (const auto& tile : p.tiles)
                     if (tile && some.size() < 1000 && !tile->ids.empty() && !tile->ids[0].empty()) some.push_back({ p.surface, p.item, tile->ids[0][0], 0 });
             if (!some.empty())
             {
                 ScatterThing one = some[some.size() / 2];
                 ScatterEditing::Standing at;
-                ScatterEditing::Find(scene, s, one, at);
+                ScatterEditing::Find(e, one, at);
                 const XMVECTOR to = XMVectorSet(at.world._41, at.world._42 + 0.1f, at.world._43, 1.0f), from = XMVectorAdd(to, XMVectorSet(6.0f, 9.0f, 8.0f, 0.0f));
                 PickResult hit;
                 ScenePicking::Raycast(scene, Ray(from, XMVector3Normalize(XMVectorSubtract(to, from))));                  // (its picking trees are made)
@@ -285,7 +285,7 @@ int main(int argc, char** argv)
                 for (int i = 0; i < 20; ++i)
                 {
                     at.world._41 += 0.05f;
-                    placeWorst = std::max(placeWorst, Ms([&] { ScatterEditing::Place(scene, s, one, at.world); }));
+                    placeWorst = std::max(placeWorst, Ms([&] { ScatterEditing::Place(e, one, at.world); }));
                     frameWorst = std::max(frameWorst, frame().first);
                 }
                 const auto [oneMs, w] = settle(e);
@@ -293,7 +293,7 @@ int main(int argc, char** argv)
                             pickMs, hit.thing ? "hit a thing" : hit ? "hit something else" : "MISSED", placeWorst, frameWorst, oneMs);
                 const double manyMs = Ms([&]
                 {
-                    for (ScatterThing& t : some) if (ScatterEditing::Find(scene, s, t, at)) { at.world._42 += 0.2f; ScatterEditing::Place(scene, s, t, at.world); }
+                    for (ScatterThing& t : some) if (ScatterEditing::Find(e, t, at)) { at.world._42 += 0.2f; ScatterEditing::Place(e, t, at.world); }
                 });
                 const auto [settled, manyWorst] = settle(e);
                 for (int i = 0; i < 3; ++i) frame();
@@ -315,16 +315,16 @@ int main(int argc, char** argv)
             for (int i = 0; i < 60; ++i)
             {
                 dab.point = { -60.0f + 2.0f * i, 0.0f, 0.0f };
-                dabWorst = std::max(dabWorst, Ms([&] { ScatterPainting::Apply(scene, s, ids, dab); }));
+                dabWorst = std::max(dabWorst, Ms([&] { ScatterPainting::Apply(e, ids, dab); }));
                 frameWorst = std::max(frameWorst, frame().first);
             }
             const auto [strokeMs, w] = settle(e);
             dab.radius = 200.0f;                         // (the widest there is)
             dab.amount = 0.1f;
             dab.point = {};
-            const double allMs = Ms([&] { ScatterPainting::Apply(scene, s, ids, dab); });
+            const double allMs = Ms([&] { ScatterPainting::Apply(e, ids, dab); });
             double heldWorst = 0.0;
-            for (int i = 0; i < 10; ++i) heldWorst = std::max(heldWorst, Ms([&] { ScatterPainting::Apply(scene, s, ids, dab); }));
+            for (int i = 0; i < 10; ++i) heldWorst = std::max(heldWorst, Ms([&] { ScatterPainting::Apply(e, ids, dab); }));
             const auto [allSettled, allWorst] = settle(e);
             size_t tiles = 0;
             for (const ScatterMask& m : s.masks) tiles += m.TileCount();
@@ -337,7 +337,7 @@ int main(int argc, char** argv)
             s.masks.clear();
             s.edits.clear();
             settle(e);
-            const size_t before = s.Count();
+            const size_t before = e.Runtime<ScatterComponent>().Count();
             const uint32_t pines = s.items[1].id;
             ScatterItem grass = ScatterComponent::ItemOf("grass");
             grass.spacing = 0.5f;
@@ -345,20 +345,20 @@ int main(int argc, char** argv)
             grass.rules[0].items = { pines };
             s.AddItem(grass);
             const auto [followMs, followWorst] = settle(e);
-            const size_t followers = s.Count() - before;
+            const size_t followers = e.Runtime<ScatterComponent>().Count() - before;
             ScatterThing pine;
-            for (const ScatterPatch& p : s.runtime.placed->patches)
+            for (const ScatterPatch& p : e.Runtime<ScatterComponent>().placed->patches)
                 for (const auto& tile : p.tiles)
                     if (!pine.id && p.item == pines && tile && !tile->ids.empty() && !tile->ids[0].empty()) pine = { p.surface, p.item, tile->ids[0][0], 0 };
             ScatterEditing::Standing at;
             double worst = 0.0, lastMs = 0.0;
             size_t made = 0, kept = 0;
-            if (ScatterEditing::Find(scene, s, pine, at))
+            if (ScatterEditing::Find(e, pine, at))
             {
-                for (int i = 0; i < 20; ++i) { at.world._41 += 0.1f; ScatterEditing::Place(scene, s, pine, at.world); worst = std::max(worst, frame().first); }
+                for (int i = 0; i < 20; ++i) { at.world._41 += 0.1f; ScatterEditing::Place(e, pine, at.world); worst = std::max(worst, frame().first); }
                 lastMs = settle(e).first;
-                made = s.runtime.placed->tilesMade;
-                kept = s.runtime.placed->tilesKept;
+                made = e.Runtime<ScatterComponent>().placed->tilesMade;
+                kept = e.Runtime<ScatterComponent>().placed->tilesKept;
             }
             std::printf("    %zu tufts that follow the pines: made in %.0f ms (slowest world part %.1f ms); a pine dragged over 20 frames: world part %.1f ms at most, right %.0f ms after the last (%zu tiles made, %zu kept)\n",
                         followers, followMs, followWorst, worst, lastMs, made, kept);
@@ -388,7 +388,7 @@ int main(int argc, char** argv)
         const double backMs = Ms([&] { with.Restore(scene, bridge); });
         Entity back = scene.FindByUuid(scatterId);
         const auto [w2, r2] = frame();
-        const size_t there = back.Get<ScatterComponent>().Count();
+        const size_t there = back.Runtime<ScatterComponent>().Count();
         const auto [undoMs, undoWorst] = settle(back);
         std::printf("    undo with it: step %.1f ms, load %.1f ms, then frame 1: world %.1f + render %.1f ms with %zu things there, settled %.0f ms later\n",
                     takeMs, backMs, w2, r2, there, undoMs);
@@ -436,7 +436,7 @@ int main(int argc, char** argv)
             if (i >= kFrames - kLast) resting += ms / kLast;
         }
         size_t still = 0;
-        for (const entt::entity id : boxes) still += scene.Wrap(id).Get<RigidBodyComponent>().runtime.resting ? 1 : 0;
+        for (const entt::entity id : boxes) still += scene.Wrap(id).Runtime<RigidBodyComponent>().resting ? 1 : 0;
         std::printf("playing with %zu boxes that fall, up to %zu solid scattered things and a walker: %.1f ms to begin, physics %.2f ms a frame in the first 5 s (%.2f at most), %.2f ms in the last 5 of 30 s (%zu lie still)\n",
                     boxes.size(), scattered, beginMs, settling, worst, resting, still);
     }

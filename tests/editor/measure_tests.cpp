@@ -72,7 +72,8 @@ static void TestOnAnAnimatedModel()
     body.Add<SkinnedMeshComponent>();
     XMFLOAT4X4 bone;
     XMStoreFloat4x4(&bone, XMMatrixIdentity());
-    body.Add<AnimatorComponent>().boneMatrices = { bone };
+    body.Add<AnimatorComponent>();
+    body.Runtime<AnimatorComponent>().boneMatrices = { bone };
     TransformSystem::Update(scene);
     SurfaceProbe probe;
     XMFLOAT3 p{};
@@ -85,7 +86,7 @@ static void TestOnAnAnimatedModel()
 
     // another pose (lifted by 0.5, twice as large; the bones are stored transposed), and the character moved by its Animator's place
     XMStoreFloat4x4(&bone, XMMatrixTranspose(XMMatrixScaling(2, 2, 2) * XMMatrixTranslation(0, 0.5f, 0)));
-    body.Get<AnimatorComponent>().boneMatrices = { bone };
+    body.Runtime<AnimatorComponent>().boneMatrices = { bone };
     body.Get<TransformComponent>().position = { 3, 0, 0 };
     TransformSystem::Update(scene);
     CHECK(Ask(probe, scene, 4.0f, 1.5f, false, true, p) == Answer::Found && Near(p.z, 2.0f * kSurface, 1e-2f));
@@ -104,7 +105,8 @@ static void TestHoveringDoesNotWait()
     body.Add<SkinnedMeshComponent>();
     XMFLOAT4X4 bone;
     XMStoreFloat4x4(&bone, XMMatrixIdentity());
-    body.Add<AnimatorComponent>().boneMatrices = { bone };
+    body.Add<AnimatorComponent>();
+    body.Runtime<AnimatorComponent>().boneMatrices = { bone };
     TransformSystem::Update(scene);
     SurfaceProbe probe;
     XMFLOAT3 p{};
@@ -122,7 +124,7 @@ static void TestHoveringDoesNotWait()
     for (int i = 1; i <= 3; ++i)                                                   // it moves between the questions
     {
         XMStoreFloat4x4(&bone, XMMatrixTranspose(XMMatrixTranslation(0, 0, -0.1f * i)));
-        body.Get<AnimatorComponent>().boneMatrices = { bone };
+        body.Runtime<AnimatorComponent>().boneMatrices = { bone };
         CHECK(Ask(probe, scene, 0.5f, 0.5f, false, false, p, &lagging) == Answer::Found);
         if (i == 1) CHECK(lagging && Near(p.z, kSurface, 5e-3f));                  // the pose before
     }
@@ -131,7 +133,7 @@ static void TestHoveringDoesNotWait()
 
     // it stops: the hovering catches up by itself
     XMStoreFloat4x4(&bone, XMMatrixTranspose(XMMatrixTranslation(0, 0, -0.5f)));
-    body.Get<AnimatorComponent>().boneMatrices = { bone };
+    body.Runtime<AnimatorComponent>().boneMatrices = { bone };
     lagging = true;
     for (int i = 0; i < 1000 && lagging; ++i)
     {

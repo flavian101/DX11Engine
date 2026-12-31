@@ -5,7 +5,7 @@
 
 namespace DXEngine
 {
-    struct TerrainComponent;
+    struct TerrainRuntime;
     struct SampleRect;
     class Material;
     namespace RHI { class IGraphicsDevice; class ITexture; }
@@ -29,6 +29,6 @@ namespace DXEngine
 
         // Puts the terrain's two images into the material's splat slots, or takes them out when the terrain has none (then the shader shows layer 0 everywhere).
         // Cheap when nothing changed: it only compares pointers, so the renderer may call it every frame.
-        void Bind(const TerrainComponent& terrain, Material& material);
+        void Bind(const TerrainRuntime& terrain, Material& material);
     }
 }

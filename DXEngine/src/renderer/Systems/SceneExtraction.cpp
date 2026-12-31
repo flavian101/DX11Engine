@@ -89,9 +89,9 @@ namespace DXEngine
         }
 
         // The terrain's ground on the GPU, ready to draw (null when it is not: no images yet, an empty tree).
-        const TerrainGpuGround* GpuGround(const TerrainComponent& terrain)
+        const TerrainGpuGround* GpuGround(const TerrainComponent& terrain, const TerrainRuntime& now)
         {
-            const TerrainGpuGround* g = terrain.gpu.get();
+            const TerrainGpuGround* g = now.gpu.get();
             return g && g->heights && g->patch && g->patch->IsValid() && !g->tree.Empty() && terrain.heightfield
                        && g->source == terrain.heightfield.get() ? g : nullptr;
         }
@@ -114,7 +114,7 @@ namespace DXEngine
             return g.tree.Sanitize(s);
         }
 
-        TerrainPatchDraw MakePatchDraw(const TerrainGpuGround& g, const TerrainComponent& terrain, bool layered, const TerrainQuadtree::Settings& s,
+        TerrainPatchDraw MakePatchDraw(const TerrainGpuGround& g, const TerrainComponent& terrain, const TerrainRuntime& now, bool layered, const TerrainQuadtree::Settings& s,
                                        const XMFLOAT3& eye)
         {
             TerrainPatchDraw d;
@@ -130,16 +130,16 @@ namespace DXEngine
             c.perSample = static_cast<float>(1u << g.tree.Fine());
 
             if (!layered) return d;
-            const TerrainLayerArraySet* arrays = terrain.layerArrays.get();
+            const TerrainLayerArraySet* arrays = now.layerArrays.get();
             if (arrays && !arrays->color) arrays = nullptr;
             const std::array<TerrainLayerArrays::SliceRange, 4> ranges = TerrainLayerArrays::Ranges(terrain);
             const auto bits = [&](uint32_t mask, const TerrainLayerArrays::SliceRange& r) { return static_cast<float>((mask >> r.first) & ((1u << r.count) - 1u)); };
 
             // the other biomes (TerrainBlend): what both stages need to draw and displace them, and the mix that says where
             const uint32_t sets = static_cast<uint32_t>(std::min<size_t>(terrain.blends.size(), TerrainBlend::kMaxSets));
-            if (sets > 0 && terrain.mixTexture)
+            if (sets > 0 && now.mixTexture)
             {
-                d.mix = terrain.mixTexture.get();
+                d.mix = now.mixTexture.get();
                 c.blend = { static_cast<float>(sets), 1.0f, 0.0f, 0.0f };
                 for (uint32_t b = 0; b < sets; ++b)
                 {
@@ -176,8 +176,8 @@ namespace DXEngine
                 c.layerSlices = static_cast<float>(ranges[0].count);          // the own layers' (the other biomes' are in setInfo)
                 c.layerTexels = static_cast<float>(arrays->size);
             }
-            d.splat0 = terrain.splatTextures[0].get();
-            d.splat1 = d.splat0 ? terrain.splatTextures[1].get() : nullptr;
+            d.splat0 = now.splatTextures[0].get();
+            d.splat1 = d.splat0 ? now.splatTextures[1].get() : nullptr;
             c.splats = d.splat1 ? 2.0f : (d.splat0 ? 1.0f : 0.0f);
             return d;
         }
@@ -185,12 +185,12 @@ namespace DXEngine
         // The rock of the terrain's cliffs, when there is any to draw.
         const CliffSkin* CliffsOf(const entt::registry& reg, entt::entity entity, TerrainPatchDraw& draw)
         {
-            const CliffsComponent* cliffs = reg.try_get<CliffsComponent>(entity);
-            if (!cliffs || !cliffs->runtime.skin) return nullptr;
-            const CliffSettings& s = cliffs->runtime.skin->From().Inputs().settings;
+            const CliffSkin* skin = RuntimeOf<CliffsComponent>(reg, entity).skin.get();
+            if (!skin) return nullptr;
+            const CliffSettings& s = skin->From().Inputs().settings;
             draw.constants.cliffRock = static_cast<float>(s.rockLayer);
             draw.constants.cliffLedge = static_cast<float>(s.ledgeLayer);
-            return cliffs->runtime.skin.get();
+            return skin;
         }
 
         XMFLOAT3 ToTerrainSpace(const XMFLOAT4X4& world, const XMFLOAT3& p)
@@ -228,11 +228,11 @@ namespace DXEngine
 
             const entt::entity owner = AnimationSystem::FindAnimatorEntity(scene, entity);
             if (owner == entt::null) return skin;
-            const AnimatorComponent* animator = reg.try_get<AnimatorComponent>(owner);
+            const AnimatorRuntime& animator = RuntimeOf<AnimatorComponent>(std::as_const(reg), owner);
             const TransformComponent* ownerTransform = reg.try_get<TransformComponent>(owner);
-            if (!animator || animator->boneMatrices.empty() || !ownerTransform) return skin;
+            if (animator.boneMatrices.empty() || !ownerTransform) return skin;
 
-            skin.bones = &animator->boneMatrices;
+            skin.bones = &animator.boneMatrices;
             skin.space = &ownerTransform->world;
             return skin;
         }
@@ -480,14 +480,15 @@ namespace DXEngine
                 through.place.water = material->GetShadingModel() == ShadingModel::Water;
                 through.place.fall = material->GetShadingModel() == ShadingModel::Waterfall;
                 if (through.place.water)
-                    if (const WaterRipplesComponent* rings = reg.try_get<WaterRipplesComponent>(entity)) through.ripples = rings->runtime.draw.get();
+                    through.ripples = RuntimeOf<WaterRipplesComponent>(std::as_const(reg), entity).draw.get();
                 if (through.place.water)
-                    if (const WaterWavesComponent* waves = reg.try_get<WaterWavesComponent>(entity); waves && waves->runtime.draw && waves->runtime.draw->image && waves->runtime.bed)
+                    if (const WaterWavesRuntime& waves = RuntimeOf<WaterWavesComponent>(std::as_const(reg), entity); waves.draw && waves.draw->image && waves.bed)
                     {
-                        through.waves = waves;
+                        through.waves = &reg.get<WaterWavesComponent>(entity);
+                        through.wavesNow = &waves;
                         // (the eye in a trough, or under a crest, is on the side of the water it is on there)
-                        const WaterBed& bed = *waves->runtime.bed;
-                        through.place.box.Center.y += waves->runtime.waves.HeightAt(waves->runtime.now, camera.position.x, camera.position.z,
+                        const WaterBed& bed = *waves.bed;
+                        through.place.box.Center.y += waves.waves.HeightAt(waves.now, camera.position.x, camera.position.z,
                                                                                     [&](float x, float z) { return bed.DepthAt(x, z); });
                     }
                 m_TransparentScratch.push_back(through);
@@ -498,13 +499,14 @@ namespace DXEngine
         // in TerrainPatch.vs.hlsl. A terrain whose ground is not on the GPU yet (no device: WorldSystems makes it) draws nothing.
         for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
         {
+            const TerrainRuntime& now = RuntimeOf<TerrainComponent>(std::as_const(reg), entity);
             if (!renderer.visible || renderer.mesh || IsHidden(entity)) continue;                  // a mesh set on purpose is drawn by the loop above
             // A terrain made of texture layers reads its painted weights from two images of its own: hand them to the material (a pointer
             // compare when nothing changed, so a stroke, an undo or a scene that was just loaded all arrive here the same way)
             if (!renderer.materials.empty() && renderer.materials[0] && renderer.materials[0]->GetShadingModel() == ShadingModel::Terrain)
-                TerrainSplatGpu::Bind(terrain, *renderer.materials[0]);
+                TerrainSplatGpu::Bind(now, *renderer.materials[0]);
 
-            if (const TerrainGpuGround* g = GpuGround(terrain))
+            if (const TerrainGpuGround* g = GpuGround(terrain, now))
             {
                 const std::shared_ptr<Material>* material = !renderer.materials.empty() && renderer.materials[0] ? &renderer.materials[0] : nullptr;
                 if (!material) continue;
@@ -519,7 +521,7 @@ namespace DXEngine
                 ViewVolume local;
                 if (m_Config.frustumCulling) local = frustum.Moved(XMMatrixInverse(nullptr, XMLoadFloat4x4(&transform.world)));
                 g->tree.Select(eye, settings, m_Config.frustumCulling ? &local : nullptr, m_NodeScratch);
-                m_PatchDraws.push_back(MakePatchDraw(*g, terrain, layered, settings, eye));
+                m_PatchDraws.push_back(MakePatchDraw(*g, terrain, now, layered, settings, eye));
 
                 // the rock on its steep ground: ordinary meshes, a draw a piece
                 if (const CliffSkin* cliffs = CliffsOf(reg, entity, m_PatchDraws.back()))
@@ -604,7 +606,7 @@ namespace DXEngine
             for (const HighlightedThing& h : *m_HighlightedThings)
                 if (const entt::entity e = static_cast<entt::entity>(h.scatter); reg.valid(e))
                     if (const ScatterComponent* scatter = reg.try_get<ScatterComponent>(e))
-                        if (const ScatterEditing::Drawn d = ScatterEditing::DrawnAs(*scatter, h.thing); d.tile)
+                        if (const ScatterEditing::Drawn d = ScatterEditing::DrawnAs(*scatter, RuntimeOf<ScatterComponent>(std::as_const(reg), e), h.thing); d.tile)
                             m_MarkedScratch.push_back({ &d.tile->matrices[d.variant], d.index, h.style });
         ForEachScattered(scene, [&](const Scattered& s)
         {
@@ -803,11 +805,11 @@ namespace DXEngine
             else if (c.waves)
             {
                 // the nodes of its grid in view, as a terrain's
-                const WaterWavesRuntime& rt = c.waves->runtime;
+                const WaterWavesRuntime& rt = *c.wavesNow;
                 const XMFLOAT3 eye = m_Config.lodFrozen ? m_Config.lodFrozenAt : camera.position;
                 rt.draw->grid.Select(*rt.bed, eye, rt.waves.Highest(), rt.waves.Furthest(), m_Config.frustumCulling ? &frustum : nullptr, m_WaveNodeScratch);
                 if (m_WaveNodeScratch.empty()) continue;
-                m_WaveDraws.push_back(WavesGpu::DrawFor(*c.waves, eye));
+                m_WaveDraws.push_back(WavesGpu::DrawFor(*c.waves, rt, eye));
                 DrawItem item = makeItem(c, static_cast<uint32_t>(m_WaveNodeScratch.size()));
                 item.mesh = rt.draw->PatchFor(camera.view._13, camera.view._33);
                 item.submeshIndex = 0;
@@ -829,7 +831,7 @@ namespace DXEngine
                 out.instances.push_back(InstanceGPU{ c.world });
             }
             out.transparent.back().bounds = c.place.box;
-            if (c.waves) out.transparent.back().bounds.Extents.y += 2.0f * c.waves->runtime.waves.Highest();
+            if (c.waves) out.transparent.back().bounds.Extents.y += 2.0f * c.wavesNow->waves.Highest();
         }
 
         // highlighted: the weakest style first, so where two overlap the stronger one is written last and wins
@@ -883,10 +885,10 @@ namespace DXEngine
     void SceneExtraction::ForEachScattered(Scene& scene, Use&& use) const
     {
         entt::registry& reg = scene.Registry();
-        EachScatter(reg, [&](entt::entity entity, const ScatterComponent& scatter)
+        EachScatter(reg, [&](entt::entity entity, const ScatterComponent& scatter, const ScatterRuntime& now)
         {
             if (IsHidden(entity)) return;
-            for (const ScatterComponent::Runtime::Draw& draw : scatter.runtime.draws)
+            for (const ScatterRuntime::Draw& draw : now.draws)
             {
                 if (draw.item >= scatter.items.size() || (m_Hidden && m_Hidden->count(draw.surface) != 0)) continue;      // (what stands on a hidden thing is hidden)
                 const ScatterItem& item = scatter.items[draw.item];
@@ -904,7 +906,7 @@ namespace DXEngine
                     s.shape = !item.variants[variant].loaded;
                     s.largest = 0.0f;
                     for (const std::shared_ptr<const ScatterTile>& tile : tiles) if (tile) s.largest = std::max(s.largest, tile->largest);
-                    s.model = tiles.empty() ? nullptr : item.ModelOf(variant, scatter.runtime.shapes.get());
+                    s.model = tiles.empty() ? nullptr : item.ModelOf(variant, now.shapes.get());
                     if (!s.model) continue;
                     m_ScatteredScratch.clear();
                     for (const std::shared_ptr<const ScatterTile>& tile : tiles)
@@ -987,9 +989,10 @@ namespace DXEngine
         // sphere is what the light's volume culls. A terrain with holes casts through a pixel shader that leaves them out.
         for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
         {
+            const TerrainRuntime& now = RuntimeOf<TerrainComponent>(std::as_const(reg), entity);
             if (!renderer.visible || !renderer.castsShadows || renderer.mesh || IsHidden(entity)) continue;
 
-            if (const TerrainGpuGround* g = camera ? GpuGround(terrain) : nullptr)
+            if (const TerrainGpuGround* g = camera ? GpuGround(terrain, now) : nullptr)
             {
                 const std::shared_ptr<Material>* material = !renderer.materials.empty() && renderer.materials[0] ? &renderer.materials[0] : nullptr;
                 if (!material || (*material)->GetRenderQueue() != RenderQueue::Opaque) continue;
@@ -998,7 +1001,7 @@ namespace DXEngine
                 const bool layered = DrawsLayers(terrain, **material);
                 const TerrainQuadtree::Settings settings = PatchSettings(*g, terrain, layered, m_Config);
                 g->tree.Select(eye, settings, nullptr, m_NodeScratch);
-                m_PatchDraws.push_back(MakePatchDraw(*g, terrain, layered, settings, eye));
+                m_PatchDraws.push_back(MakePatchDraw(*g, terrain, now, layered, settings, eye));
                 for (const TerrainQuadtree::Node& node : m_NodeScratch)
                 {
                     CasterCandidate c;
@@ -1015,11 +1018,11 @@ namespace DXEngine
                     c.order               = static_cast<uint32_t>(m_CasterScratch.size());
                     m_CasterScratch.push_back(c);
                 }
-                if (const CliffsComponent* cliffs = reg.try_get<CliffsComponent>(entity); cliffs && cliffs->runtime.skin)
+                if (const CliffSkin* skin = RuntimeOf<CliffsComponent>(std::as_const(reg), entity).skin.get())
                 {
                     const float scale = std::max({ AxisLength(transform.world._11, transform.world._12, transform.world._13), AxisLength(transform.world._21, transform.world._22, transform.world._23),
                                                    AxisLength(transform.world._31, transform.world._32, transform.world._33) });
-                    for (const std::shared_ptr<CliffTile>& tile : cliffs->runtime.skin->Tiles())
+                    for (const std::shared_ptr<CliffTile>& tile : skin->Tiles())
                     {
                         if (!tile->mesh || !tile->mesh->IsValid()) continue;
                         CasterCandidate c;

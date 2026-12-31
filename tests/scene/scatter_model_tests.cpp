@@ -96,7 +96,7 @@ static void TestDrawnAndSaved()
         ScatterSystem::Finish(scene);
         const ScatterComponent& s = scene.FindByUuid(id).Get<ScatterComponent>();
         const ScatterVariant& v = s.items[0].variants[0];
-        CHECK(s.Count() > 50 && v.loaded && v.loaded->parts.size() == 2);
+        CHECK(scene.FindByUuid(id).Runtime<ScatterComponent>().Count() > 50 && v.loaded && v.loaded->parts.size() == 2);
         if (!v.loaded) return;
         SceneExtraction extraction;
         BatchQueue batches;
@@ -111,13 +111,13 @@ static void TestDrawnAndSaved()
                 CHECK(d.material == (p == 0 ? v.loaded->materials[0] : v.materials[1]));
                 for (uint32_t i = 0; i < d.instanceCount; ++i) CHECK(batches.instances[d.firstInstance + i].world._42 > 0.2f);       // above the ground, at its part's height
             }
-        CHECK(shown[0] == s.Count() && shown[1] == s.Count());
+        CHECK(shown[0] == scene.FindByUuid(id).Runtime<ScatterComponent>().Count() && shown[1] == scene.FindByUuid(id).Runtime<ScatterComponent>().Count());
         std::vector<ShadowCaster> casters;
         std::vector<DirectX::BoundingSphere> bounds;
         extraction.ExtractShadowCasters(scene, casters, bounds, &above);
         size_t instances = 0;
         for (const ShadowCaster& c : casters) instances += c.InstanceCount();
-        CHECK(instances == 2 * s.Count());
+        CHECK(instances == 2 * scene.FindByUuid(id).Runtime<ScatterComponent>().Count());
     };
     drawn();
 

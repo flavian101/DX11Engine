@@ -327,7 +327,7 @@ static void TestInScene()
     sea.Add<WaterWavesComponent>().settings = { 1.0f, 20.0f, 90.0f, 0.5f, 0.6f };
     CHECK(WaterWaves::LiftAt(sea, 200.0f, 0.0f) == 0.0f);                    // not looked at yet
     waves.Update(scene, now);
-    const WaterWavesRuntime& rt = sea.Get<WaterWavesComponent>().runtime;
+    const WaterWavesRuntime& rt = sea.Runtime<WaterWavesComponent>();
     CHECK(rt.bed && rt.time == 0.5);
     float most = 0.0f, land = 0.0f;
     for (int i = 0; i < 300; ++i)
@@ -343,23 +343,23 @@ static void TestInScene()
     CHECK(std::fabs(soon - WaterWaves::LiftAt(sea, 200.0f, 0.0f)) < 1e-3f);
 
     // the ground rises: its bed is read again, and only then
-    const std::shared_ptr<const WaterBed> before = sea.Get<WaterWavesComponent>().runtime.bed;
+    const std::shared_ptr<const WaterBed> before = sea.Runtime<WaterWavesComponent>().bed;
     waves.Update(scene, now);
-    CHECK(sea.Get<WaterWavesComponent>().runtime.bed == before);
+    CHECK(sea.Runtime<WaterWavesComponent>().bed == before);
     ground.Get<TerrainComponent>().heightfield->At(100, 64) = -1.0f;
     TerrainEditing::Publish(scene, ground, { 100, 64, 100, 64 }, nullptr);
     bodies.Update(scene, nullptr);
     waves.Update(scene, now);
-    CHECK(sea.Get<WaterWavesComponent>().runtime.bed != before && std::fabs(sea.Get<WaterWavesComponent>().runtime.bed->DepthAt(36.0f, 0.0f) - 1.0f) < 1e-3f);
+    CHECK(sea.Runtime<WaterWavesComponent>().bed != before && std::fabs(sea.Runtime<WaterWavesComponent>().bed->DepthAt(36.0f, 0.0f) - 1.0f) < 1e-3f);
 
     // a component that comes back from text (undo) finds the bed and the clock again
-    const std::shared_ptr<const WaterBed> known = sea.Get<WaterWavesComponent>().runtime.bed;
+    const std::shared_ptr<const WaterBed> known = sea.Runtime<WaterWavesComponent>().bed;
     const float here = WaterWaves::LiftAt(sea, 200.0f, 0.0f);
     const WaveSettings settings = sea.Get<WaterWavesComponent>().settings;
     sea.Remove<WaterWavesComponent>();
     sea.Add<WaterWavesComponent>().settings = settings;
     waves.Update(scene, now);
-    CHECK(sea.Get<WaterWavesComponent>().runtime.bed == known && WaterWaves::LiftAt(sea, 200.0f, 0.0f) == here);
+    CHECK(sea.Runtime<WaterWavesComponent>().bed == known && WaterWaves::LiftAt(sea, 200.0f, 0.0f) == here);
 
     // on a river it does nothing
     Entity river = TerrainWater::CreateRiver(scene, { { -50, 0, -40 }, { -20, 0, 40 } }, nullptr);
@@ -367,7 +367,7 @@ static void TestInScene()
     TransformSystem::Update(scene);
     bodies.Update(scene, nullptr);
     waves.Update(scene, now += 0.1);
-    CHECK(!river.Get<WaterWavesComponent>().runtime.bed && WaterWaves::LiftAt(river, -35.0f, 0.0f) == 0.0f);
+    CHECK(!river.Runtime<WaterWavesComponent>().bed && WaterWaves::LiftAt(river, -35.0f, 0.0f) == 0.0f);
 }
 
 static int Cost()

@@ -293,15 +293,15 @@ static void TheSystemAdvancesAndPublishesBones()
     Scene scene;
     Entity hero = Animated(scene);
     AnimatorComponent& a = hero.Get<AnimatorComponent>();
-    CHECK(a.boneMatrices.empty());                                     // nothing before the first update
+    CHECK(hero.Runtime<AnimatorComponent>().boneMatrices.empty());                                     // nothing before the first update
 
     AnimationSystem::Update(scene, 0.5f);
     CHECK(Near(a.time, 0.5f) && a.playing);
-    CHECK(a.boneMatrices.size() == 2);                                 // one matrix per bone
-    CHECK(Near(a.boneMatrices[0]._14, 1.0f));                          // 0.5 s of a 4-unit-in-2-s slide: 1 unit
+    CHECK(hero.Runtime<AnimatorComponent>().boneMatrices.size() == 2);                                 // one matrix per bone
+    CHECK(Near(hero.Runtime<AnimatorComponent>().boneMatrices[0]._14, 1.0f));                          // 0.5 s of a 4-unit-in-2-s slide: 1 unit
 
     AnimationSystem::Update(scene, 0.5f);
-    CHECK(Near(a.time, 1.0f) && Near(a.boneMatrices[0]._14, 2.0f));
+    CHECK(Near(a.time, 1.0f) && Near(hero.Runtime<AnimatorComponent>().boneMatrices[0]._14, 2.0f));
 }
 
 static void SettingsAreAppliedEveryFrame()
@@ -321,7 +321,7 @@ static void SettingsAreAppliedEveryFrame()
     AnimationSystem::Pause(a);
     AnimationSystem::Update(scene, 1.0f);
     CHECK(Near(a.time, 0.25f) && !a.playing);                          // paused: time does not move, bones still published
-    CHECK(a.boneMatrices.size() == 2);
+    CHECK(hero.Runtime<AnimatorComponent>().boneMatrices.size() == 2);
 
     AnimationSystem::Play(a);
     a.speed = 1.0f;
@@ -343,11 +343,11 @@ static void ScrubbingJumpsToTheTime()
     AnimationSystem::Pause(a);
     a.time = 1.5f;                                                     // what the inspector's slider writes
     AnimationSystem::Update(scene, 0.0f);
-    CHECK(Near(a.time, 1.5f) && Near(a.boneMatrices[0]._14, 3.0f));    // the pose follows
+    CHECK(Near(a.time, 1.5f) && Near(hero.Runtime<AnimatorComponent>().boneMatrices[0]._14, 3.0f));    // the pose follows
 
     a.time = 99.0f;                                                    // beyond the clip: clamped, never extrapolated
     AnimationSystem::Update(scene, 0.0f);
-    CHECK(Near(a.time, 2.0f) && Near(a.boneMatrices[0]._14, 4.0f));
+    CHECK(Near(a.time, 2.0f) && Near(hero.Runtime<AnimatorComponent>().boneMatrices[0]._14, 4.0f));
 }
 
 static void SwitchingClipsRestartsAndClamps()
@@ -358,18 +358,19 @@ static void SwitchingClipsRestartsAndClamps()
     AnimationSystem::Update(scene, 1.5f);
     CHECK(Near(a.time, 1.5f));
 
-    AnimationSystem::SetClip(a, 1);                                    // "walk", 1 s long
+    AnimationSystem::SetClip(hero, 1);                                    // "walk", 1 s long
     AnimationSystem::Update(scene, 0.25f);
     CHECK(a.clip == 1 && Near(a.time, 0.25f));                         // restarted at 0, then stepped
 
-    AnimationSystem::SetClip(a, 99);
+    AnimationSystem::SetClip(hero, 99);
     CHECK(a.clip == 1);                                                // clamped to the last clip
-    AnimationSystem::SetClip(a, -5);
+    AnimationSystem::SetClip(hero, -5);
     CHECK(a.clip == 0);
 
-    AnimatorComponent none;
+    Entity none = scene.CreateEntity("none");
+    none.Add<AnimatorComponent>();
     AnimationSystem::SetClip(none, 3);
-    CHECK(none.clip == -1);                                            // no clips: nothing to select
+    CHECK(none.Get<AnimatorComponent>().clip == -1);                                            // no clips: nothing to select
 }
 
 static void ModesBehaveAsNamed()
@@ -408,14 +409,14 @@ static void ADegenerateClipIsHarmless()
     AnimatorComponent& a = hero.Get<AnimatorComponent>();
     for (int i = 0; i < 3; ++i) AnimationSystem::Update(scene, 0.5f);
     CHECK(std::isfinite(a.time) && Near(a.time, 0.0f));                // (fmod by zero used to make this NaN)
-    for (const XMFLOAT4X4& m : a.boneMatrices) CHECK(std::isfinite(m._14) && std::isfinite(m._11));
+    for (const XMFLOAT4X4& m : hero.Runtime<AnimatorComponent>().boneMatrices) CHECK(std::isfinite(m._14) && std::isfinite(m._11));
 
     asset = SkinnedAsset();
     asset->clips.clear();                                              // a skeleton and no clips: bind pose, no bones published
     Entity still = SceneFactory::Instantiate(scene, asset, "Still");
     CHECK(still.Get<AnimatorComponent>().clip == -1 && !still.Get<AnimatorComponent>().playing);
     AnimationSystem::Update(scene, 1.0f);
-    CHECK(still.Get<AnimatorComponent>().boneMatrices.empty());
+    CHECK(still.Runtime<AnimatorComponent>().boneMatrices.empty());
 }
 
 // A clip from a model file is in TICKS (60 ticks at 30 per second = 2 seconds). The controller plays in seconds: the
@@ -435,10 +436,10 @@ static void ClipsFromFilesPlayInSecondsNotTicks()
     an.mode = PlaybackMode::Once;
 
     AnimationSystem::Update(scene, 1.0f);
-    CHECK(Near(an.time, 1.0f) && Near(an.boneMatrices[0]._14, 2.0f));  // halfway after 1 of 2 seconds
+    CHECK(Near(an.time, 1.0f) && Near(hero.Runtime<AnimatorComponent>().boneMatrices[0]._14, 2.0f));  // halfway after 1 of 2 seconds
     AnimationSystem::Update(scene, 5.0f);
     CHECK(Near(an.time, 2.0f) && !an.playing);                         // the end: after 2 seconds, not 60
-    CHECK(Near(an.boneMatrices[0]._14, 4.0f));                         // and it shows the LAST pose, not a wrapped first one
+    CHECK(Near(hero.Runtime<AnimatorComponent>().boneMatrices[0]._14, 4.0f));                         // and it shows the LAST pose, not a wrapped first one
 
     CHECK(Near(AnimationClip("none", 0.0f).GetDurationSeconds(), 0.0f));
     AnimationClip noRate("x", 10.0f); noRate.SetTicksPerSecond(0.0f);
@@ -456,13 +457,13 @@ static void ACopiedAnimatorHasItsOwnPlayback()
     twin.Add<AnimatorComponent>(hero.Get<AnimatorComponent>());
     AnimatorComponent& a = hero.Get<AnimatorComponent>();
     AnimatorComponent& b = twin.Get<AnimatorComponent>();
-    CHECK(a.runtime.controller && !b.runtime.controller);
+    CHECK(hero.Runtime<AnimatorComponent>().controller && !twin.Runtime<AnimatorComponent>().controller);
 
     b.speed = 3.0f;
     AnimationSystem::Update(scene, 0.25f);
     CHECK(Near(a.time, 0.75f));                                        // the original advanced once, at its own speed
     CHECK(Near(b.time, 0.5f + 0.75f));                                 // the copy continued from the copied time at ITS speed (same pose at the copy)
-    CHECK(a.runtime.controller != b.runtime.controller);
+    CHECK(hero.Runtime<AnimatorComponent>().controller != twin.Runtime<AnimatorComponent>().controller);
 }
 
 // ------------------------------------------------------------------ the library and the importer

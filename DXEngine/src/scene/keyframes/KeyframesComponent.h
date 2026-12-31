@@ -50,23 +50,17 @@ namespace DXEngine
         bool  begun = false;               // it has been started since the game began: it does not start by itself again
         float time = 0.0f;                 // seconds since it started, times the speed
         bool  previewed = false;           // the editor shows it at some other time than 0 (the values are not the entity's own right now)
-
-        KeyframesRuntime() = default;
-        KeyframesRuntime(const KeyframesRuntime&) {}
-        KeyframesRuntime& operator=(const KeyframesRuntime&) { started = begun = previewed = false; time = 0.0f; return *this; }
-        KeyframesRuntime(KeyframesRuntime&&) = default;
-        KeyframesRuntime& operator=(KeyframesRuntime&&) = default;
     };
 
     struct KeyframesComponent
     {
+        using Runtime = KeyframesRuntime;
+
         std::vector<KeyframeTrack> tracks;
         float length = 2.0f;               // seconds: then it ends, or starts again. Keys after it are kept, and not played
         KeyframesMode mode = KeyframesMode::Once;
         float speed = 1.0f;
         bool  playing = true;              // it begins with the game; off: a game's code starts it (Keyframes::Start)
         Uuid  trigger{};                   // an entity with a TriggerComponent: it begins when somebody comes in. Null: it does not wait
-
-        KeyframesRuntime runtime;          // never saved, and a copy starts its own
     };
 }

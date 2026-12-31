@@ -42,7 +42,7 @@ namespace DXEngine
                 const ScreenRectComponent& r = registry.get<ScreenRectComponent>(e);
                 const bool chosen = chosenAbove || (options.chosen && options.chosen->contains(e));
                 float shown = 1.0f;
-                if (options.playing) shown = r.runtime.shown;
+                if (options.playing) shown = RuntimeOf<ScreenRectComponent>(registry, e).shown;
                 else
                 {
                     if (!chosen && !holds.contains(e) && ScreenLayout::ComesLater(scene, scene.Wrap(e))) return;
@@ -59,7 +59,7 @@ namespace DXEngine
                 if (registry.all_of<ScreenMenuComponent>(e)) me.menu = e;
                 if (const ScreenButtonComponent* b = registry.try_get<ScreenButtonComponent>(e))
                 {
-                    const float h = options.playing ? std::clamp(b->runtime.hover, 0.0f, 1.0f) : 0.0f;
+                    const float h = options.playing ? std::clamp(RuntimeOf<ScreenButtonComponent>(registry, e).hover, 0.0f, 1.0f) : 0.0f;
                     me.button = e;
                     me.tint.x *= b->idle.x + (b->chosen.x - b->idle.x) * h;
                     me.tint.y *= b->idle.y + (b->chosen.y - b->idle.y) * h;

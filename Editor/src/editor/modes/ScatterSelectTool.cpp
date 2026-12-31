@@ -34,9 +34,9 @@ namespace DXEngine
     void ScatterSelectTool::Keep(EditorContext& ctx, Entity scatter, const ScatterSelection::Set& now)
     {
         const ScatterComponent& s = scatter.Get<ScatterComponent>();
-        m_Things = ScatterSelection::Of(*ctx.scene, s, now);
+        m_Things = ScatterSelection::Of(scatter, now);
         m_Set = ScatterSelection::SetOf(m_Things);
-        m_Seen = s.runtime.placed.get();
+        m_Seen = scatter.Runtime<ScatterComponent>().placed.get();
     }
 
     void ScatterSelectTool::Follow(EditorContext& ctx, Entity scatter)
@@ -44,7 +44,7 @@ namespace DXEngine
         const Uuid self = ctx.scene->GetUuid(scatter);
         if (!(m_Of == self)) { End(ctx); Clear(); m_Of = self; m_Message.clear(); }
         if (m_Doing == Doing::Moving || m_Set.empty()) return;
-        if (scatter.Get<ScatterComponent>().runtime.placed.get() != m_Seen) Keep(ctx, scatter, m_Set);
+        if (scatter.Runtime<ScatterComponent>().placed.get() != m_Seen) Keep(ctx, scatter, m_Set);
     }
 
     void ScatterSelectTool::End(EditorContext& ctx)
@@ -64,16 +64,16 @@ namespace DXEngine
         Clear();
         if (items.empty()) return 0;                     // (none of them: not all of them)
         const ScatterComponent& s = scatter.Get<ScatterComponent>();
-        m_Things = ScatterSelection::All(*ctx.scene, s, items);
+        m_Things = ScatterSelection::All(scatter, items);
         m_Set = ScatterSelection::SetOf(m_Things);
-        m_Seen = s.runtime.placed.get();
+        m_Seen = scatter.Runtime<ScatterComponent>().placed.get();
         return m_Set.size();
     }
 
     bool ScatterSelectTool::Delete(EditorContext& ctx, Entity scatter)
     {
         if (m_Set.empty() || m_Doing != Doing::Nothing) return false;
-        const ScatterSelection::Result r = ScatterSelection::Remove(*ctx.scene, scatter.Get<ScatterComponent>(), m_Set);
+        const ScatterSelection::Result r = ScatterSelection::Remove(scatter, m_Set);
         m_Message = RoomNote(r);
         Clear();
         if (r.changed) ctx.MarkEdited();
@@ -86,7 +86,7 @@ namespace DXEngine
         ScatterComponent& s = scatter.Get<ScatterComponent>();
         if (m_Doing == Doing::Holding)                   // now it is a move: what it starts from
         {
-            const ScatterSelection::Result r = ScatterSelection::Take(scene, s, m_Set);
+            const ScatterSelection::Result r = ScatterSelection::Take(scatter, m_Set);
             m_Message = RoomNote(r);
             m_Taken = r.now;
             m_Edits = s.edits;
@@ -102,12 +102,12 @@ namespace DXEngine
         const auto settle = [&](XMFLOAT3& point, Uuid& surface)
         {
             const PickResult under = ScenePlacement::Cast(scene, Ray(XMVectorSetW(XMLoadFloat3(&point) + out * reach, 1.0f), XMVectorNegate(out)), {});
-            if (!under || under.distance > reach * 2.0f || !ScatterPainting::Covers(scene, s, under.entity)) return false;
+            if (!under || under.distance > reach * 2.0f || !ScatterPainting::Covers(scatter, under.entity)) return false;
             point = under.point;
             surface = scene.GetUuid(under.entity);
             return true;
         };
-        const ScatterSelection::Result r = ScatterSelection::Move(scene, s, m_Taken, by, settle);
+        const ScatterSelection::Result r = ScatterSelection::Move(scatter, m_Taken, by, settle);
         m_Moved |= r.changed > 0;
         Keep(ctx, scatter, r.now);
     }
@@ -148,11 +148,11 @@ namespace DXEngine
         else if (m_Doing == Doing::Moving && hit) Move(ctx, scatter, hit);
         else if ((m_Doing == Doing::Brush || m_Doing == Doing::Unbrush) && hit && !items.empty())
         {
-            for (ScatterSelection::Where& w : ScatterSelection::Within(scene, s, items, hit.point, radius, OnTerrain(hit)))
+            for (ScatterSelection::Where& w : ScatterSelection::Within(scatter, items, hit.point, radius, OnTerrain(hit)))
                 if (m_Doing == Doing::Unbrush) m_Set.erase(w.thing);
                 else if (m_Set.insert(w.thing).second) m_Things.push_back(std::move(w));
             if (m_Doing == Doing::Unbrush) std::erase_if(m_Things, [&](const ScatterSelection::Where& w) { return !m_Set.contains(w.thing); });
-            m_Seen = s.runtime.placed.get();
+            m_Seen = scatter.Runtime<ScatterComponent>().placed.get();
         }
         return m_Doing != Doing::Nothing;
     }
@@ -169,7 +169,7 @@ namespace DXEngine
         for (const ScatterSelection::Where& w : m_Things)
         {
             const FoliageModel* model = nullptr;
-            for (const ScatterItem& i : s.items) if (i.id == w.thing.item) model = i.ModelOf(w.variant, s.runtime.shapes.get());
+            for (const ScatterItem& i : s.items) if (i.id == w.thing.item) model = i.ModelOf(w.variant, scatter.Runtime<ScatterComponent>().shapes.get());
             const float r = std::max(0.3f, model ? 0.5f * model->radius : 0.3f);      // (at the model's own size)
             const XMMATRIX world = XMLoadFloat4x4(&w.world);
             ImVec2 previous;
@@ -226,18 +226,18 @@ namespace DXEngine
             if (r.changed) { ctx.MarkEdited(); changed = true; }
         };
         ImGui::BeginDisabled(m_Doing != Doing::Nothing);
-        if (ImGui::Button("Turn -45")) take(ScatterSelection::Turn(scene, s, m_Set, -XM_PIDIV4));
+        if (ImGui::Button("Turn -45")) take(ScatterSelection::Turn(scatter, m_Set, -XM_PIDIV4));
         PropertyGrid::SameLineIfFits("Turn +45");
-        if (ImGui::Button("Turn +45")) take(ScatterSelection::Turn(scene, s, m_Set, XM_PIDIV4));
+        if (ImGui::Button("Turn +45")) take(ScatterSelection::Turn(scatter, m_Set, XM_PIDIV4));
         PropertyGrid::SameLineIfFits("Any turn");
-        if (ImGui::Button("Any turn")) take(ScatterSelection::TurnAnyhow(scene, s, m_Set, NextSeed()));
+        if (ImGui::Button("Any turn")) take(ScatterSelection::TurnAnyhow(scatter, m_Set, NextSeed()));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each its own way round.");
         PropertyGrid::SameLineIfFits("Smaller");
-        if (ImGui::Button("Smaller")) take(ScatterSelection::Resize(scene, s, m_Set, 1.0f / 1.15f));
+        if (ImGui::Button("Smaller")) take(ScatterSelection::Resize(scatter, m_Set, 1.0f / 1.15f));
         PropertyGrid::SameLineIfFits("Bigger");
-        if (ImGui::Button("Bigger")) take(ScatterSelection::Resize(scene, s, m_Set, 1.15f));
+        if (ImGui::Button("Bigger")) take(ScatterSelection::Resize(scatter, m_Set, 1.15f));
         PropertyGrid::SameLineIfFits("Reapply");
-        if (ImGui::Button("Reapply##selected")) take(ScatterSelection::Reapply(scene, s, m_Set, again, NextSeed()));
+        if (ImGui::Button("Reapply##selected")) take(ScatterSelection::Reapply(scatter, m_Set, again, NextSeed()));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Their item's settings again, as the Reapply tool gives them: size, turn, and gone where the rules let nothing stand.\nWhat stands as the rules put it follows them by itself.");
         PropertyGrid::SameLineIfFits("Delete");
         if (ImGui::Button("Delete")) changed |= Delete(ctx, scatter);
@@ -245,7 +245,7 @@ namespace DXEngine
         if (s.items.size() > 1 && ItemCombo("##into", s, replaceWith))
         {
             ImGui::SameLine();
-            if (ImGui::Button("Change item")) take(ScatterSelection::Replace(scene, s, m_Set, replaceWith, NextSeed()));
+            if (ImGui::Button("Change item")) take(ScatterSelection::Replace(scatter, m_Set, replaceWith, NextSeed()));
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("They become the item on the left: the same place and turn, a size of its own.");
         }
         ImGui::EndDisabled();

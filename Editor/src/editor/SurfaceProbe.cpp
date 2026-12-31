@@ -218,7 +218,7 @@ namespace DXEngine
 
             // as it is drawn (SceneExtraction): with the bones of the Animator above it and in that one's place; without, by itself
             const entt::entity owner = AnimationSystem::FindAnimatorEntity(scene, e);
-            const AnimatorComponent* animator = owner == entt::null ? nullptr : reg.try_get<AnimatorComponent>(owner);
+            const AnimatorRuntime* animator = owner == entt::null ? nullptr : &RuntimeOf<AnimatorComponent>(std::as_const(reg), owner);
             const bool posed = animator && !animator->boneMatrices.empty() && reg.all_of<TransformComponent>(owner);
             const XMMATRIX world = posed ? reg.get<TransformComponent>(owner).World() : transform.World();
             XMVECTOR determinant;

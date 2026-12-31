@@ -46,9 +46,9 @@ namespace DXEngine
     void WavesGpu::Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
         if (!device) return;
-        for (auto [id, waves] : scene.Registry().view<WaterWavesComponent>().each())
+        for (const entt::entity id : scene.Registry().view<WaterWavesComponent>())
         {
-            WaterWavesRuntime& rt = waves.runtime;
+            WaterWavesRuntime& rt = RuntimeOf<WaterWavesComponent>(scene.Registry(), id);
             if (!rt.bed || rt.bed->Empty()) { rt.draw.reset(); continue; }
             if (!rt.draw || rt.draw->bed != rt.bed)
             {
@@ -89,9 +89,8 @@ namespace DXEngine
         }
     }
 
-    WaveDraw WavesGpu::DrawFor(const WaterWavesComponent& waves, const XMFLOAT3& eye)
+    WaveDraw WavesGpu::DrawFor(const WaterWavesComponent& waves, const WaterWavesRuntime& rt, const XMFLOAT3& eye)
     {
-        const WaterWavesRuntime& rt = waves.runtime;
         const WaterBed& bed = *rt.bed;
         const WaveGrid& grid = rt.draw->grid;
         WaveDraw draw;

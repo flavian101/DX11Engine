@@ -177,7 +177,7 @@ namespace
             XMFLOAT4X4 a, b;
             XMStoreFloat4x4(&a, XMMatrixTranspose(XMMatrixTranslation(2.0f * x, 0, 0)));
             XMStoreFloat4x4(&b, XMMatrixIdentity());
-            ball.Get<AnimatorComponent>().boneMatrices = { a, b };
+            ball.Runtime<AnimatorComponent>().boneMatrices = { a, b };
         }
         Picture Draw(RenderView& v)
         {
@@ -390,7 +390,7 @@ int main(int argc, char** argv)
                 emitter.settings.colorOverLife = Particles::Gradient::Constant({ 0.0f, 6.0f, 0.0f });
                 emitter.settings.render.blend = blend;
                 emitter.settings.render.size = 0.12f;
-                emitter.Emit(1);
+                spark.Runtime<ParticleEmitterComponent>().Emit(1);
                 Picture p;
                 const int steps = speed > 2.0f ? 24 : 60;
                 for (int i = 0; i < steps; ++i) { ParticleSystem::Update(s.scene, 1.0f / 60.0f); p = s.Draw(); }

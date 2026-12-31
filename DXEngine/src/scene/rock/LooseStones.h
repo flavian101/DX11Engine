@@ -12,6 +12,7 @@
 #include <DirectXMath.h>
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace DXEngine
@@ -20,7 +21,7 @@ namespace DXEngine
     struct RockSurface;
     struct StoneSettings;
     class Mesh;
-    namespace RHI { class IGraphicsDevice; }
+    namespace RHI { class IGraphicsDevice; class ITexture; }
 
     struct LooseStone
     {
@@ -32,7 +33,8 @@ namespace DXEngine
 
     struct PlacedStones
     {
-        ScatterComponent scatter;        // one item; its draws say where the water is now
+        ScatterComponent scatter;        // one item
+        ScatterRuntime now;              // its draws say where the water is
     };
 
     namespace LooseStones
@@ -43,7 +45,7 @@ namespace DXEngine
         const RockSurface& Worn(uint32_t kind);
 
         // The stones as something to draw and to run into. 'owner': the entity they belong to. Null without any.
-        std::shared_ptr<PlacedStones> Place(const std::vector<LooseStone>& stones, const StoneSettings& settings, Entity owner,
+        std::shared_ptr<PlacedStones> Place(const std::vector<LooseStone>& stones, const StoneSettings& settings, const std::shared_ptr<RHI::ITexture>& relief, Entity owner,
                                             const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
         // The built-in "rock" of a Scatter, about 1.5 m wide, its foot a little in the ground.
@@ -53,7 +55,7 @@ namespace DXEngine
         PlacedStones* Of(entt::registry& registry, entt::entity water);
     }
 
-    // Everything that is scattered, whoever placed it: use(entity, scatter).
+    // Everything that is scattered, whoever placed it: use(entity, scatter, what stands of it).
     template<class Use> void EachScatter(entt::registry& registry, Use&& use);
 }
 
@@ -63,10 +65,8 @@ namespace DXEngine
 {
     template<class Use> void EachScatter(entt::registry& registry, Use&& use)
     {
-        for (auto [id, s] : registry.view<ScatterComponent>().each()) use(id, static_cast<const ScatterComponent&>(s));
-        const auto stones = [&](entt::entity id, const StoneSettings& s) { if (s.placed) use(id, static_cast<const ScatterComponent&>(s.placed->scatter)); };
-        for (auto [id, w] : registry.view<RiverComponent>().each()) stones(id, w);
-        for (auto [id, w] : registry.view<LakeComponent>().each()) stones(id, w);
-        for (auto [id, w] : registry.view<SeaComponent>().each()) stones(id, w);
+        for (auto [id, s] : registry.view<ScatterComponent>().each()) use(id, static_cast<const ScatterComponent&>(s), std::as_const(RuntimeOf<ScatterComponent>(registry, id)));
+        for (auto [id, water] : registry.view<WaterRuntime>().each())
+            if (water.stones) use(id, std::as_const(water.stones->scatter), std::as_const(water.stones->now));
     }
 }

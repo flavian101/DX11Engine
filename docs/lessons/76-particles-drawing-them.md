@@ -29,7 +29,7 @@ The simulation, the packing and their tests are pure (no Direct3D, no scene):
 
 The engine side is the same shape as every other system here:
 
-- `ParticleEmitterComponent` (`scene/Components.h`): the settings are data, the running `Emitter` is runtime state rebuilt on demand, so a copy starts fresh. Write the settings, then call `MarkChanged()`; `Restart()` starts the effect again.
+- `ParticleEmitterComponent` (`scene/Components.h`): the settings are data; the running `Emitter` stands beside it in `ParticleEmitterRuntime` (`core/Runtime.h`) and is made on demand, so a copy starts fresh. Write the settings, then call `MarkChanged()` of the runtime; its `Restart()` starts the effect again.
 - `ParticleSystem::Update(scene, dt)` (`scene/`): once per frame after `TransformSystem::Update`; the editor runs it in edit mode too.
 - `ParticleExtraction` (`renderer/Systems/`): scene to `FrameContext::particles`, tested against the camera's frustum and ordered far effect to near effect. Written only here, read only by the pass.
 - `ParticlePass` (`renderer/Passes/`), `ShaderCache::GetParticleShader`, `ResourceCache::GetParticlePipeline`, `Particle.vs.hlsl` / `Particle.ps.hlsl` / `particle.hlsli` (`DXEngine/assets/shaders/`).

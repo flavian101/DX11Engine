@@ -119,7 +119,7 @@ namespace DXEngine
                                         "cannot flood the land. 0 = no limit.");
                     PropertyGrid::End();
                 }
-                if (lake.spills)
+                if (e.Has<WaterComponent>() && e.Runtime<WaterComponent>().spills)
                 {
                     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.72f, 0.35f, 1.0f));
                     ImGui::TextWrapped("The water is higher than its hollow holds and is cut off at its reach. Lower the level, or let it reach further.");

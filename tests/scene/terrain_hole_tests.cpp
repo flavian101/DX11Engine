@@ -138,7 +138,7 @@ static void TestNothingGrowsInAHole()
     {
         TransformSystem::Update(scene);
         ScatterSystem::Finish(scene);
-        return scatter.Get<ScatterComponent>().Count();
+        return scatter.Runtime<ScatterComponent>().Count();
     };
     CHECK(drawn() == placed);
 

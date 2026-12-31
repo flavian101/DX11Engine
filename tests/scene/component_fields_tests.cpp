@@ -94,19 +94,19 @@ static std::vector<Kind> Kinds()
     all.push_back(Plain<SpringArmComponent>("springArm", [](SpringArmComponent& c)
     {
         c.length = 6.5f; c.offset = { 0.1f, 0.2f, 0.3f }; c.lagSpeed = 7.0f; c.maxLag = 3.0f; c.collide = false; c.probeMargin = 0.15f; c.nearest = 1.5f; c.farthest = 9.0f;
-        c.followAfter = 2.5f; c.runtime.started = true;
+        c.followAfter = 2.5f;
     }));
     all.push_back(Plain<CharacterControllerComponent>("character", [](CharacterControllerComponent& c)
     {
         c.driver = CharacterDriver::Nobody; c.walkSpeed = 3.0f; c.runSpeed = 9.0f; c.jumpSpeed = 6.0f; c.gravity = 20.0f; c.lookSensitivity = 0.3f; c.maxPitch = 70.0f;
         c.radius = 0.4f; c.height = 2.1f; c.stepHeight = 0.5f; c.maxSlope = 44.0f; c.strength = 900.0f; c.facing = CharacterFacing::Steered; c.turnSpeed = 300.0f;
-        c.runTurnSpeed = 120.0f; c.acceleration = 11.0f; c.braking = 13.0f; c.airControl = 0.5f; c.jumpGrace = 0.2f; c.runtime.grounded = true;
+        c.runTurnSpeed = 120.0f; c.acceleration = 11.0f; c.braking = 13.0f; c.airControl = 0.5f; c.jumpGrace = 0.2f;
     }));
     all.push_back(Plain<RotatorComponent>("rotator", [](RotatorComponent& c) { c.axis = { 1.0f, 0.5f, -0.25f }; c.degreesPerSecond = -120.0f; c.localAxis = false; }));
     all.push_back(Plain<ViewRangeComponent>("viewRange", [](ViewRangeComponent& c) { c.distance = 240.0f; c.centre = { 1.0f, 2.0f, 3.0f }; }));
     all.push_back(Plain<MoverComponent>("mover", [](MoverComponent& c)
     {
-        c.offset = { 1.0f, 0.0f, -4.0f }; c.duration = 3.5f; c.pingPong = false; c.smooth = false; c.trigger = Id(0x7a); c.stay = 4.0f; c.runtime.started = true;
+        c.offset = { 1.0f, 0.0f, -4.0f }; c.duration = 3.5f; c.pingPong = false; c.smooth = false; c.trigger = Id(0x7a); c.stay = 4.0f;
     }));
     all.push_back(Plain<ColliderComponent>("collider", [](ColliderComponent& c)
     {
@@ -344,6 +344,9 @@ static void TestCopiesAreAsTheyWere(const std::vector<Kind>& kinds)
     Scene from, linked, copied;
     Fill(from, kinds, true);
     Fill(linked, kinds, false);
+    from.FindByName("mover").Runtime<MoverComponent>().started = true;
+    from.FindByName("springArm").Runtime<SpringArmComponent>().started = true;
+    from.FindByName("character").Runtime<CharacterControllerComponent>().grounded = true;
     uint64_t id = 1;
     for (const Kind& kind : kinds)
     {
@@ -360,9 +363,9 @@ static void TestCopiesAreAsTheyWere(const std::vector<Kind>& kinds)
     Same("copied.dxscene", Saved(copied));
 
     // what runs is not copied
-    CHECK(!copied.FindByName("mover").Get<MoverComponent>().runtime.started && !linked.FindByName("mover").Get<MoverComponent>().runtime.started);
-    CHECK(!copied.FindByName("springArm").Get<SpringArmComponent>().runtime.started && !linked.FindByName("springArm").Get<SpringArmComponent>().runtime.started);
-    CHECK(!copied.FindByName("character").Get<CharacterControllerComponent>().runtime.grounded);
+    CHECK(!copied.FindByName("mover").Runtime<MoverComponent>().started && !linked.FindByName("mover").Runtime<MoverComponent>().started);
+    CHECK(!copied.FindByName("springArm").Runtime<SpringArmComponent>().started && !linked.FindByName("springArm").Runtime<SpringArmComponent>().started);
+    CHECK(!copied.FindByName("character").Runtime<CharacterControllerComponent>().grounded);
 }
 
 // Where one setting depends on another: what those files become, by the hand of the code from before the descriptions
@@ -494,15 +497,10 @@ static void TestWhatIsNamedIsFollowed(const std::vector<Kind>& kinds)
 // ------------------------------------------------------------------------------------------------ descriptions
 enum class GateKind : uint8_t { Wood, Iron, Fog };
 struct GateLook { float shine = 0.25f; uint32_t seed = 1; };
-struct GateRuntime
-{
-    bool open = false;
-    GateRuntime() = default;
-    GateRuntime(const GateRuntime&) {}
-    GateRuntime& operator=(const GateRuntime&) { open = false; return *this; }
-};
+struct GateRuntime { bool open = false; };
 struct GateComponent
 {
+    using Runtime = GateRuntime;
     float width = 3.0f;
     int   most = -4;
     bool  locked = true;
@@ -515,7 +513,6 @@ struct GateComponent
     float thickness = 0.5f;
     GateLook look;
     std::vector<int> keys;
-    GateRuntime runtime;
 };
 
 // A component that nobody but this test knows: its description is all there is, and it is saved, loaded, shared and duplicated.
@@ -545,13 +542,13 @@ static void TestADescriptionIsEnough()
     Entity e = scene.CreateEntity("Gate");
     GateComponent& g = e.Add<GateComponent>();
     g.width = 7.5f; g.most = 9; g.locked = true; g.kind = GateKind::Fog; g.side = 0; g.at = { 3.0f, 4.0f }; g.tint = { 1.0f, 0.0f, 0.5f }; g.says = "Go"; g.picture = "assets/a.png";
-    g.opensWith = Id(0x99); g.thickness = 0.75f; g.look = { 0.5f, 4294967295u }; g.keys = { 4, 5 }; g.runtime.open = true;
+    g.opensWith = Id(0x99); g.thickness = 0.75f; g.look = { 0.5f, 4294967295u }; g.keys = { 4, 5 }; e.Runtime<GateComponent>().open = true;
     const std::string text = Saved(scene);
     Scene back;
     CHECK(Load(text, back).warnings.empty() && Saved(back) == text);
     const GateComponent& b = back.FindByName("Gate").Get<GateComponent>();
     CHECK(b.width == 7.5f && b.most == 9 && b.kind == GateKind::Fog && b.side == 0 && b.at.y == 4.0f && b.tint.z == 0.5f && b.says == "Go" && b.picture == "assets/a.png");
-    CHECK(b.opensWith == Id(0x99) && b.thickness == 0.75f && b.look.shine == 0.5f && b.look.seed == 4294967295u && b.keys == std::vector<int>({ 4, 5 }) && !b.runtime.open);
+    CHECK(b.opensWith == Id(0x99) && b.thickness == 0.75f && b.look.shine == 0.5f && b.look.seed == 4294967295u && b.keys == std::vector<int>({ 4, 5 }) && !back.FindByName("Gate").Runtime<GateComponent>().open);
 
     // what is at its default, or not wanted, or nobody, is left out; the rest stands in the order of the description
     e.Get<GateComponent>() = GateComponent{};
@@ -578,14 +575,14 @@ static void TestADescriptionIsEnough()
     Entity twin = scene.CreateEntity("Twin"), fresh = scene.CreateEntity("Fresh");
     e.Get<GateComponent>().opensWith = Id(0x11);
     e.Get<GateComponent>().width = 9.0f;
-    e.Get<GateComponent>().runtime.open = true;
+    e.Runtime<GateComponent>().open = true;
     twin.Add<GateComponent>().opensWith = Id(0x22);
     const ComponentType* type = types.FindByKey("gate");
     for (const Entity& to : { twin, fresh }) type->share(scene, e.Id(), scene, to.Id());
-    CHECK(twin.Get<GateComponent>().width == 9.0f && twin.Get<GateComponent>().opensWith == Id(0x22) && fresh.Get<GateComponent>().opensWith == Id(0x11) && !fresh.Get<GateComponent>().runtime.open);
+    CHECK(twin.Get<GateComponent>().width == 9.0f && twin.Get<GateComponent>().opensWith == Id(0x22) && fresh.Get<GateComponent>().opensWith == Id(0x11) && !fresh.Runtime<GateComponent>().open);
     Entity copy = scene.CreateEntity("Copy");
     types.CopyComponents(scene, e.Id(), scene, copy.Id());
-    CHECK(copy.Get<GateComponent>().width == 9.0f && copy.Get<GateComponent>().opensWith == Id(0x11) && !copy.Get<GateComponent>().runtime.open);
+    CHECK(copy.Get<GateComponent>().width == 9.0f && copy.Get<GateComponent>().opensWith == Id(0x11) && !copy.Runtime<GateComponent>().open);
 
     // whom it names is followed to the copy, and one that waits for a Trigger is known there
     Entity key = scene.CreateEntityWithUuid("Key", Id(0x11)), keyCopy = scene.CreateEntity("Key 2");
@@ -639,38 +636,38 @@ template<class T, class... A> consteval size_t Members()
     if constexpr (requires { T{ A{}..., Anything{} }; }) return Members<T, A..., Anything>();
     else return sizeof...(A);
 }
-static_assert(Members<GateLook>() == 2 && Members<GateComponent>() == 14);
+static_assert(Members<GateLook>() == 2 && Members<GateComponent>() == 13);
 
 // A setting that somebody adds to one of these structs and forgets to describe would be lost by saving
 static void TestEverySettingIsDescribed()
 {
-    struct Row { const char* key; size_t members; size_t others; };                 // others: what is no setting (runtime), or described together with another
+    struct Row { const char* key; size_t members; size_t others; };                 // others: a group whose members are counted beside it, or several described as one
     const Row rows[] = {
         { "rotator", Members<RotatorComponent>(), 0 },
         { "viewRange", Members<ViewRangeComponent>(), 0 },
-        { "mover", Members<MoverComponent>(), 1 },
+        { "mover", Members<MoverComponent>(), 0 },
         { "light", Members<LightComponent>(), 0 },
         { "camera", Members<CameraComponent>(), 0 },
-        { "springArm", Members<SpringArmComponent>(), 1 },
-        { "character", Members<CharacterControllerComponent>(), 1 },
+        { "springArm", Members<SpringArmComponent>(), 0 },
+        { "character", Members<CharacterControllerComponent>(), 0 },
         { "collider", Members<ColliderComponent>(), 0 },
-        { "rigidBody", Members<RigidBodyComponent>(), 5 },                          // ("lock" and "lockTurn" are three each)
-        { "trigger", Members<TriggerComponent>(), 1 },
-        { "sceneDoor", Members<SceneDoorComponent>(), 1 },
+        { "rigidBody", Members<RigidBodyComponent>(), 4 },                          // ("lock" and "lockTurn" are three each)
+        { "trigger", Members<TriggerComponent>(), 0 },
+        { "sceneDoor", Members<SceneDoorComponent>(), 0 },
         { "reflectionProbe", Members<ReflectionProbeComponent>(), 0 },
-        { "cliffs", Members<CliffsComponent>() + Members<CliffSettings>(), 2 },
-        { "waterRipples", Members<WaterRipplesComponent>(), 1 },
-        { "waterWaves", Members<WaterWavesComponent>() + Members<WaveSettings>(), 2 },
+        { "cliffs", Members<CliffsComponent>() + Members<CliffSettings>(), 1 },
+        { "waterRipples", Members<WaterRipplesComponent>(), 0 },
+        { "waterWaves", Members<WaterWavesComponent>() + Members<WaveSettings>(), 1 },
         { "waterDisturber", Members<WaterDisturberComponent>(), 0 },
-        { "followPath", Members<PathFollowerComponent>(), 1 },
-        { "sound", Members<SoundComponent>(), 1 },
+        { "followPath", Members<PathFollowerComponent>(), 0 },
+        { "sound", Members<SoundComponent>(), 0 },
         { "soundSpace", Members<SoundSpaceComponent>(), 0 },
-        { "screenRect", Members<ScreenRectComponent>(), 1 },
+        { "screenRect", Members<ScreenRectComponent>(), 0 },
         { "screenText", Members<ScreenTextComponent>(), 0 },
         { "screenImage", Members<ScreenImageComponent>(), 0 },
-        { "screenButton", Members<ScreenButtonComponent>(), 1 },
-        { "screenMenu", Members<ScreenMenuComponent>(), 1 },
-        { "gate", Members<GateComponent>() + Members<GateLook>(), 2 },
+        { "screenButton", Members<ScreenButtonComponent>(), 0 },
+        { "screenMenu", Members<ScreenMenuComponent>(), 0 },
+        { "gate", Members<GateComponent>() + Members<GateLook>(), 1 },
     };
     size_t described = 0;
     for (const ComponentType& type : ComponentRegistry::Get().All())

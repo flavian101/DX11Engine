@@ -231,7 +231,7 @@ namespace DXEngine
                 animator.skeleton = to.skeleton;
                 if (animator.clips == from.clips) animator.clips = to.clips;
                 if (animator.clip >= static_cast<int>(animator.clips.size())) animator.clip = animator.clips.empty() ? -1 : 0;
-                animator.runtime = AnimatorRuntime();          // a controller built for the old skeleton is built again
+                RuntimeOf<AnimatorComponent>(scene.Registry(), id) = {};       // a controller built for the old skeleton is built again
                 ++changed;
             }
             return changed;

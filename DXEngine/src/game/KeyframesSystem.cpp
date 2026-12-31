@@ -15,14 +15,14 @@ namespace DXEngine
         public:
             void OnStart(Scene& scene) override
             {
-                for (auto [id, keyframes] : scene.Registry().view<KeyframesComponent>().each()) keyframes.runtime = KeyframesRuntime();
+                ForgetRuntime<KeyframesComponent>(scene.Registry());
             }
 
             void OnUpdate(Scene& scene, float dt) override
             {
                 for (auto [id, k] : scene.Registry().view<KeyframesComponent>().each())
                 {
-                    KeyframesRuntime& rt = k.runtime;
+                    KeyframesRuntime& rt = RuntimeOf<KeyframesComponent>(scene.Registry(), id);
                     if (rt.started) rt.time += (std::max)(dt, 0.0f) * (std::max)(k.speed, 0.0f);
                     else if (!rt.begun && k.playing && (!k.trigger || Triggers::Occupied(scene, k.trigger))) { rt.started = rt.begun = true; rt.time = 0.0f; }
                     else continue;

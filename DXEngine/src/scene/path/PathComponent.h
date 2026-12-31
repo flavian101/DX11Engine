@@ -33,21 +33,18 @@ namespace DXEngine
     {
         std::shared_ptr<const PathLine> line;
         uint64_t madeFrom = 0;
-        PathRuntime() = default;
-        PathRuntime(const PathRuntime&) {}
-        PathRuntime& operator=(const PathRuntime&) { line.reset(); madeFrom = 0; return *this; }
     };
 
     struct PathComponent
     {
+        using Runtime = PathRuntime;
+
         static constexpr size_t kMostPoints = 1000;
         static constexpr float kWidest = 1000.0f;
 
         std::vector<PathPoint> points;
         float width = 4.0f;                              // metres, from side to side (the size of the entity does not change it)
         bool  closed = false;                            // the last point goes on to the first: a round, or the outline of an area
-
-        PathRuntime runtime;
     };
 
     // ------------------------------------------------------------------
@@ -62,13 +59,12 @@ namespace DXEngine
         bool  out = false;                               // with a Trigger: on its way to the end, or there
         float alone = 0.0f;                              // with a Trigger: seconds since the last one left it
         float yaw = 0.0f, pitch = 0.0f;                  // which way it looks, radians
-        PathFollowerRuntime() = default;
-        PathFollowerRuntime(const PathFollowerRuntime&) {}
-        PathFollowerRuntime& operator=(const PathFollowerRuntime&) { started = false; time = 0.0f; out = false; alone = 0.0f; yaw = pitch = 0.0f; return *this; }
     };
 
     struct PathFollowerComponent
     {
+        using Runtime = PathFollowerRuntime;
+
         Uuid    path{};                                  // the entity with the PathComponent. Null or gone: it stays where it is
         float   speed = 2.0f;                            // metres a second
         float   start = 0.0f;                            // metres along the path
@@ -88,7 +84,5 @@ namespace DXEngine
         // 'stay' seconds after the last one left; otherwise it goes on.
         Uuid    trigger{};
         float   stay = 1.0f;
-
-        PathFollowerRuntime runtime;
     };
 }

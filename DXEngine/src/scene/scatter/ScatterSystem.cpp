@@ -222,12 +222,12 @@ namespace DXEngine
             if (e.item == item.id && e.variant >= variant) e.variant = e.variant == variant ? 0 : e.variant - 1;
     }
 
-    size_t ScatterComponent::Count() const { return runtime.placed ? runtime.placed->count : 0; }
+    size_t ScatterRuntime::Count() const { return placed ? placed->count : 0; }
 
-    size_t ScatterComponent::Count(uint32_t itemId) const
+    size_t ScatterRuntime::Count(uint32_t itemId) const
     {
         size_t n = 0;
-        if (runtime.placed) for (const ScatterPatch& p : runtime.placed->patches) if (p.item == itemId) n += p.count;
+        if (placed) for (const ScatterPatch& p : placed->patches) if (p.item == itemId) n += p.count;
         return n;
     }
 
@@ -411,7 +411,7 @@ namespace DXEngine
                         && was->ground->Rows() == ground.Rows() && was->ground->Apron() == ground.Apron())
                         now.ground = was->ground;
                     else { now.ground = std::make_shared<const Heightfield>(ground); changed = true; }          // (shares its tiles)
-                    if (const CliffsComponent* cliffs = e.TryGet<CliffsComponent>()) now.cliffs = cliffs->runtime.skin;
+                    if (e.Has<CliffsComponent>()) now.cliffs = e.Runtime<CliffsComponent>().skin;
                     changed |= was && was->cliffs != now.cliffs;
                     if (paint)
                     {
@@ -471,11 +471,11 @@ namespace DXEngine
         }
 
         // What is drawn this frame: the last result, where its surfaces are now. An item or a surface that went is not shown any more at once.
-        void RefreshDraws(Scene& scene, ScatterComponent& s)
+        void RefreshDraws(Scene& scene, const ScatterComponent& s, ScatterRuntime& run)
         {
-            s.runtime.draws.clear();
-            if (!s.runtime.placed) return;
-            const std::vector<ScatterPatch>& patches = s.runtime.placed->patches;
+            run.draws.clear();
+            if (!run.placed) return;
+            const std::vector<ScatterPatch>& patches = run.placed->patches;
             for (size_t i = 0; i < patches.size(); ++i)
             {
                 const ScatterPatch& p = patches[i];
@@ -488,14 +488,13 @@ namespace DXEngine
                 XMFLOAT4X4 rigid;
                 XMFLOAT3X3 stretch;
                 ScatterGenerator::Split(surface.Get<TransformComponent>().world, rigid, stretch);
-                s.runtime.draws.push_back({ &p, item, static_cast<uint32_t>(surface.Id()), rigid });
+                run.draws.push_back({ &p, item, static_cast<uint32_t>(surface.Id()), rigid });
             }
         }
 
         // One Scatter's turn. 'wait': its work, if it has any, is waited for. True when there is nothing left to work out.
-        bool UpdateOne(Scene& scene, Entity entity, ScatterComponent& s, bool wait)
+        bool UpdateOne(Scene& scene, Entity entity, ScatterComponent& s, ScatterRuntime& run, bool wait)
         {
-            ScatterComponent::Runtime& run = s.runtime;
             if (run.job)
                 if (std::shared_ptr<const ScatterResult> result = run.job->Take(wait)) { run.placed = std::move(result); run.job.reset(); }
             bool settled = false;
@@ -524,7 +523,7 @@ namespace DXEngine
                     });
                 }
             }
-            RefreshDraws(scene, s);
+            RefreshDraws(scene, s, run);
             return settled;
         }
     }
@@ -553,17 +552,18 @@ namespace DXEngine
         for (auto [id, s] : scene.Registry().view<ScatterComponent>().each())
         {
             Entity e = scene.Wrap(id);
-            if (!s.runtime.shapes)
+            ScatterRuntime& run = RuntimeOf<ScatterComponent>(scene.Registry(), id);
+            if (!run.shapes)
             {
                 if (!shapes) shapes = CreateFoliageModels(device);
-                s.runtime.shapes = shapes;
+                run.shapes = shapes;
             }
             for (ScatterItem& item : s.items)
                 for (ScatterVariant& v : item.variants)
                     if (v.object) v.loaded = item.enabled ? ScatterObjectModel::Of(scene, scene.FindByUuid(v.object), v.loaded) : v.loaded;
-            if (!s.runtime.placed && !s.runtime.job)
-                if (const auto k = kept.placed.find(scene.GetUuid(e)); k != kept.placed.end()) s.runtime.placed = k->second;
-            UpdateOne(scene, e, s, false);
+            if (!run.placed && !run.job)
+                if (const auto k = kept.placed.find(scene.GetUuid(e)); k != kept.placed.end()) run.placed = k->second;
+            UpdateOne(scene, e, s, run, false);
         }
     }
 
@@ -571,7 +571,7 @@ namespace DXEngine
     {
         Update(scene, shapes, device);
         for (auto [id, s] : scene.Registry().view<ScatterComponent>().each())
-            while (!UpdateOne(scene, scene.Wrap(id), s, true)) {}
+            while (!UpdateOne(scene, scene.Wrap(id), s, RuntimeOf<ScatterComponent>(scene.Registry(), id), true)) {}
     }
 
     void ScatterSystem::Finish(Scene& scene)
@@ -585,7 +585,7 @@ namespace DXEngine
         Kept kept;
         for (auto [id, s] : alive.Registry().view<ScatterComponent>().each())
         {
-            if (s.runtime.placed) kept.placed[alive.GetUuid(alive.Wrap(id))] = s.runtime.placed;
+            if (const ScatterRuntime& run = RuntimeOf<ScatterComponent>(alive.Registry(), id); run.placed) kept.placed[alive.GetUuid(alive.Wrap(id))] = run.placed;
             for (const ScatterItem& item : s.items)
                 for (const ScatterVariant& v : item.variants)
                     if (v.loaded && !v.model.empty()) kept.models[{ v.model, v.shape }] = v.loaded;

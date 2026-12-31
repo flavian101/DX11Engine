@@ -493,9 +493,8 @@ namespace DXEngine
         // The stones are of the rock of the ground they lie on (the finest one, where several lie over each other): they get its surface.
         void TakeRelief(Scene& scene, Entity e)
         {
-            StoneSettings* s = StonesOf(e);
-            if (!s) return;
-            s->stoneRelief = nullptr;
+            std::shared_ptr<RHI::ITexture>& relief = e.Runtime<WaterComponent>().stoneRelief;
+            relief = nullptr;
             const XMFLOAT3 at = e.Get<TransformComponent>().WorldPosition();
             float finest = std::numeric_limits<float>::max();
             for (auto [id, terrain, t] : scene.Registry().view<TerrainComponent, TransformComponent>().each())
@@ -504,36 +503,34 @@ namespace DXEngine
                 const XMFLOAT3 middle = t.WorldPosition();
                 if (std::fabs(at.x - middle.x) > terrain.heightfield->Width() * 0.5f || std::fabs(at.z - middle.z) > terrain.heightfield->Depth() * 0.5f) continue;
                 finest = terrain.heightfield->Spacing();
-                s->stoneRelief = terrain.layers[static_cast<size_t>(CliffSystem::Resolved({}, terrain).rockLayer)].normal;
+                relief = terrain.layers[static_cast<size_t>(CliffSystem::Resolved({}, terrain).rockLayer)].normal;
             }
         }
 
         // Where the stones are and whether they are seen follows the water at once.
         void KeepUp(Entity e)
         {
-            StoneSettings* s = StonesOf(e);
-            if (!s || !s->placed) return;
-            if (s->placed->scatter.runtime.draws[0].surface != static_cast<uint32_t>(entt::to_integral(e.Id()))) { s->placed.reset(); return; }      // (a copy of another water: its own are on their way)
+            const std::shared_ptr<PlacedStones>& stones = e.Runtime<WaterComponent>().stones;
+            if (!stones) return;
             const MeshRendererComponent& renderer = e.Get<MeshRendererComponent>();
-            ScatterComponent& placed = s->placed->scatter;
-            placed.items[0].castsShadows = renderer.castsShadows;
-            placed.runtime.draws[0].world = e.Get<TransformComponent>().world;
-            placed.runtime.draws[0].item = renderer.visible ? 0u : UINT32_MAX;       // (no such item: not drawn)
+            stones->scatter.items[0].castsShadows = renderer.castsShadows;
+            stones->now.draws[0].world = e.Get<TransformComponent>().world;
+            stones->now.draws[0].item = renderer.visible ? 0u : UINT32_MAX;       // (no such item: not drawn)
         }
 
         void PlaceStones(Entity e, const std::vector<LooseStone>& stones, const std::shared_ptr<RHI::IGraphicsDevice>& device)
         {
-            StoneSettings* s = StonesOf(e);
-            if (!s) return;
-            s->placed = LooseStones::Place(stones, *s, e, device);
+            WaterRuntime& water = e.Runtime<WaterComponent>();
+            const StoneSettings* s = StonesOf(e);
+            water.stones = s ? LooseStones::Place(stones, *s, water.stoneRelief, e, device) : nullptr;
             KeepUp(e);
         }
 
-        template<class H> void MixStones(H& h, const StoneSettings& s)
+        template<class H> void MixStones(H& h, const StoneSettings& s, const WaterRuntime& water)
         {
             for (const float f : { s.stones, s.stoneSize, s.stoneColor.x, s.stoneColor.y, s.stoneColor.z, s.stoneMoss }) h.Mix(f);
             h.Mix(static_cast<uint64_t>(s.stonesSolid ? 1 : 2));
-            h.Mix(static_cast<const void*>(s.stones > 0.0f ? s.stoneRelief.get() : nullptr));
+            h.Mix(static_cast<const void*>(s.stones > 0.0f ? water.stoneRelief.get() : nullptr));
         }
 
         void Finish(Scene& scene, Entity e, const std::shared_ptr<RHI::IGraphicsDevice>& device)
@@ -921,7 +918,7 @@ namespace DXEngine
             h.Mix(static_cast<uint64_t>(lake ? 3 : 4));
             h.Mix(sea ? sea->reach : lake->reach);
             h.Mix(at.x); h.Mix(at.y); h.Mix(at.z);
-            MixStones(h, sea ? static_cast<const StoneSettings&>(*sea) : *lake);
+            MixStones(h, sea ? static_cast<const StoneSettings&>(*sea) : *lake, e.Runtime<WaterComponent>());
             return h.value == 0 ? 1 : h.value;
         }
 
@@ -971,8 +968,8 @@ namespace DXEngine
             if (!mesh || BodyKey(e) == 0) continue;
             const auto made = WaterMeshesMade().find(mesh.get());
             if (made == WaterMeshesMade().end() || made->second.mesh.lock() != mesh) continue;     // not made by WaterBodies (or a stale entry)
-            const LakeComponent* lake = e.TryGet<LakeComponent>();
-            kept[alive.GetUuid(e)] = { made->second.shape, made->second.land, mesh, lake && lake->spills, StonesOf(e)->placed };
+            const WaterRuntime& water = e.Runtime<WaterComponent>();
+            kept[alive.GetUuid(e)] = { made->second.shape, made->second.land, mesh, water.spills, water.stones };
         }
         if (kept.empty()) KeptWaterMeshes().erase(&alive);
     }
@@ -1026,7 +1023,8 @@ namespace DXEngine
             const RiverComponent* river = e.TryGet<RiverComponent>();
             const SeaComponent* sea = e.TryGet<SeaComponent>();
             const bool lake = e.Has<LakeComponent>();
-            if (!river && !sea && !lake) continue;
+            WaterRuntime& water = e.Runtime<WaterComponent>();
+            if (!river && !sea && !lake) { water.stones.reset(); continue; }
             const XMFLOAT3 at = e.Get<TransformComponent>().WorldPosition();
             const uint32_t key = static_cast<uint32_t>(e.Id());
 
@@ -1042,7 +1040,7 @@ namespace DXEngine
             KeepUp(e);
             TakeRelief(scene, e);
             Hash shape = ground;
-            MixStones(shape, *StonesOf(e));
+            MixStones(shape, *StonesOf(e), water);
             if (river)
             {
                 MixCourse(shape, *river, at);
@@ -1064,7 +1062,7 @@ namespace DXEngine
                 shape.Mix(sea ? sea->reach : e.Get<LakeComponent>().reach);
                 shape.Mix(at.x); shape.Mix(at.y); shape.Mix(at.z);
             }
-            const auto withMesh = [&] { Hash h = shape; h.Mix(static_cast<const void*>(e.Get<MeshRendererComponent>().mesh.get())); h.Mix(static_cast<const void*>(StonesOf(e)->placed.get())); return h.value; };
+            const auto withMesh = [&] { Hash h = shape; h.Mix(static_cast<const void*>(e.Get<MeshRendererComponent>().mesh.get())); h.Mix(static_cast<const void*>(water.stones.get())); return h.value; };
             if (const auto it = m_Built.find(key); it != m_Built.end() && it->second == withMesh()) continue;
 
             // the mesh it had before the scene was put back from text, when it is the same body over the same ground
@@ -1074,12 +1072,12 @@ namespace DXEngine
                     if (!landRead) { landNow = LandOf(scene, false); landRead = true; }
                     if (SameLand(k->second.land, landNow))
                     {
-                        if (LakeComponent* body = e.TryGet<LakeComponent>()) body->spills = k->second.spills;
+                        water.spills = k->second.spills;
                         e.Get<MeshRendererComponent>().mesh = k->second.mesh;
                         if (k->second.stones)            // (the body may be another entity than before)
                         {
-                            k->second.stones->scatter.runtime.draws[0].surface = key;
-                            StonesOf(e)->placed = k->second.stones;
+                            k->second.stones->now.draws[0].surface = key;
+                            water.stones = k->second.stones;
                             KeepUp(e);
                         }
                         m_Built[key] = withMesh();
@@ -1089,7 +1087,7 @@ namespace DXEngine
 
             if (!river && !mapped) { map = MapGround(AllLand(scene)); mapped = true; }
             const WaterSurface surface = SurfaceOf(scene, e, river ? nullptr : &map);
-            if (LakeComponent* body = e.TryGet<LakeComponent>()) body->spills = surface.spills;
+            water.spills = surface.spills;
             e.Get<MeshRendererComponent>().mesh = MeshOf(surface, river != nullptr, device);
             PlaceStones(e, surface.stones, device);
             if (!river && e.Get<MeshRendererComponent>().mesh)

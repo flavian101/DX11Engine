@@ -56,7 +56,7 @@ namespace DXEngine
 
                         int clip = std::clamp(a.clip, 0, static_cast<int>(items.size()) - 1);
                         if (PropertyGrid::Combo("Clip", clip, items.data(), static_cast<int>(items.size())))
-                            AnimationSystem::SetClip(a, clip);       // blends into it over 'Blend time'
+                            AnimationSystem::SetClip(e, clip);       // blends into it over 'Blend time'
                         // with one clip there is nothing to blend between
                         if (items.size() > 1)
                             PropertyGrid::Float("Blend time", a.blendTime, 0.01f, 0.0f, 5.0f, "%.2f s",
@@ -82,8 +82,8 @@ namespace DXEngine
                     PropertyGrid::End();
                 }
 
-                if (AnimationSystem::IsBlending(a))
-                    ImGui::ProgressBar(a.runtime.controller->GetFadeProgress(), ImVec2(-FLT_MIN, 0.0f), "Blending");
+                if (AnimationSystem::IsBlending(e))
+                    ImGui::ProgressBar(e.Runtime<AnimatorComponent>().controller->GetFadeProgress(), ImVec2(-FLT_MIN, 0.0f), "Blending");
 
                 if (ImGui::Button(a.playing ? "Pause" : "Play"))
                 {
@@ -130,8 +130,8 @@ namespace DXEngine
                 }
                 else if (PropertyGrid::Begin("states"))
                 {
-                    const std::string& now = AnimationStates::Current(s);
-                    const AnimationStatePlayer* player = s.runtime.player.get();
+                    const std::string& now = AnimationStates::Current(e);
+                    const AnimationStatePlayer* player = e.Runtime<AnimationStatesComponent>().player.get();
                     if (player && player->IsBlending() && !player->Leaving().empty()) PropertyGrid::Text("Now", "%s, from %s", now.c_str(), player->Leaving().c_str());
                     else PropertyGrid::Text("Now", "%s", now.c_str());
                     PropertyGrid::Text("States", "%zu", s.states.size());

@@ -320,16 +320,16 @@ namespace DXEngine::TerrainLayerArrays
         return set;
     }
 
-    void Bind(TerrainComponent& terrain, Material& material, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    void Bind(const TerrainComponent& terrain, TerrainRuntime& now, Material& material, const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
         const std::vector<TerrainLayer> all = AllLayers(terrain);
         const std::string key = KeyOf(all, kDefaultSize);
-        if (key != terrain.layerArraysKey)
+        if (key != now.layerArraysKey)
         {
-            terrain.layerArrays = Get(all, device, kDefaultSize);
-            terrain.layerArraysKey = key;            // also when it failed: tried again when the layers change, not every frame
+            now.layerArrays = Get(all, device, kDefaultSize);
+            now.layerArraysKey = key;            // also when it failed: tried again when the layers change, not every frame
         }
-        const TerrainLayerArraySet* set = terrain.layerArrays.get();
+        const TerrainLayerArraySet* set = now.layerArrays.get();
         const std::shared_ptr<RHI::ITexture> color = set ? set->color : nullptr, surface = set ? set->surface : nullptr;
         if (material.GetTexture(TextureSlot::TerrainLayerColor) != color) material.SetTexture(TextureSlot::TerrainLayerColor, color);
         if (material.GetTexture(TextureSlot::TerrainLayerSurface) != surface) material.SetTexture(TextureSlot::TerrainLayerSurface, surface);
@@ -348,6 +348,6 @@ namespace DXEngine::TerrainLayerArrays
         for (auto [entity, terrain, renderer] : scene.Registry().view<TerrainComponent, MeshRendererComponent>().each())
             if (!terrain.layers.empty() && !renderer.materials.empty() && renderer.materials[0]
                 && renderer.materials[0]->GetShadingModel() == ShadingModel::Terrain)
-                Bind(terrain, *renderer.materials[0], device);
+                Bind(terrain, RuntimeOf<TerrainComponent>(scene.Registry(), entity), *renderer.materials[0], device);
     }
 }

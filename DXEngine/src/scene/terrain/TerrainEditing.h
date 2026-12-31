@@ -115,7 +115,7 @@ namespace DXEngine
 
         // Tidies the sets: one whose layers are the terrain's own gives its share to them, one with no share anywhere goes, and the rest
         // close up (the mix is renumbered); no set left = no mix. True when anything changed (the mix's image must then be made again).
-        bool CompactBlends(TerrainComponent& terrain);
+        bool CompactBlends(TerrainComponent& terrain, TerrainRuntime& images);
 
         // Gives the terrain 'set' as a blend set (one with the same layers or the same biome name is found instead). Its number (1..3: the
         // mix channel and the biome a Blend brush paints), or -1 when it blends as many biomes as it can draw. Nothing is painted yet.
@@ -197,6 +197,7 @@ namespace DXEngine
             void PaintFollows(const SampleRect& sculpted);
 
             TerrainComponent* m_Terrain = nullptr;
+            TerrainRuntime* m_Images = nullptr;
             std::shared_ptr<RHI::IGraphicsDevice> m_Device;
             std::unique_ptr<TerrainSculpt::Stroke> m_Stroke;
             bool m_Changed = false;
@@ -258,6 +259,7 @@ namespace DXEngine
 
         private:
             TerrainComponent* m_Terrain = nullptr;
+            TerrainRuntime* m_Images = nullptr;
             std::shared_ptr<RHI::IGraphicsDevice> m_Device;
             float m_Radius = 1.0f;
             bool  m_Fill = false, m_HasLast = false, m_Changed = false;
@@ -279,6 +281,7 @@ namespace DXEngine
             bool changed() const override { return m_Changed; }
         private:
             TerrainComponent* m_Terrain = nullptr;
+            TerrainRuntime* m_Images = nullptr;
             std::shared_ptr<RHI::IGraphicsDevice> m_Device;
             std::unique_ptr<TerrainPaint::Stroke> m_Stroke;
             std::shared_ptr<const GroundPainting::Over> m_Over;
@@ -303,6 +306,7 @@ namespace DXEngine
 
         private:
             TerrainComponent* m_Terrain = nullptr;
+            TerrainRuntime* m_Images = nullptr;
             std::shared_ptr<RHI::IGraphicsDevice> m_Device;
             std::unique_ptr<TerrainPaint::Stroke> m_Stroke;
             bool m_Changed = false;

@@ -136,17 +136,17 @@ namespace DXEngine
                     if (ground.IsHole(column0 + c, row0 + r)) out[static_cast<size_t>(r) * columns + c] = 255;
         }
 
-        bool Sync(TerrainComponent& terrain, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+        bool Sync(const TerrainComponent& terrain, TerrainRuntime& now, const std::shared_ptr<RHI::IGraphicsDevice>& device)
         {
             const Heightfield* ground = terrain.heightfield.get();
-            if (!device || !ground || ground->Columns() < 2 || ground->Rows() < 2) { terrain.gpu.reset(); return false; }
+            if (!device || !ground || ground->Columns() < 2 || ground->Rows() < 2) { now.gpu.reset(); return false; }
 
             // a duplicate whose ground went its own way stops sharing the images of its original; so does one whose layers displace
             // differently (another grid)
             const uint32_t fine = FineLevels(terrain);
-            if (!terrain.gpu || (terrain.gpu.use_count() > 1 && (terrain.gpu->source != ground || (!terrain.gpu->tree.Empty() && terrain.gpu->tree.Fine() != fine))))
-                terrain.gpu = std::make_shared<TerrainGpuGround>();
-            TerrainGpuGround& g = *terrain.gpu;
+            if (!now.gpu || (now.gpu.use_count() > 1 && (now.gpu->source != ground || (!now.gpu->tree.Empty() && now.gpu->tree.Fine() != fine))))
+                now.gpu = std::make_shared<TerrainGpuGround>();
+            TerrainGpuGround& g = *now.gpu;
             if (!g.patch) g.patch = TerrainGpu::MakePatch(device);
 
             const TerrainApron* apron = ground->Apron().get();
@@ -182,7 +182,7 @@ namespace DXEngine
                     }
                 if (done) ++g.partialUploads;
             }
-            if (!done && !UploadWhole(g, *ground, device)) { terrain.gpu.reset(); return false; }
+            if (!done && !UploadWhole(g, *ground, device)) { now.gpu.reset(); return false; }
 
             // the tree was made from what the images held, and the tiles just compared are what differs from that (an undo too: the ground
             // it brings back shares most tiles with the one before)
@@ -201,7 +201,7 @@ namespace DXEngine
         void Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device)
         {
             for (auto [entity, terrain] : scene.Registry().view<TerrainComponent>().each())
-                Sync(terrain, device);
+                Sync(terrain, RuntimeOf<TerrainComponent>(scene.Registry(), entity), device);
         }
     }
 }

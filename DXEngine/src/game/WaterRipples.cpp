@@ -88,7 +88,7 @@ namespace DXEngine
             void Forget(Scene& scene)
             {
                 m_Bodies.clear();
-                for (auto [id, ripples] : scene.Registry().view<WaterRipplesComponent>().each()) ripples.runtime.Clear();
+                for (auto [id, ripples] : scene.Registry().view<WaterRipplesRuntime>().each()) ripples.Clear();
             }
 
             static void Gather(Scene& scene, std::vector<Thing>& things)
@@ -110,13 +110,13 @@ namespace DXEngine
                 for (auto [id, c, t] : registry.view<CharacterControllerComponent, TransformComponent>().each())
                 {
                     XMFLOAT3 feet = placeOf(id);
-                    feet.y += c.runtime.stepLag;
+                    feet.y += RuntimeOf<CharacterControllerComponent>(registry, id).stepLag;
                     const float radius = std::max(c.radius, 0.01f) * kRoom;
                     disturbs({ id, feet.x, feet.z, feet.y, feet.y + std::max(c.height, 0.02f), radius * radius, 0.0f, radius * radius, 1.0f });
                 }
                 for (auto [id, body] : registry.view<RigidBodyComponent>().each())
                 {
-                    const RigidBodyRuntime& rt = body.runtime;
+                    const RigidBodyRuntime& rt = RuntimeOf<RigidBodyComponent>(registry, id);
                     if (!rt.shape || registry.all_of<CharacterControllerComponent>(id)) continue;
                     XMFLOAT3 low, high;
                     PhysicsShapes::Bounds(*rt.shape, low, high);
@@ -146,7 +146,7 @@ namespace DXEngine
                 for (auto [id, d, t] : registry.view<WaterDisturberComponent, TransformComponent>().each())
                 {
                     if (registry.any_of<CharacterControllerComponent, RigidBodyComponent>(id)
-                        && (registry.all_of<CharacterControllerComponent>(id) || registry.get<RigidBodyComponent>(id).runtime.shape)) continue;       // done
+                        && (registry.all_of<CharacterControllerComponent>(id) || RuntimeOf<RigidBodyComponent>(registry, id).shape)) continue;       // done
                     const XMFLOAT3 at = placeOf(id);
                     disturbs({ id, at.x, at.z, at.y - d.radius, at.y + d.radius, 0.0f, 0.0f, 0.0f, 1.0f });
                 }
@@ -216,9 +216,9 @@ namespace DXEngine
                     }
             }
 
-            void Update(Scene& scene, Entity entity, WaterRipplesComponent& ripples, Body& body, const std::vector<Thing>& things, float dt)
+            void Update(Scene& scene, Entity entity, const WaterRipplesComponent& ripples, Body& body, const std::vector<Thing>& things, float dt)
             {
-                WaterRipplesRuntime& rt = ripples.runtime;
+                WaterRipplesRuntime& rt = entity.Runtime<WaterRipplesComponent>();
                 const auto none = [&] { if (rt.field) rt.Clear(); body.dents.clear(); body.time = body.drops = body.since = 0.0f; };
                 const Window window = WindowOf(ripples.detail);
                 const float width = window.cells * window.cell;

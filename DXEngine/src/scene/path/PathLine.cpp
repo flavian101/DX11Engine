@@ -248,12 +248,13 @@ namespace DXEngine
         const TransformComponent* transform = path ? e.TryGet<TransformComponent>() : nullptr;
         if (!transform) return nullptr;
         const uint64_t now = HashOf(*path, transform->world);
-        if (!path->runtime.line || path->runtime.madeFrom != now)
+        PathRuntime& rt = e.Runtime<PathComponent>();
+        if (!rt.line || rt.madeFrom != now)
         {
-            path->runtime.line = std::make_shared<const PathLine>(*path, transform->world);
-            path->runtime.madeFrom = now;
+            rt.line = std::make_shared<const PathLine>(*path, transform->world);
+            rt.madeFrom = now;
         }
-        return path->runtime.line;
+        return rt.line;
     }
 
     bool Paths::LayOnGround(Scene& scene, Entity e, float over)

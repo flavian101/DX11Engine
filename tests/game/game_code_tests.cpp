@@ -185,7 +185,7 @@ static void NotingCode(GameCode& game)
     {
         look(scene, 1);
         g_Noted.first = ++g_Noted.order;
-        g_Noted.doorReady = scene.FindByName("Door").Get<SceneDoorComponent>().runtime.ready;
+        g_Noted.doorReady = scene.FindByName("Door").Runtime<SceneDoorComponent>().ready;
         PhysicsHit hit;
         g_Noted.hit = physics->Raycast({ 30.0f, 5.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 100.0f, hit);
         g_Noted.away = hit.distance;
@@ -226,7 +226,7 @@ static void TestThePlaces()
     CHECK(g_Noted.hit && Near(g_Noted.away, 5.0f, 1e-2f));
     w.somebody.Get<TransformComponent>().position = { 20.0f, 0.0f, 0.0f };
     CHECK(game.Update(w.scene, 0.1f) && !g_Noted.doorReady && g_Noted.inside[0] && !g_Noted.inside[1]);
-    CHECK(w.scene.FindByName("Door").Get<SceneDoorComponent>().runtime.ready);     // the Scene doors come after it
+    CHECK(w.scene.FindByName("Door").Runtime<SceneDoorComponent>().ready);     // the Scene doors come after it
     g_Keys = {};
     game.Stop(w.scene);
 

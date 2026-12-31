@@ -29,60 +29,7 @@ namespace DXEngine
                     tried = name + " " + std::to_string(n);
                 }
             }
-
-            AnimationLive* Live(AnimationStatesComponent& states, const std::string& name, AnimationValueKind kind)
-            {
-                SyncValues(states, states.runtime.values);
-                AnimationLive* live = Named(states.runtime.values, name);
-                return live && live->kind == kind ? live : nullptr;
-            }
         }
-
-        // ------------------------------------------------------------------ for a game's code
-        bool SetNumber(AnimationStatesComponent& states, const std::string& value, float number)
-        {
-            AnimationLive* live = Live(states, value, AnimationValueKind::Number);
-            if (live && std::isfinite(number)) live->now = number;
-            return live != nullptr;
-        }
-
-        bool SetYesNo(AnimationStatesComponent& states, const std::string& value, bool yes)
-        {
-            AnimationLive* live = Live(states, value, AnimationValueKind::YesNo);
-            if (live) live->now = yes ? 1.0f : 0.0f;
-            return live != nullptr;
-        }
-
-        bool Fire(AnimationStatesComponent& states, const std::string& signal)
-        {
-            AnimationLive* live = Live(states, signal, AnimationValueKind::Signal);
-            if (live) live->left = (std::max)(FindValue(states, signal)->keep, 0.0f);
-            return live != nullptr;
-        }
-
-        float Get(const AnimationStatesComponent& states, const std::string& value)
-        {
-            if (const AnimationLive* live = FindLive(states.runtime.values, value))
-                return live->kind == AnimationValueKind::Signal ? (live->left >= 0.0f ? 1.0f : 0.0f) : live->now;
-            const AnimationValue* described = FindValue(states, value);
-            return described && described->kind != AnimationValueKind::Signal ? described->start : 0.0f;
-        }
-
-        bool GoTo(AnimationStatesComponent& states, const std::string& state, float seconds)
-        {
-            if (!FindState(states, state)) return false;
-            if (!states.runtime.player) states.runtime.player = std::make_shared<AnimationStatePlayer>();
-            states.runtime.player->Ask(state, seconds);
-            return true;
-        }
-
-        const std::string& Current(const AnimationStatesComponent& states)
-        {
-            static const std::string none;
-            return states.runtime.player ? states.runtime.player->Current() : none;
-        }
-
-        void Restart(AnimationStatesComponent& states) { states.runtime = AnimationStatesRuntime(); }
 
         // ------------------------------------------------------------------ values
         const AnimationLive* FindLive(const std::vector<AnimationLive>& live, const std::string& name) { return Named(live, name); }
@@ -158,7 +105,7 @@ namespace DXEngine
             return s.values.back();
         }
 
-        std::string RenameState(AnimationStatesComponent& s, const std::string& from, const std::string& name)
+        std::string RenameState(AnimationStatesComponent& s, const std::string& from, const std::string& name, AnimationStatesRuntime* playing)
         {
             const std::string old = from;                     // ('from' may be the name in the list itself)
             AnimationState* state = FindState(s, old);
@@ -173,11 +120,11 @@ namespace DXEngine
                 if (t.from == old) t.from = now;
                 if (t.to == old) t.to = now;
             }
-            if (s.runtime.player) s.runtime.player->Renamed(old, now);
+            if (playing && playing->player) playing->player->Renamed(old, now);
             return now;
         }
 
-        std::string RenameValue(AnimationStatesComponent& s, const std::string& from, const std::string& name)
+        std::string RenameValue(AnimationStatesComponent& s, const std::string& from, const std::string& name, AnimationStatesRuntime* playing)
         {
             const std::string old = from;
             AnimationValue* value = FindValue(s, old);
@@ -187,7 +134,7 @@ namespace DXEngine
             for (AnimationState& state : s.states) if (state.blendBy == old) state.blendBy = now;
             for (AnimationTransition& t : s.transitions)
                 for (AnimationCondition& c : t.conditions) if (c.value == old) c.value = now;
-            if (AnimationLive* live = Named(s.runtime.values, old)) live->name = now;
+            if (AnimationLive* live = playing ? Named(playing->values, old) : nullptr) live->name = now;
             return now;
         }
 

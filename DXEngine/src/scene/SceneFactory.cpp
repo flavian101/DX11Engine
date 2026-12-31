@@ -59,10 +59,12 @@ namespace DXEngine
             }
             // the renderer has no mesh of its own: the terrain is drawn from its height image, and the renderer carries the material and flags
             Entity entity = CreateMesh(scene, name, nullptr, std::move(material));
-            TerrainComponent& added = entity.Add<TerrainComponent>(TerrainComponent{ clean, built.heightfield, built.splat, built.splatTextures });
+            TerrainComponent& added = entity.Add<TerrainComponent>(TerrainComponent{ clean, built.heightfield, built.splat });
             added.foliage = built.foliage;
             added.mix = built.mix;
-            added.mixTexture = built.mixTexture;
+            TerrainRuntime& images = entity.Runtime<TerrainComponent>();
+            images.splatTextures = built.splatTextures;
+            images.mixTexture = built.mixTexture;
             const auto& look = entity.Get<MeshRendererComponent>().materials;
             if (!look.empty() && look[0] && look[0]->GetShadingModel() == ShadingModel::Terrain)     // texture layers: what the material shows
                 added.layers = TerrainLayers::FromMaterial(*look[0], TerrainLayerRules{}, {});
@@ -80,10 +82,11 @@ namespace DXEngine
             terrain->settings.Sanitize();
             terrain->heightfield = build.heightfield;
             terrain->splat = build.splat;
-            terrain->splatTextures = build.splatTextures;
             terrain->foliage = build.foliage;
             terrain->mix = build.mix;
-            terrain->mixTexture = build.mixTexture;
+            TerrainRuntime& images = entity.Runtime<TerrainComponent>();
+            images.splatTextures = build.splatTextures;
+            images.mixTexture = build.mixTexture;
             return true;
         }
 

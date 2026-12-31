@@ -340,7 +340,7 @@ static void TestAnimator()
     Entity root = scene.CreateEntity("horse");
     AnimatorComponent a; a.skeleton = model->skeleton; a.clips = model->clips; a.clip = 1; a.speed = -0.5f; a.mode = PlaybackMode::PingPong; a.playing = false; a.time = 0.75f; a.blendTime = 0.6f;
     root.Add<AnimatorComponent>(a);
-    root.Get<AnimatorComponent>().boneMatrices.assign(2, TransformComponent::Identity());      // output: not saved
+    root.Runtime<AnimatorComponent>().boneMatrices.assign(2, TransformComponent::Identity());      // output: not saved
 
     const auto saved = SceneSerializer::Save(scene, bridge);
     CHECK(saved.warnings.empty());
@@ -353,7 +353,7 @@ static void TestAnimator()
     CHECK(la != nullptr);
     CHECK(la && la->skeleton == model->skeleton && la->clips.size() == 2 && la->clips[1] == model->clips[1]);   // shared with the model, not copies
     CHECK(la && la->clip == 1 && la->speed == -0.5f && la->mode == PlaybackMode::PingPong && !la->playing && la->time == 0.75f);
-    CHECK(la && la->boneMatrices.empty());                                           // the system fills them in
+    CHECK(loaded.FindByUuid(scene.GetUuid(root)).Runtime<AnimatorComponent>().boneMatrices.empty());                                           // the system fills them in
     CHECK(saved.text.find("blendTime") != std::string::npos && la && la->blendTime == 0.6f);
 
     // the default is not written: a scene file made before blending existed is what a default animator saves as
@@ -1197,7 +1197,7 @@ static void TestParticleEmitterRoundTrip()
         CHECK(Near(b.render.softness, 0.35f) && Near(b.render.lighting, 0.75f) && c.trigger == Uuid{ 99 } && c.goesOn);
         CHECK(b.ground.on && b.ground.dies && Near(b.ground.bounce, 0.7f) && Near(b.ground.friction, 0.1f));
         CHECK(Near(b.trail.seconds, 0.8f) && Near(b.trail.width, 0.25f) && b.trail.points == 12);
-        CHECK(!c.runtime.emitter);                       // only the settings are a file's business: the effect starts again
+        CHECK(!RuntimeOf<ParticleEmitterComponent>(other.Registry(), id).emitter);                       // only the settings are a file's business: the effect starts again
     }
     CHECK(found == 1);                                   // the plain entity got no emitter
 
@@ -1581,7 +1581,7 @@ static void TestCameraAndGameplayRoundTrip()
     CharacterControllerComponent& c = player.Get<CharacterControllerComponent>();
     c.walkSpeed = 3.25f; c.runSpeed = 9.5f; c.jumpSpeed = 6.0f; c.gravity = 12.0f; c.lookSensitivity = 0.2f; c.maxPitch = 70.0f;
     c.radius = 0.4f; c.height = 2.1f; c.stepHeight = 0.55f; c.maxSlope = 38.0f;
-    c.runtime.started = true; c.runtime.verticalSpeed = -4.0f;            // runtime: never saved
+    player.Runtime<CharacterControllerComponent>().started = true; player.Runtime<CharacterControllerComponent>().verticalSpeed = -4.0f;            // runtime: never saved
     Entity eyes = scene.FirstChild(player);
     CameraComponent& lens = eyes.Get<CameraComponent>();
     lens.fieldOfView = 75.0f; lens.nearPlane = 0.25f; lens.farPlane = 800.0f; lens.primary = true;
@@ -1600,8 +1600,8 @@ static void TestCameraAndGameplayRoundTrip()
     fan.Add<RotatorComponent>(r);
     Entity lift = scene.CreateEntity("Lift");
     MoverComponent m; m.offset = { 0.0f, 5.0f, -1.0f }; m.duration = 3.5f; m.pingPong = false; m.smooth = false;
-    m.runtime.started = true; m.runtime.time = 2.0f;
     lift.Add<MoverComponent>(m);
+    lift.Runtime<MoverComponent>() = { .started = true, .time = 2.0f };        // what runs: never saved
     ColliderComponent solid;
     solid.shape = ColliderShape::Capsule; solid.offset = { 0.0f, 1.5f, 0.25f }; solid.size = { 1.0f, 2.0f, 3.0f };
     solid.radius = 0.75f; solid.height = 3.5f; solid.friction = 0.2f; solid.bounce = 0.4f; solid.axis = 2; solid.mostPieces = 40; solid.tolerance = 0.025f;
@@ -1609,16 +1609,16 @@ static void TestCameraAndGameplayRoundTrip()
     Entity area = scene.CreateEntity("Area");
     TriggerComponent near_;
     near_.shape = ColliderShape::Capsule; near_.offset = { 0.5f, 2.0f, -1.0f }; near_.size = { 3.0f, 4.0f, 5.0f }; near_.radius = 1.25f; near_.height = 6.5f;
-    near_.runtime.inside.push_back(player.Id());                          // runtime: never saved
     area.Add<TriggerComponent>(near_);
+    area.Runtime<TriggerComponent>().inside.push_back(player.Id());
     Entity plate = scene.CreateEntity("Plate");
     TriggerComponent holds;
     holds.characters = false; holds.things = true;
     plate.Add<TriggerComponent>(holds);
     RigidBodyComponent falls;
     falls.mass = 12.5f; falls.gravity = 0.5f; falls.damping = 0.25f; falls.turnDamping = 0.75f; falls.lockX = falls.lockZ = falls.lockTurnY = falls.fast = true;
-    falls.runtime.push = { 1, 2, 3 };                                    // runtime: never saved
     plate.Add<RigidBodyComponent>(falls);
+    plate.Runtime<RigidBodyComponent>().push = { 1, 2, 3 };
     ReflectionProbeComponent hall;
     hall.offset = { 1, 2, 3 }; hall.size = { 4, 5, 6 }; hall.blendDistance = 0.75f; hall.intensity = 1.5f; hall.boxProjection = hall.lightsPlace = false; hall.priority = -3; hall.update = ProbeUpdate::Always;
     plate.Add<ReflectionProbeComponent>(hall);
@@ -1640,7 +1640,7 @@ static void TestCameraAndGameplayRoundTrip()
         const CharacterControllerComponent& bc = p.Get<CharacterControllerComponent>();
         CHECK(bc.walkSpeed == 3.25f && bc.runSpeed == 9.5f && bc.jumpSpeed == 6.0f && bc.gravity == 12.0f && bc.lookSensitivity == 0.2f && bc.maxPitch == 70.0f);
         CHECK(bc.radius == 0.4f && bc.height == 2.1f && bc.stepHeight == 0.55f && bc.maxSlope == 38.0f);
-        CHECK(!bc.runtime.started && bc.runtime.verticalSpeed == 0.0f);
+        CHECK(!p.Runtime<CharacterControllerComponent>().started && p.Runtime<CharacterControllerComponent>().verticalSpeed == 0.0f);
     }
     CHECK(p.Has<InputActionsComponent>() && p.Get<InputActionsComponent>().actions == keys.actions);
     CHECK(back.FindByName("Guard").Get<CharacterControllerComponent>().driver == CharacterDriver::Nobody && p.Get<CharacterControllerComponent>().driver == CharacterDriver::Player);
@@ -1668,17 +1668,17 @@ static void TestCameraAndGameplayRoundTrip()
     {
         const MoverComponent& bm = l.Get<MoverComponent>();
         CHECK(bm.offset.y == 5.0f && bm.offset.z == -1.0f && bm.duration == 3.5f && !bm.pingPong && !bm.smooth);
-        CHECK(!bm.runtime.started && bm.runtime.time == 0.0f);
+        CHECK(!l.Runtime<MoverComponent>().started && l.Runtime<MoverComponent>().time == 0.0f);
     }
     CHECK(l.Has<ColliderComponent>() && l.Get<ColliderComponent>() == solid);
     CHECK(CountOf(saved.text, "\"axis\": \"z\"") == 1);
     CHECK(CountOf(saved.text, "\"trigger\": \"") == 1 && CountOf(saved.text, "\"stay\"") == 1);      // only of a Mover that waits
     Entity a = back.FindByName("Area"), d = back.FindByName("Door");
-    CHECK(a.Has<TriggerComponent>() && a.Get<TriggerComponent>().AsCollider() == near_.AsCollider() && a.Get<TriggerComponent>().runtime.inside.empty());
+    CHECK(a.Has<TriggerComponent>() && a.Get<TriggerComponent>().AsCollider() == near_.AsCollider() && a.Runtime<TriggerComponent>().inside.empty());
     Entity held = back.FindByName("Plate");
     CHECK(!a.Get<TriggerComponent>().things && a.Get<TriggerComponent>().characters && held.Get<TriggerComponent>().things && !held.Get<TriggerComponent>().characters);
     CHECK(CountOf(saved.text, "\"things\"") == 1);                          // only of one that notices something else
-    CHECK(held.Has<RigidBodyComponent>() && held.Get<RigidBodyComponent>().SameSettings(falls) && held.Get<RigidBodyComponent>().runtime.push.x == 0.0f);
+    CHECK(held.Has<RigidBodyComponent>() && held.Get<RigidBodyComponent>().SameSettings(falls) && held.Runtime<RigidBodyComponent>().push.x == 0.0f);
     CHECK(held.Has<ReflectionProbeComponent>());
     if (const ReflectionProbeComponent* h = held.TryGet<ReflectionProbeComponent>())
     {

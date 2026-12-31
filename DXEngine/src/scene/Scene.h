@@ -1,5 +1,6 @@
 #pragma once
 #include "Components.h"
+#include "core/Runtime.h"
 #include "SceneEnvironment.h"
 #include <stdexcept>
 #include <string>
@@ -36,6 +37,10 @@ namespace DXEngine
         template<typename T> const T* TryGet() const;
         template<typename T> T& Get();            // throws std::runtime_error if invalid or missing
         template<typename T> void Remove();
+
+        // What T keeps while the program runs, beside its settings (core/Runtime.h): entity.Runtime<TriggerComponent>().entered. Throws as Get does.
+        template<HasRuntime T> typename T::Runtime& Runtime();
+        template<HasRuntime T> const typename T::Runtime& Runtime() const;      // only to look at: without a T, or where nothing ran yet, a new one
 
         entt::entity Id() const { return m_Id; }
         Scene* GetScene() const { return m_Scene; }
@@ -171,6 +176,20 @@ namespace DXEngine
         if (!component)
             throw std::runtime_error(std::string("Entity::Get: ") + (IsValid() ? "entity has no " : "invalid entity, wanted ") + typeid(T).name());
         return *component;
+    }
+
+    template<HasRuntime T>
+    typename T::Runtime& Entity::Runtime()
+    {
+        Get<T>();                                // (says what is wrong)
+        return RuntimeOf<T>(m_Scene->Registry(), m_Id);
+    }
+
+    template<HasRuntime T>
+    const typename T::Runtime& Entity::Runtime() const
+    {
+        static const entt::registry nowhere;
+        return IsValid() ? RuntimeOf<T>(std::as_const(m_Scene->Registry()), m_Id) : RuntimeOf<T>(nowhere, entt::null);
     }
 
     template<typename T>

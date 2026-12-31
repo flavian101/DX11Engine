@@ -22,6 +22,7 @@ namespace DXEngine
     struct FoliagePart;
     class ImpostorSource;
     struct WaterWavesComponent;
+    struct WaterWavesRuntime;
 
     // What extraction needs to know about the camera (plain data: no Camera class, so it is testable).
     struct ExtractionCamera
@@ -143,6 +144,7 @@ namespace DXEngine
         {
             SeeThrough::Place place;
             const WaterWavesComponent* waves = nullptr;     // a lake or a sea whose surface goes up and down
+            const WaterWavesRuntime* wavesNow = nullptr;   // (and how it goes now, with it)
             int scattered = -1;                 // a tile of a scatter: its draw is made already (m_ScatteredSeeThrough)
         };
         struct CasterCandidate

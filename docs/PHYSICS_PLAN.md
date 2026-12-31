@@ -198,7 +198,7 @@ about 390 of them solid at a time takes 0.007 ms a frame on average and 0.5 ms a
 | `physics/Triggers` | Finds that out once a frame, after the characters have moved |
 | `MoverComponent::trigger`, `stay` | The Trigger a Mover waits for, and how long it stays at the end after the last one left |
 
-- **A game reads it in its own system**: `for (entt::entity who : trigger.runtime.entered)`. Systems added after the built-in ones see somebody enter in
+- **A game reads it in its own system**: `for (entt::entity who : RuntimeOf<TriggerComponent>(registry, id).entered)`. Systems added after the built-in ones see somebody enter in
   the same frame, and each entering and leaving is seen in exactly one.
 - **It notices characters.** Things that fall and roll come with the Rigid body (phase 5). A character does not set off a Trigger that hangs on itself.
 - **Quick ones are not missed**: the way since the last frame is looked at too. More than 5 m in one frame counts as put elsewhere, not walked.

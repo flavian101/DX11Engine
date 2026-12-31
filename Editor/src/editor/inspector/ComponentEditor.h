@@ -57,7 +57,7 @@ namespace DXEngine
         virtual void Reset(EditorContext&, Entity) {}
     };
 
-    // A component that is plain values (copying it copies its settings; a runtime part starts again by itself): Copy values,
+    // A component that is plain values (what it keeps while it runs is beside it, core/Runtime.h, and stays as it is): Copy values,
     // Paste values and Reset come with it. KeepOnPaste / KeepOnReset hold on to what must not change that way (a light's kind
     // when reset, a camera's "primary" flag). After either, OnSelect runs, so the editor's own UI state follows the new values.
     template<typename T>

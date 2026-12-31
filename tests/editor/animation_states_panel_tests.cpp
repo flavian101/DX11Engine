@@ -164,7 +164,7 @@ static void SettingUp()
     CHECK(b.ctx.editsPending && b.model.Has<AnimationStatesComponent>() && b.States().states.size() == 4);
     CHECK(AnimationStates::Problems(b.States(), b.model.Get<AnimatorComponent>().clips).empty());
     b.Play(3);
-    CHECK(AnimationStates::Current(b.States()) == "Move");
+    CHECK(AnimationStates::Current(b.model) == "Move");
     if (!g_look.empty()) { b.Press(b.At("Move")); b.Move(ImVec2(5, 5)); Picture(g_look + "/anim_state.ppm"); }
 }
 
@@ -251,9 +251,9 @@ static void TryingIt()
     b.Play(4);
     // a value moved here changes what plays, not the scene
     b.ctx.editsPending = false;
-    CHECK(AnimationStates::SetYesNo(b.States(), "On the ground", false) && AnimationStates::SetNumber(b.States(), "In the air", 1.0f));
+    CHECK(AnimationStates::SetYesNo(b.model, "On the ground", false) && AnimationStates::SetNumber(b.model, "In the air", 1.0f));
     b.Play(6);
-    CHECK(AnimationStates::Current(b.States()) == "Fall" && b.States().runtime.player->IsBlending());
+    CHECK(AnimationStates::Current(b.model) == "Fall" && b.model.Runtime<AnimationStatesComponent>().player->IsBlending());
     if (!g_look.empty()) Picture(g_look + "/anim_blend.ppm");
     // a double click plays a state whatever the rules say
     b.States().transitions.clear();
@@ -263,7 +263,7 @@ static void TryingIt()
     for (int i = 0; i < 30; ++i) b.Draw();
     for (int i = 0; i < 2; ++i) { ImGui::GetIO().AddMouseButtonEvent(0, true); b.Draw(); ImGui::GetIO().AddMouseButtonEvent(0, false); b.Draw(); }
     b.Play(2);
-    CHECK(AnimationStates::Current(b.States()) == "Land" && !b.ctx.editsPending);
+    CHECK(AnimationStates::Current(b.model) == "Land" && !b.ctx.editsPending);
     AnimationStatesPanel::Show();
     CHECK(AnimationStatesPanel::TakeShowRequest() && !AnimationStatesPanel::TakeShowRequest());
 }

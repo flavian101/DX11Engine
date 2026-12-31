@@ -139,8 +139,8 @@ static void CheckModel(ModelLoader& loader, const char* relativePath, bool expec
         for (int i = 0; i < 5; ++i) AnimationSystem::Update(scene, 0.1f);
         if (!a.clips.empty())
         {
-            CHECK(a.boneMatrices.size() == boneCount);
-            for (const XMFLOAT4X4& m : a.boneMatrices) CHECK(Finite(m));
+            CHECK(root.Runtime<AnimatorComponent>().boneMatrices.size() == boneCount);
+            for (const XMFLOAT4X4& m : root.Runtime<AnimatorComponent>().boneMatrices) CHECK(Finite(m));
             CHECK(a.time > 0.0f && a.time <= a.clips[0]->GetDurationSeconds() + 1e-3f);
         }
     }

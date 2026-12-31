@@ -47,7 +47,7 @@ static Entity Area(Scene& scene, const XMFLOAT3& at, ColliderShape shape = Colli
     return e;
 }
 
-static const TriggerRuntime& Of(Entity area) { return area.Get<TriggerComponent>().runtime; }
+static const TriggerRuntime& Of(Entity area) { return area.Runtime<TriggerComponent>(); }
 
 static void TestWhereItReaches()
 {
@@ -123,8 +123,9 @@ static void TestEnteredAndLeft()
     two.Add<CharacterControllerComponent>();
     watch.Update(scene);
     CHECK(!Of(area).inside.empty());
-    const TriggerComponent copy = area.Get<TriggerComponent>();
-    CHECK(copy.runtime.inside.empty());
+    Entity copy = scene.CreateEntity("Copy");
+    ComponentRegistry::CopyValue<TriggerComponent>(scene, area.Id(), scene, copy.Id());
+    CHECK(copy.Has<TriggerComponent>() && copy.Runtime<TriggerComponent>().inside.empty());
     watch.Reset(scene);
     CHECK(Of(area).inside.empty() && Of(area).entered.empty());
 }
@@ -270,7 +271,7 @@ static void TestManyCostLittle()
     {
         who.Get<TransformComponent>().position.x = i * 0.1f;
         watch.Update(scene);
-        for (auto [id, t] : scene.Registry().view<TriggerComponent>().each()) entered += static_cast<int>(t.runtime.entered.size());
+        for (auto [id, t] : scene.Registry().view<TriggerComponent>().each()) entered += static_cast<int>(RuntimeOf<TriggerComponent>(scene.Registry(), id).entered.size());
     }
     CHECK(entered == 40);
     std::printf("  1000 areas, one character: %.3f ms a frame\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / kFrames);
@@ -299,7 +300,7 @@ static void TestParticlesThatWait()
     };
     Entity always = effect(false, false), inside = effect(true, false), after = effect(true, true);
     Entity linked = effect(false, false);
-    const auto alive = [](Entity e) { return ParticleSystem::AliveCount(e.Get<ParticleEmitterComponent>()); };
+    const auto alive = [](Entity e) { return ParticleSystem::AliveCount(e.Runtime<ParticleEmitterComponent>()); };
     GameRuntime game;
     const auto run = [&](int frames) { for (int i = 0; i < frames; ++i) { game.Update(scene, 1.0f / 60.0f); ParticleSystem::Update(scene, 1.0f / 60.0f); } };
     TransformSystem::Update(scene);
@@ -406,16 +407,16 @@ static void TestParticlesThatBounce()
     TransformSystem::Update(scene);
     CHECK(game.Start(scene));
     for (int i = 0; i < 240; ++i) { game.Update(scene, 1.0f / 60.0f); ParticleSystem::Update(scene, 1.0f / 60.0f); }
-    const auto lowest = [&] { float y = 99.0f; for (const Particles::Float3& at : e.Get<ParticleEmitterComponent>().runtime.emitter->Positions()) y = std::min(y, at.y); return y; };
-    CHECK(ParticleSystem::AliveCount(e.Get<ParticleEmitterComponent>()) > 250 && lowest() > 0.0f && lowest() < 0.1f);
+    const auto lowest = [&] { float y = 99.0f; for (const Particles::Float3& at : e.Runtime<ParticleEmitterComponent>().emitter->Positions()) y = std::min(y, at.y); return y; };
+    CHECK(ParticleSystem::AliveCount(e.Runtime<ParticleEmitterComponent>()) > 250 && lowest() > 0.0f && lowest() < 0.1f);
     // what the game knows is solid costs: said for a thousand of them
     e.Get<ParticleEmitterComponent>().settings.spawnRate = 1000.0f;
     e.Get<ParticleEmitterComponent>().settings.maxParticles = 1000;
-    e.Get<ParticleEmitterComponent>().MarkChanged();
+    e.Runtime<ParticleEmitterComponent>().MarkChanged();
     for (int i = 0; i < 120; ++i) { game.Update(scene, 1.0f / 60.0f); ParticleSystem::Update(scene, 1.0f / 60.0f); }
     const auto start = std::chrono::steady_clock::now();
     for (int i = 0; i < 120; ++i) ParticleSystem::Update(scene, 1.0f / 60.0f);
-    std::printf("  %zu that bounce: %.3f ms a frame\n", ParticleSystem::AliveCount(e.Get<ParticleEmitterComponent>()), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 120);
+    std::printf("  %zu that bounce: %.3f ms a frame\n", ParticleSystem::AliveCount(e.Runtime<ParticleEmitterComponent>()), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 120);
     game.Stop(scene);
     for (int i = 0; i < 240; ++i) ParticleSystem::Update(scene, 1.0f / 60.0f);
     CHECK(lowest() < -5.0f);                                   // no game, no terrain: nothing is solid

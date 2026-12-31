@@ -61,7 +61,6 @@ static RockComponent Slab(uint32_t seed)
     rock.sculpt.detail = 4;
     rock.sculpt.offsets.assign(Rocks::BallAt(4)->directions.size(), XMFLOAT3{ 0.0f, 0.0f, 0.0f });
     rock.sculpt.offsets[7] = { 0.05f, 0.1f, 0.0f };
-    rock.runtime = {};
     return rock;
 }
 
@@ -161,7 +160,7 @@ static void TestScattersPlaceARockFile()
     extraction.Extract(loaded, above, batches, stats);
     size_t drawn = 0;
     for (const DrawItem& d : batches.opaque) if (d.mesh == mesh) drawn += d.instanceCount;
-    CHECK(drawn > 0 && drawn == north.Count(north.items[0].id));
+    CHECK(drawn > 0 && drawn == loaded.FindByName("north").Runtime<ScatterComponent>().Count(north.items[0].id));
 
     // the rock was edited and its file written again: every item that places it draws the new one, no other changes
     const std::shared_ptr<const FoliageModel> again = RockAsset::FoliageModelOf(Slab(10), nullptr);

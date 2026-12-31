@@ -64,9 +64,9 @@ struct Field
         Settle();
     }
     void Settle() { TransformSystem::Update(scene); ScatterSystem::Finish(scene); }
-    std::vector<Where> All(uint32_t item) { return ScatterSelection::All(scene, S(), std::vector<uint32_t>{ item }); }
-    std::vector<Where> Round(uint32_t item, XMFLOAT3 at, float radius) { return ScatterSelection::Within(scene, S(), std::vector<uint32_t>{ item }, at, radius, true); }
-    std::vector<Where> Of(const ScatterSelection::Set& set) { return ScatterSelection::Of(scene, S(), set); }
+    std::vector<Where> All(uint32_t item) { return ScatterSelection::All(e, std::vector<uint32_t>{ item }); }
+    std::vector<Where> Round(uint32_t item, XMFLOAT3 at, float radius) { return ScatterSelection::Within(e, std::vector<uint32_t>{ item }, at, radius, true); }
+    std::vector<Where> Of(const ScatterSelection::Set& set) { return ScatterSelection::Of(e, set); }
 };
 
 static float SizeOf(const XMFLOAT4X4& m) { return XMVectorGetX(XMVector3Length(XMLoadFloat4x4(&m).r[0])); }
@@ -85,19 +85,19 @@ static bool Moved(const std::vector<Where>& before, const std::vector<Where>& af
 static void TestWhich()
 {
     Field f;
-    CHECK(f.All(f.stone).size() == 400 && f.All(f.bush).empty() && f.All(f.grass).size() == f.S().Count(f.grass) && f.S().Count(f.grass) > 200);
-    CHECK(ScatterSelection::All(f.scene, f.S()).size() == f.S().Count());
+    CHECK(f.All(f.stone).size() == 400 && f.All(f.bush).empty() && f.All(f.grass).size() == f.e.Runtime<ScatterComponent>().Count(f.grass) && f.e.Runtime<ScatterComponent>().Count(f.grass) > 200);
+    CHECK(ScatterSelection::All(f.e).size() == f.e.Runtime<ScatterComponent>().Count());
     const auto corner = f.Round(f.stone, { -57, 0, -57 }, 7.0f);
     CHECK(corner.size() == 3 && At(corner, -57, -57) && At(corner, -51, -57) && At(corner, -57, -51));
-    CHECK(ScatterSelection::Within(f.scene, f.S(), std::vector<uint32_t>{ f.stone }, { -57, 50, -57 }, 7.0f, true).size() == 3);       // along the ground, however high
-    CHECK(ScatterSelection::Within(f.scene, f.S(), std::vector<uint32_t>{ f.stone }, { -57, 50, -57 }, 7.0f, false).empty());
+    CHECK(ScatterSelection::Within(f.e, std::vector<uint32_t>{ f.stone }, { -57, 50, -57 }, 7.0f, true).size() == 3);       // along the ground, however high
+    CHECK(ScatterSelection::Within(f.e, std::vector<uint32_t>{ f.stone }, { -57, 50, -57 }, 7.0f, false).empty());
     // the set finds them again, edited or not, and lets go of what went
     ScatterSelection::Set set = ScatterSelection::SetOf(corner);
     ScatterThing one = corner[0].thing;
     XMFLOAT4X4 to = corner[0].world;
     to._42 += 1.0f;
-    CHECK(ScatterEditing::Place(f.scene, f.S(), one, to) && set.contains(one) && f.Of(set).size() == 3);
-    CHECK(ScatterEditing::Remove(f.scene, f.S(), one) && f.Of(set).size() == 2);
+    CHECK(ScatterEditing::Place(f.e, one, to) && set.contains(one) && f.Of(set).size() == 3);
+    CHECK(ScatterEditing::Remove(f.e, one) && f.Of(set).size() == 2);
     f.Settle();
     CHECK(f.Of(set).size() == 2 && f.All(f.stone).size() == 399);
 }
@@ -111,7 +111,7 @@ static void TestMove()
     ground.WriteRect(0, 0, 20, 129, high.data());           // the low x side is 3 m up
     f.Settle();
     const auto before = f.All(f.stone);
-    auto r = ScatterSelection::Move(f.scene, f.S(), ScatterSelection::SetOf(before), { 2.0f, 5.0f, 1.0f });
+    auto r = ScatterSelection::Move(f.e, ScatterSelection::SetOf(before), { 2.0f, 5.0f, 1.0f });
     CHECK(r.changed == 400 && r.now.size() == 400 && f.S().edits.empty() && f.S().planted[0].Count() == 400);
     CHECK(Moved(before, f.Of(r.now), 2, 1));                 // before it is shown ...
     f.Settle();
@@ -121,32 +121,32 @@ static void TestMove()
     // over the edge to the next terrain, and where there is none they stay on theirs
     const auto last = f.Round(f.stone, { 59, 0, -56 }, 1.0f), first = f.Round(f.stone, { -55, 0, -56 }, 1.0f);
     CHECK(last.size() == 1 && first.size() == 1);
-    r = ScatterSelection::Move(f.scene, f.S(), ScatterSelection::SetOf(last), { 20, 0, 0 });
+    r = ScatterSelection::Move(f.e, ScatterSelection::SetOf(last), { 20, 0, 0 });
     f.Settle();
     auto now = f.Of(r.now);
     CHECK(now.size() == 1 && now[0].on == f.Ground(1) && At(now, 79, -56) && f.All(f.stone).size() == 400);
     CHECK(f.S().PlantedOf(f.stone, f.Ground(1)) && f.S().PlantedOf(f.stone, f.Ground(1))->Count() == 1 && f.S().PlantedOf(f.stone, f.Ground(0))->Count() == 399);
-    r = ScatterSelection::Move(f.scene, f.S(), ScatterSelection::SetOf(first), { -20, 0, 0 });
+    r = ScatterSelection::Move(f.e, ScatterSelection::SetOf(first), { -20, 0, 0 });
     f.Settle();
     now = f.Of(r.now);
     CHECK(now.size() == 1 && At(now, -64, -56) && f.All(f.stone).size() == 400);
 
     // ones the rules placed are kept as edits from then on, and the others make room for them
-    const size_t grass = f.S().Count(f.grass);
+    const size_t grass = f.e.Runtime<ScatterComponent>().Count(f.grass);
     const auto some = f.Round(f.grass, { 45, 0, 0 }, 25.0f);
     CHECK(some.size() > 8);
-    r = ScatterSelection::Move(f.scene, f.S(), ScatterSelection::SetOf(some), { 20, 0, 0 });       // (some over the edge)
+    r = ScatterSelection::Move(f.e, ScatterSelection::SetOf(some), { 20, 0, 0 });       // (some over the edge)
     CHECK(r.changed == some.size() && f.S().edits.size() == some.size());
     f.Settle();
     now = f.Of(r.now);
-    CHECK(Moved(some, now, 20, 0) && f.S().Count(f.grass) <= grass);
+    CHECK(Moved(some, now, 20, 0) && f.e.Runtime<ScatterComponent>().Count(f.grass) <= grass);
     for (const Where& w : f.All(f.grass))            // what the rules place keeps its distance from where they are now
         if (w.thing.edit == 0) for (const Where& n : now) if (n.on == w.on) CHECK(std::hypot(n.world._41 - w.world._41, n.world._43 - w.world._43) > 8.9f);
     CHECK(std::any_of(now.begin(), now.end(), [&](const Where& w) { return w.on == f.Ground(1); }) && std::any_of(now.begin(), now.end(), [&](const Where& w) { return w.on == f.Ground(0); }));
     // the same ones again
-    r = ScatterSelection::Move(f.scene, f.S(), r.now, { -20, 0, 0 });
+    r = ScatterSelection::Move(f.e, r.now, { -20, 0, 0 });
     f.Settle();
-    CHECK(Moved(some, f.Of(r.now), 0, 0) && f.S().edits.size() == some.size() && f.S().Count(f.grass) == grass);
+    CHECK(Moved(some, f.Of(r.now), 0, 0) && f.S().edits.size() == some.size() && f.e.Runtime<ScatterComponent>().Count(f.grass) == grass);
 }
 
 static void TestTurnAndSize()
@@ -157,7 +157,7 @@ static void TestTurnAndSize()
     CHECK(set.size() > 20 && grass.size() > 5);
     for (const Where& w : grass) set.insert(w.thing);
     const auto before = f.Of(set);
-    auto r = ScatterSelection::Turn(f.scene, f.S(), set, XM_PIDIV2);
+    auto r = ScatterSelection::Turn(f.e, set, XM_PIDIV2);
     CHECK(r.changed == set.size() && r.now.size() == set.size() && f.S().edits.size() == grass.size());
     f.Settle();
     const auto turned = f.Of(r.now);
@@ -168,13 +168,13 @@ static void TestTurnAndSize()
             CHECK(std::fabs(w.world._11 * n->world._11 + w.world._13 * n->world._13) < 1e-3f * SizeOf(w.world) + 1e-3f);        // a right angle
             CHECK(std::fabs(SizeOf(n->world) - SizeOf(w.world)) < 1e-3f);
         }
-    r = ScatterSelection::Resize(f.scene, f.S(), r.now, 2.0f);
+    r = ScatterSelection::Resize(f.e, r.now, 2.0f);
     f.Settle();
     const auto grown = f.Of(r.now);
     CHECK(Moved(before, grown, 0, 0));
     for (const Where& w : before) if (const Where* n = At(grown, w.world._41, w.world._43)) CHECK(std::fabs(SizeOf(n->world) - 2.0f * SizeOf(w.world)) < 2e-3f);
 
-    r = ScatterSelection::TurnAnyhow(f.scene, f.S(), r.now, 7);
+    r = ScatterSelection::TurnAnyhow(f.e, r.now, 7);
     f.Settle();
     const auto any = f.Of(r.now);
     size_t differ = 0;
@@ -185,20 +185,20 @@ static void TestTurnAndSize()
 static void TestRemove()
 {
     Field f;
-    const size_t grass = f.S().Count(f.grass);
+    const size_t grass = f.e.Runtime<ScatterComponent>().Count(f.grass);
     ScatterSelection::Set set = ScatterSelection::SetOf(f.Round(f.stone, { 0, 0, 0 }, 20.0f));
     const size_t stones = set.size();
     const auto some = f.Round(f.grass, { 0, 0, 0 }, 20.0f);
     for (const Where& w : some) set.insert(w.thing);
     ScatterThing added;                                      // one put there by hand, too
-    CHECK(ScatterEditing::Add(f.scene, f.S(), f.bush, f.Ground(0), { 1, 0, 1 }, { 0, 1, 0 }, added));
+    CHECK(ScatterEditing::Add(f.e, f.bush, f.Ground(0), { 1, 0, 1 }, { 0, 1, 0 }, added));
     f.Settle();
     set.insert(added);
-    const auto r = ScatterSelection::Remove(f.scene, f.S(), set);
+    const auto r = ScatterSelection::Remove(f.e, set);
     CHECK(r.changed == set.size() && r.now.empty() && f.Of(set).empty());
     CHECK(f.S().edits.size() == some.size() && f.S().planted[0].Count() == 400 - stones);            // (only what the rules would put back is remembered)
     f.Settle();
-    CHECK(f.S().Count(f.stone) == 400 - stones && f.S().Count(f.grass) == grass - some.size() && f.S().Count(f.bush) == 0);
+    CHECK(f.e.Runtime<ScatterComponent>().Count(f.stone) == 400 - stones && f.e.Runtime<ScatterComponent>().Count(f.grass) == grass - some.size() && f.e.Runtime<ScatterComponent>().Count(f.bush) == 0);
     CHECK(f.Round(f.grass, { 0, 0, 0 }, 20.0f).empty());
 }
 
@@ -211,7 +211,7 @@ static void TestReapplyAndReplace()
     f.Settle();
     const auto before = f.All(f.stone);
     for (const Where& w : before) if (SizeOf(w.world) > 2.0f) { CHECK(!"planted ones keep theirs"); break; }
-    auto r = ScatterSelection::Reapply(f.scene, f.S(), ScatterSelection::SetOf(before), { true, false, false }, 5);
+    auto r = ScatterSelection::Reapply(f.e, ScatterSelection::SetOf(before), { true, false, false }, 5);
     CHECK(r.changed == 400 && r.now.size() == 400);
     f.Settle();
     const auto sized = f.All(f.stone);
@@ -225,26 +225,26 @@ static void TestReapplyAndReplace()
     for (uint32_t row = 0; row < 129; ++row) for (uint32_t c = 0; c < 64; ++c) { const float h = (64.0f - c) * 1.0f; ground.WriteRect(c, row, 1, 1, &h); }       // 45 degrees on one side
     f.S().items[0].rules = { ScatterRule::Make("slope", { { "most", 20.0f }, { "fade", 0.0f } }) };
     f.Settle();
-    CHECK(f.S().Count(f.stone) == 400);
-    r = ScatterSelection::Reapply(f.scene, f.S(), ScatterSelection::SetOf(f.All(f.stone)), { false, false, true }, 5);
+    CHECK(f.e.Runtime<ScatterComponent>().Count(f.stone) == 400);
+    r = ScatterSelection::Reapply(f.e, ScatterSelection::SetOf(f.All(f.stone)), { false, false, true }, 5);
     CHECK(r.changed > 150 && r.changed < 250 && r.now.size() == 400 - r.changed);
     f.Settle();
-    const size_t left = f.S().Count(f.stone);
+    const size_t left = f.e.Runtime<ScatterComponent>().Count(f.stone);
     CHECK(left == r.now.size());
     for (const Where& w : f.All(f.stone)) CHECK(w.world._41 > -2.0f);
-    CHECK(ScatterSelection::Reapply(f.scene, f.S(), r.now, { false, false, true }, 99).changed == 0);
+    CHECK(ScatterSelection::Reapply(f.e, r.now, { false, false, true }, 99).changed == 0);
 
     // another item: place and turn stay, the size is that one's
     const auto was = f.All(f.stone);
     const auto grass = f.Round(f.grass, { 30, 0, 0 }, 20.0f);
     ScatterSelection::Set set = r.now;
     for (const Where& w : grass) set.insert(w.thing);
-    const size_t allGrass = f.S().Count(f.grass);
-    r = ScatterSelection::Replace(f.scene, f.S(), set, f.bush, 3);
+    const size_t allGrass = f.e.Runtime<ScatterComponent>().Count(f.grass);
+    r = ScatterSelection::Replace(f.e, set, f.bush, 3);
     CHECK(r.now.size() == set.size() && f.Of(r.now).size() == set.size());
     f.Settle();
     const auto bushes = f.All(f.bush);
-    CHECK(f.S().Count(f.stone) == 0 && bushes.size() == was.size() + grass.size() && f.S().Count(f.grass) == allGrass - grass.size() && f.Of(r.now).size() == set.size());
+    CHECK(f.e.Runtime<ScatterComponent>().Count(f.stone) == 0 && bushes.size() == was.size() + grass.size() && f.e.Runtime<ScatterComponent>().Count(f.grass) == allGrass - grass.size() && f.Of(r.now).size() == set.size());
     for (const Where& w : was)
     {
         const Where* n = At(bushes, w.world._41, w.world._43);
@@ -262,16 +262,16 @@ static void TestFillAndClear()
     dab.point = { 0, 0, 0 };
     dab.radius = 20.0f;
     dab.tool = ScatterPainting::Tool::Paint;
-    CHECK(ScatterPainting::Apply(f.scene, f.S(), stone, dab));
+    CHECK(ScatterPainting::Apply(f.e, stone, dab));
     CHECK(ScatterSelection::Fill(f.S(), stone) == 1 && f.S().items[0].density == 1.0f && !ScatterPainting::Painted(f.S(), f.stone));
     f.Settle();
-    CHECK(f.S().Count(f.stone) > 700 && f.S().planted[0].Count() == 400);
+    CHECK(f.e.Runtime<ScatterComponent>().Count(f.stone) > 700 && f.S().planted[0].Count() == 400);
     CHECK(ScatterSelection::Fill(f.S(), stone) == 0);
     const auto some = f.Round(f.grass, { 0, 0, 0 }, 20.0f);
-    ScatterSelection::Turn(f.scene, f.S(), ScatterSelection::SetOf(some), 1.0f);
+    ScatterSelection::Turn(f.e, ScatterSelection::SetOf(some), 1.0f);
     CHECK(ScatterSelection::Clear(f.S(), all) >= 2 && f.S().edits.empty() && f.S().masks.empty());
     f.Settle();
-    CHECK(f.S().Count() == 0 && ScatterSelection::Clear(f.S(), all) == 0);
+    CHECK(f.e.Runtime<ScatterComponent>().Count() == 0 && ScatterSelection::Clear(f.S(), all) == 0);
 }
 
 // On a model: a slab. What moves is given the surface under its new place.
@@ -291,36 +291,36 @@ static void TestOnAModel()
     s.AddItem(item);
     const auto settle = [&] { TransformSystem::Update(scene); ScatterSystem::Finish(scene); };
     settle();
-    const size_t count = s.Count();
+    const size_t count = e.Runtime<ScatterComponent>().Count();
     CHECK(count > 60);
-    auto some = ScatterSelection::Within(scene, s, {}, { 100, 8, 0 }, 8.0f, false);
+    auto some = ScatterSelection::Within(e, {}, { 100, 8, 0 }, 8.0f, false);
     CHECK(some.size() > 5);
     size_t asked = 0;
-    auto r = ScatterSelection::Move(scene, s, ScatterSelection::SetOf(some), { 4, 3, 0 }, [&](XMFLOAT3& point, Uuid& surface) { ++asked; CHECK(surface == scene.GetUuid(slab)); point.y = 8.0f; return true; });
+    auto r = ScatterSelection::Move(e, ScatterSelection::SetOf(some), { 4, 3, 0 }, [&](XMFLOAT3& point, Uuid& surface) { ++asked; CHECK(surface == scene.GetUuid(slab)); point.y = 8.0f; return true; });
     CHECK(asked == some.size() && r.changed == some.size());
     settle();
-    CHECK(s.Count() <= count && Moved(some, ScatterSelection::Of(scene, s, r.now), 4, 0));
-    for (const Where& w : ScatterSelection::Of(scene, s, r.now)) CHECK(std::fabs(w.world._42 - 8.0f) < 1e-2f);
+    CHECK(e.Runtime<ScatterComponent>().Count() <= count && Moved(some, ScatterSelection::Of(e, r.now), 4, 0));
+    for (const Where& w : ScatterSelection::Of(e, r.now)) CHECK(std::fabs(w.world._42 - 8.0f) < 1e-2f);
     // no surface there: it stays
-    const auto r2 = ScatterSelection::Move(scene, s, r.now, { 400, 0, 0 }, [](XMFLOAT3&, Uuid&) { return false; });
-    CHECK(r2.changed == 0 && Moved(some, ScatterSelection::Of(scene, s, r2.now), 4, 0));
+    const auto r2 = ScatterSelection::Move(e, r.now, { 400, 0, 0 }, [](XMFLOAT3&, Uuid&) { return false; });
+    CHECK(r2.changed == 0 && Moved(some, ScatterSelection::Of(e, r2.now), 4, 0));
 
-    CHECK(ScatterSelection::Reapply(scene, s, r.now, { false, false, true }, 1).changed == 0);       // the rules still let them stand there
+    CHECK(ScatterSelection::Reapply(e, r.now, { false, false, true }, 1).changed == 0);       // the rules still let them stand there
     // under the slab they do not, thin as it is
     CHECK(r.now.size() > 1);
     ScatterThing under = *r.now.begin();
     ScatterEditing::Standing at;
-    CHECK(ScatterEditing::Find(scene, s, under, at));
+    CHECK(ScatterEditing::Find(e, under, at));
     at.world._42 = 6.0f;
-    CHECK(ScatterEditing::Place(scene, s, under, at.world));
+    CHECK(ScatterEditing::Place(e, under, at.world));
     settle();
-    const auto judged = ScatterSelection::Reapply(scene, s, r.now, { false, false, true }, 1);
+    const auto judged = ScatterSelection::Reapply(e, r.now, { false, false, true }, 1);
     CHECK(judged.changed == 1 && !judged.now.contains(under) && judged.now.size() == r.now.size() - 1);
     settle();
-    r = ScatterSelection::Remove(scene, s, judged.now);
+    r = ScatterSelection::Remove(e, judged.now);
     CHECK(r.changed == some.size() - 1 && r.now.empty());
     settle();
-    CHECK(ScatterSelection::Of(scene, s, judged.now).empty());
+    CHECK(ScatterSelection::Of(e, judged.now).empty());
 }
 
 int main()

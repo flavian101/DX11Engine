@@ -95,6 +95,7 @@ add_test(NAME prefab_tests_more_edits COMMAND prefab_tests --more-edits)       #
 set_tests_properties(prefab_tests_more_edits PROPERTIES LABELS unit)
 set_tests_properties(prefab_tests prefab_tests_more_edits PROPERTIES TIMEOUT 240)         # a minute and a half in Debug beside others
 dx_add_test(scene/material_file_tests)          # material files: one for many objects, changes, undo, overrides, a model's material, bad files, other names
+dx_add_test(scene/runtime_tests)                # what a component keeps while it runs stands beside it: made on demand, never saved, copied or undone
 dx_add_test(scene/component_registry_tests)     # every component described once: what saving, loading and Duplicate walk
 dx_add_test(scene/component_fields_tests)       # what a scene file says about each component of plain values, word for word (tests/data/components); --write makes the texts anew
 dx_add_test(scene/missing_assets_tests)         # files a scene names: finding and replacing them, and keeping what could not be loaded

@@ -171,9 +171,8 @@ namespace DXEngine
                 [](Entity e, int) { return One(e.Get<ParticleEmitterComponent>().settings.spawnRate); },
                 [](Entity e, int, const XMFLOAT4& v)
                 {
-                    ParticleEmitterComponent& c = e.Get<ParticleEmitterComponent>();
-                    c.settings.spawnRate = std::clamp(v.x, 0.0f, Particles::EmitterSettings::kSpawnRateMax);
-                    c.MarkChanged();
+                    e.Get<ParticleEmitterComponent>().settings.spawnRate = std::clamp(v.x, 0.0f, Particles::EmitterSettings::kSpawnRateMax);
+                    e.Runtime<ParticleEmitterComponent>().MarkChanged();
                 }, nullptr, 0.0f, Particles::EmitterSettings::kSpawnRateMax });
             all.back().hint = "How many are born in a second. 0 ends an effect softly: those that are there live on to their end.";
             all.push_back({ "particles.playing", "Particles: playing", KeyframeKind::YesNo, particles,

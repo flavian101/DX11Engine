@@ -294,15 +294,15 @@ static void TestTheComponent()
     CHECK(!RockSystem::Update(scene, nullptr) && renderer.mesh == first);       // nothing changed: nothing built
 
     r.look.cover = 0.5f;                                                        // the look: a new mesh, the same surface
-    const auto surface = r.runtime.surface;
-    CHECK(RockSystem::Update(scene, nullptr) && renderer.mesh != first && r.runtime.surface == surface);
+    const auto surface = rock.Runtime<RockComponent>().surface;
+    CHECK(RockSystem::Update(scene, nullptr) && renderer.mesh != first && rock.Runtime<RockComponent>().surface == surface);
 
-    RockSculpting::Dab dab = DabAt(*r.runtime.surface, RockSculpting::Tool::Inflate, { 0.0f, 10.0f, 0.0f }, { 0.0f, 0.0f, 0.0f });
-    CHECK(RockSculpting::Apply(*r.runtime.surface, r.sculpt, dab));           // the sculpt: a new surface, the same base
-    const auto base = r.runtime.base;
-    CHECK(RockSystem::Update(scene, nullptr) && r.runtime.base == base && r.runtime.surface != surface);
+    RockSculpting::Dab dab = DabAt(*rock.Runtime<RockComponent>().surface, RockSculpting::Tool::Inflate, { 0.0f, 10.0f, 0.0f }, { 0.0f, 0.0f, 0.0f });
+    CHECK(RockSculpting::Apply(*rock.Runtime<RockComponent>().surface, r.sculpt, dab));           // the sculpt: a new surface, the same base
+    const auto base = rock.Runtime<RockComponent>().base;
+    CHECK(RockSystem::Update(scene, nullptr) && rock.Runtime<RockComponent>().base == base && rock.Runtime<RockComponent>().surface != surface);
     r.shape.lumps = 0.9f;                                                       // the shape: everything again
-    CHECK(RockSystem::Update(scene, nullptr) && r.runtime.base != base);
+    CHECK(RockSystem::Update(scene, nullptr) && rock.Runtime<RockComponent>().base != base);
 
     // a renderer taken away comes back
     rock.Remove<MeshRendererComponent>();
@@ -314,8 +314,8 @@ static void TestJson()
     Scene scene;
     Entity e = RockSystem::Create(scene, nullptr, "Layered ledge", 3);
     RockComponent& rock = e.Get<RockComponent>();
-    RockSculpting::Dab dab = DabAt(*rock.runtime.surface, RockSculpting::Tool::Inflate, { 0.0f, 10.0f, 0.0f }, { 0.0f, 0.0f, 0.0f });
-    RockSculpting::Apply(*rock.runtime.surface, rock.sculpt, dab);
+    RockSculpting::Dab dab = DabAt(*e.Runtime<RockComponent>().surface, RockSculpting::Tool::Inflate, { 0.0f, 10.0f, 0.0f }, { 0.0f, 0.0f, 0.0f });
+    RockSculpting::Apply(*e.Runtime<RockComponent>().surface, rock.sculpt, dab);
     rock.look.cover = 0.3f;
     rock.shape.faceted = true;
 
@@ -352,9 +352,9 @@ static void TestARockIsSavedWithTheScene()
     Scene scene;
     Entity e = RockSystem::Create(scene, nullptr, "Boulder", 11);
     RockComponent& rock = e.Get<RockComponent>();
-    RockSculpting::Dab dab = DabAt(*rock.runtime.surface, RockSculpting::Tool::Chisel, { 0.0f, 10.0f, 0.0f }, { 0.0f, 0.0f, 0.0f });
-    RockSculpting::ChoosePlane(*rock.runtime.surface, dab);
-    RockSculpting::Apply(*rock.runtime.surface, rock.sculpt, dab);
+    RockSculpting::Dab dab = DabAt(*e.Runtime<RockComponent>().surface, RockSculpting::Tool::Chisel, { 0.0f, 10.0f, 0.0f }, { 0.0f, 0.0f, 0.0f });
+    RockSculpting::ChoosePlane(*e.Runtime<RockComponent>().surface, dab);
+    RockSculpting::Apply(*e.Runtime<RockComponent>().surface, rock.sculpt, dab);
     e.Get<MeshRendererComponent>().materials[0]->SetRoughness(0.5f);
     const RockComponent before = rock;
 

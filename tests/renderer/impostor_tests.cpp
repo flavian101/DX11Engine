@@ -144,7 +144,7 @@ struct Wood
         camera.viewportHeight = 1080.0f;
     }
     ScatterItem& Item() { return scatter.Get<ScatterComponent>().items[0]; }
-    const std::vector<FoliagePart>& Parts() { return scatter.Get<ScatterComponent>().runtime.shapes->Shape("pine")->parts; }
+    const std::vector<FoliagePart>& Parts() { return scatter.Runtime<ScatterComponent>().shapes->Shape("pine")->parts; }
 
     struct Drawn { size_t meshes = 0, between = 0, pictures = 0; float nearest = 1e9f, furthest = 0.0f, furthestMesh = 0.0f; };
     Drawn Draw()

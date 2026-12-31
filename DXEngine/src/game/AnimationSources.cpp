@@ -5,6 +5,7 @@
 #include "physics/TriggerComponent.h"
 #include "scene/Scene.h"
 #include "scene/TransformSystem.h"
+#include "scene/AnimationSystem.h"
 #include "scene/animation/AnimationStates.h"
 #include <cmath>
 #include <unordered_map>
@@ -25,7 +26,7 @@ namespace DXEngine
             void OnStart(Scene& scene) override
             {
                 m_Were.clear();
-                for (auto [id, states] : scene.Registry().view<AnimationStatesComponent>().each()) AnimationStates::Restart(states);
+                for (auto [id, states] : scene.Registry().view<AnimationStatesComponent>().each()) AnimationStates::Restart(scene.Wrap(id));
             }
             void OnStop(Scene&) override { m_Were.clear(); }
 
@@ -43,7 +44,7 @@ namespace DXEngine
                     if (found == are.end()) found = are.emplace(body.Id(), Now(scene, body, dt)).first;     // (several may be carried by one)
                     const CharacterControllerComponent* c = scene.Registry().try_get<CharacterControllerComponent>(body.Id());
                     const Keyed keyed{ InputActions::Of(scene, scene.Wrap(id)), c && c->driver != CharacterDriver::Player ? PlayerInput{} : input, dt > 0.0f };
-                    Write(scene, states, found->second.going, keyed);
+                    Write(scene, scene.Wrap(id), states, found->second.going, keyed);
                 }
                 m_Were = std::move(are);                 // who is gone is forgotten
             }
@@ -63,14 +64,15 @@ namespace DXEngine
 
                 AnimationSources::Going& g = now.going;
                 XMFLOAT3 v{ 0.0f, 0.0f, 0.0f };
-                if (const CharacterControllerComponent* c = body.TryGet<CharacterControllerComponent>())
+                if (body.Has<CharacterControllerComponent>())
                 {
-                    v = c->runtime.velocity;
+                    const CharacterRuntime& c = body.Runtime<CharacterControllerComponent>();
+                    v = c.velocity;
                     // Carried by its animation: what counts is where it means to go. The speed chooses the animation; if that made the speed, somebody
                     // who stands would never begin to walk, and somebody who stops would never quite stand.
-                    if (c->runtime.carried.weight > 0.0f) { v.x = c->runtime.going.x; v.z = c->runtime.going.y; }
-                    g.up = c->runtime.verticalSpeed;
-                    g.onGround = c->runtime.grounded;
+                    if (c.carried.weight > 0.0f) { v.x = c.going.x; v.z = c.going.y; }
+                    g.up = c.verticalSpeed;
+                    g.onGround = c.grounded;
                     const bool stood = !knew || before->second.going.onGround;
                     g.jumped = knew && stood && !g.onGround && g.up > 0.0f;
                     g.secondsInAir = g.onGround ? 0.0f : (knew ? before->second.going.secondsInAir : 0.0f) + dt;
@@ -92,31 +94,31 @@ namespace DXEngine
                 return now;
             }
 
-            static void Write(Scene& scene, AnimationStatesComponent& states, const AnimationSources::Going& g, const Keyed& keyed)
+            static void Write(Scene& scene, Entity who, const AnimationStatesComponent& states, const AnimationSources::Going& g, const Keyed& keyed)
             {
                 for (const AnimationValue& v : states.values)
                 {
                     switch (v.source)
                     {
                     case AnimationSource::Game:          break;
-                    case AnimationSource::Speed:         AnimationStates::SetNumber(states, v.name, g.speed); break;
-                    case AnimationSource::ForwardSpeed:  AnimationStates::SetNumber(states, v.name, g.forward); break;
-                    case AnimationSource::SidewaysSpeed: AnimationStates::SetNumber(states, v.name, g.sideways); break;
-                    case AnimationSource::UpSpeed:       AnimationStates::SetNumber(states, v.name, g.up); break;
-                    case AnimationSource::SecondsInAir:  AnimationStates::SetNumber(states, v.name, g.secondsInAir); break;
-                    case AnimationSource::OnGround:      AnimationStates::SetYesNo(states, v.name, g.onGround); break;
-                    case AnimationSource::Jumped:        if (g.jumped) AnimationStates::Fire(states, v.name); break;
+                    case AnimationSource::Speed:         AnimationStates::SetNumber(who, v.name, g.speed); break;
+                    case AnimationSource::ForwardSpeed:  AnimationStates::SetNumber(who, v.name, g.forward); break;
+                    case AnimationSource::SidewaysSpeed: AnimationStates::SetNumber(who, v.name, g.sideways); break;
+                    case AnimationSource::UpSpeed:       AnimationStates::SetNumber(who, v.name, g.up); break;
+                    case AnimationSource::SecondsInAir:  AnimationStates::SetNumber(who, v.name, g.secondsInAir); break;
+                    case AnimationSource::OnGround:      AnimationStates::SetYesNo(who, v.name, g.onGround); break;
+                    case AnimationSource::Jumped:        if (g.jumped) AnimationStates::Fire(who, v.name); break;
                     case AnimationSource::Key:
                         if (!keyed.going) break;
-                        if (v.kind == AnimationValueKind::YesNo) AnimationStates::SetYesNo(states, v.name, InputActions::Held(keyed.own, v.action, keyed.input));
-                        else if (InputActions::Pressed(keyed.own, v.action, keyed.input)) AnimationStates::Fire(states, v.name);
+                        if (v.kind == AnimationValueKind::YesNo) AnimationStates::SetYesNo(who, v.name, InputActions::Held(keyed.own, v.action, keyed.input));
+                        else if (InputActions::Pressed(keyed.own, v.action, keyed.input)) AnimationStates::Fire(who, v.name);
                         break;
                     case AnimationSource::InTrigger:
                     {
                         const Entity e = v.trigger ? scene.FindByUuid(v.trigger) : Entity();
-                        const TriggerComponent* t = e.IsValid() ? scene.Registry().try_get<TriggerComponent>(e.Id()) : nullptr;
-                        if (v.kind == AnimationValueKind::YesNo) AnimationStates::SetYesNo(states, v.name, t && !t->runtime.inside.empty());
-                        else if (t && !t->runtime.entered.empty()) AnimationStates::Fire(states, v.name);
+                        const TriggerRuntime* t = e.IsValid() && e.Has<TriggerComponent>() ? &e.Runtime<TriggerComponent>() : nullptr;
+                        if (v.kind == AnimationValueKind::YesNo) AnimationStates::SetYesNo(who, v.name, t && !t->inside.empty());
+                        else if (t && !t->entered.empty()) AnimationStates::Fire(who, v.name);
                         break;
                     }
                     }

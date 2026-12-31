@@ -78,13 +78,13 @@ namespace DXEngine
         void (*remove)(Scene& scene, entt::entity entity) = nullptr;
 
         // Duplicating: gives 'to' a copy of the component of 'from' (the same scene or another). Register sets a plain value copy;
-        // replace it where a copy must differ from the original (a fresh runtime, an own material override, a camera that is not
-        // primary). It may read the other components of either entity. Called only when 'from' has the component.
+        // replace it where a copy must differ from the original (an own material override, a camera that is not
+        // primary). What runs (T::Runtime) begins anew, but for what goes along (core/Runtime.h). It may read the other components of either entity. Called only when 'from' has the component.
         std::function<void(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)> copy;
 
         // Linked copies (scene/LinkedCopies.h): makes the component of 'to' the same as the one of 'from', SHARING what it holds (one
         // mesh, the same material overrides), so the copies are one object in several places. Register sets the plain value copy;
-        // a type replaces it to keep what belongs to each copy (its runtime, a camera's being the primary one), or sets it null when
+        // a type replaces it to keep what belongs to each copy (a camera's being the primary one), or sets it null when
         // every copy keeps its own component (an animation's playback). Called only when 'from' has the component; 'to' may not.
         std::function<void(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)> share;
 
@@ -126,6 +126,7 @@ namespace DXEngine
         template<typename T>
         ComponentType& Register(std::string name, std::string key, uint32_t flags = ComponentFlag::None)
         {
+            static_assert(!requires(T t) { t.runtime; }, "what a component keeps while it runs is a struct of its own beside it: using Runtime = ... (core/Runtime.h)");
             ComponentType type;
             type.name  = std::move(name);
             type.key   = std::move(key);
@@ -154,12 +155,20 @@ namespace DXEngine
         // for one entity; the children are the caller's).
         void CopyComponents(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to) const;
 
-        // The components 'entity' has that no ComponentType describes, by type name: nothing saves or copies them.
+        // The components 'entity' has that no ComponentType describes, by type name: nothing saves or copies them. (What runs of one, T::Runtime, is none.)
         std::vector<std::string> Unregistered(const Scene& scene, entt::entity entity) const;
 
         // A plain value copy of T from one entity to another (the default 'copy'), for a 'copy' of its own to start from.
         template<typename T>
         static void CopyValue(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to);
+        // A 'share' that leaves alone what runs of a T that is there already, also what CopyValue would bring along.
+        template<typename T>
+        static void ShareValue(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to);
+        template<typename T>
+        static void ShareThis(T value, Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to);       // (these settings instead of those of 'from')
+        // What goes along to a copy of what runs (RuntimeGoesAlong); nothing for most types. For a 'copy' that does not use CopyValue.
+        template<typename T>
+        static void CopyRuntime(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to);
 
     private:
         template<typename T> static bool HasIn(const Scene& scene, entt::entity e);
@@ -197,6 +206,31 @@ namespace DXEngine
             // a copy first: emplacing can grow the pool, which would leave a reference into it dangling (from and to may share a scene)
             T value = fromScene.Registry().get<T>(from);
             toScene.Registry().emplace_or_replace<T>(to, std::move(value));
+            CopyRuntime<T>(fromScene, from, toScene, to);
+        }
+    }
+
+    template<typename T>
+    void ComponentRegistry::ShareValue(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+    {
+        ShareThis<T>(fromScene.Registry().get<T>(from), fromScene, from, toScene, to);
+    }
+
+    template<typename T>
+    void ComponentRegistry::ShareThis(T value, Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+    {
+        const bool had = toScene.Registry().all_of<T>(to);
+        toScene.Registry().emplace_or_replace<T>(to, std::move(value));
+        if (!had) CopyRuntime<T>(fromScene, from, toScene, to);
+    }
+
+    template<typename T>
+    void ComponentRegistry::CopyRuntime(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+    {
+        if constexpr (RuntimeGoesAlong<T>)
+        {
+            typename T::Runtime along = RuntimeOf<T>(std::as_const(fromScene.Registry()), from).ForCopy();
+            RuntimeOf<T>(toScene.Registry(), to) = std::move(along);
         }
     }
 }

@@ -205,13 +205,13 @@ int main()
     // ---- the ground on the GPU at all (a frame drawn first: it also hands the material its paint images, which the reference reuses)
     draw(true, 4.0f);
     const TerrainComponent& t = terrain.Get<TerrainComponent>();
-    CHECK(t.gpu && t.gpu->heights && t.gpu->patch && !t.gpu->tree.Empty());
-    if (t.gpu && t.gpu->heights)
+    CHECK(terrain.Runtime<TerrainComponent>().gpu && terrain.Runtime<TerrainComponent>().gpu->heights && terrain.Runtime<TerrainComponent>().gpu->patch && !terrain.Runtime<TerrainComponent>().gpu->tree.Empty());
+    if (terrain.Runtime<TerrainComponent>().gpu && terrain.Runtime<TerrainComponent>().gpu->heights)
     {
-        CHECK(t.gpu->heights->GetWidth() == 259 && t.gpu->heights->GetHeight() == 259);       // the rim
-        CHECK(t.gpu->holes == nullptr);
-        CHECK(t.gpu->uploads == 1);
-        CHECK(!t.gpu->tree.Empty() && t.gpu->tree.Levels() >= 2);
+        CHECK(terrain.Runtime<TerrainComponent>().gpu->heights->GetWidth() == 259 && terrain.Runtime<TerrainComponent>().gpu->heights->GetHeight() == 259);       // the rim
+        CHECK(terrain.Runtime<TerrainComponent>().gpu->holes == nullptr);
+        CHECK(terrain.Runtime<TerrainComponent>().gpu->uploads == 1);
+        CHECK(!terrain.Runtime<TerrainComponent>().gpu->tree.Empty() && terrain.Runtime<TerrainComponent>().gpu->tree.Levels() >= 2);
     }
 
     // ---- every patch at level 0 (the first range reaches past the whole ground): the very same picture
@@ -282,9 +282,9 @@ int main()
         TerrainEditing::Stroke stroke(scene, terrain, TerrainTool::Raise, brush, -60.0f, -60.0f, device);
         CHECK(stroke.valid());
         for (int i = 0; i < 30; ++i) stroke.Move(-60.0f, -60.0f, 1.0f / 30.0f);
-        const uint32_t uploadsBefore = t.gpu ? t.gpu->uploads : 0;
+        const uint32_t uploadsBefore = terrain.Runtime<TerrainComponent>().gpu ? terrain.Runtime<TerrainComponent>().gpu->uploads : 0;
         const std::vector<uint8_t> a = draw(false, 4.0f), b = draw(true, 16.0f);
-        CHECK(t.gpu && t.gpu->uploads == uploadsBefore && t.gpu->partialUploads >= 1);
+        CHECK(terrain.Runtime<TerrainComponent>().gpu && terrain.Runtime<TerrainComponent>().gpu->uploads == uploadsBefore && terrain.Runtime<TerrainComponent>().gpu->partialUploads >= 1);
         const Compare c = Diff(a, b);
         Print("after a sculpt stroke, full detail", c);
         CHECK(c.mean < 0.5 && c.badShare < 0.001);
@@ -305,7 +305,7 @@ int main()
         holes.Move(-50.0f, -45.0f);
         CHECK(holes.Finish());
         TerrainGpu::Update(scene, device);             // (what the renderer does before every view)
-        CHECK(t.gpu && t.gpu->holes != nullptr);
+        CHECK(terrain.Runtime<TerrainComponent>().gpu && terrain.Runtime<TerrainComponent>().gpu->holes != nullptr);
         const std::vector<uint8_t> a = draw(false, 4.0f), b = draw(true, 16.0f);
         const Compare c = Diff(a, b);
         Print("with a hole, full detail", c);
@@ -337,7 +337,7 @@ int main()
             tc.layers[0].tile = 4.0f;
             TerrainEditing::SyncLayers(scene, terrain, device);
             const std::vector<uint8_t> flat = draw(true, 4.0f), flatCoarse = draw(true, 2.0f);
-            CHECK(t.gpu && t.gpu->tree.Fine() == 0);              // a height map alone moves nothing: no finer grid
+            CHECK(terrain.Runtime<TerrainComponent>().gpu && terrain.Runtime<TerrainComponent>().gpu->tree.Fine() == 0);              // a height map alone moves nothing: no finer grid
 
             auto close = std::make_shared<Camera>();             // near the ground, where the bumps are many pixels
             close->SetProjectionParams(1.2f, 1.0f, 0.1f, 1000.0f);
@@ -359,7 +359,7 @@ int main()
             tc.layers[0].displacement = TerrainLayers::kMaxDisplacement;
             const std::vector<uint8_t> moved = draw(true, 4.0f);
             const RenderStatistics ms = view->GetStats();
-            CHECK(t.gpu && t.gpu->tree.Fine() == 2);              // a 1 m ground: a vertex every 0.25 m up close
+            CHECK(terrain.Runtime<TerrainComponent>().gpu && terrain.Runtime<TerrainComponent>().gpu->tree.Fine() == 2);              // a 1 m ground: a vertex every 0.25 m up close
             std::printf("displaced: %u patches, triangles %u\n", ms.terrainPatches, ms.trianglesRendered);
             Dump(flat, "displace_off"); Dump(moved, "displace_on");
             const size_t cracks = SeeThrough(flat, moved);
@@ -385,7 +385,7 @@ int main()
 
             tc.layers[0].displacement = 0.0f;                    // off again: the grid of the samples, the picture it was
             const std::vector<uint8_t> back = draw(true, 4.0f);
-            CHECK(t.gpu && t.gpu->tree.Fine() == 0);
+            CHECK(terrain.Runtime<TerrainComponent>().gpu && terrain.Runtime<TerrainComponent>().gpu->tree.Fine() == 0);
             const Compare same = Diff(flat, back);
             Print("displacement off again vs before", same);
             CHECK(same.worst <= 1 && same.mean < 0.05);           // (one step of colour here and there: the tone mapping's dither moves with time)

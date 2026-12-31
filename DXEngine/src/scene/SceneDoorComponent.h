@@ -10,10 +10,6 @@ namespace DXEngine
     {
         bool ready = false;        // somebody who stands in it when the game starts has to leave first: who arrives in a doorway is not sent back
         bool entered = false;      // somebody went in: SceneChanger takes them there (and clears it)
-
-        SceneDoorRuntime() = default;
-        SceneDoorRuntime(const SceneDoorRuntime&) {}
-        SceneDoorRuntime& operator=(const SceneDoorRuntime&) { ready = entered = false; return *this; }
     };
 
     // ------------------------------------------------------------------
@@ -24,12 +20,12 @@ namespace DXEngine
     // ------------------------------------------------------------------
     struct SceneDoorComponent
     {
+        using Runtime = SceneDoorRuntime;
+
         std::string scene;                               // the scene's file, as the project stores names ("assets/scenes/crypt.dxscene"); "" = it leads nowhere yet
         std::string arriveAt;                            // the name of an object there: its place, and the way its +Z points. "" = where that scene's character stands
         Uuid trigger;                                    // null = the Trigger on the same object
         float fade = 0.6f;                               // seconds to fade out, and to fade in again
         DirectX::XMFLOAT3 colour{ 0.0f, 0.0f, 0.0f };    // of the screen in between (display colour, 0..1)
-
-        SceneDoorRuntime runtime;
     };
 }

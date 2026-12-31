@@ -18,7 +18,7 @@ namespace DXEngine
         public:
             explicit SoundsSystem(std::shared_ptr<ScenePhysics> physics) : m_Physics(std::move(physics)) {}
 
-            void OnStart(Scene& scene) override { for (auto [id, s] : scene.Registry().view<SoundComponent>().each()) s.runtime = {}; }
+            void OnStart(Scene& scene) override { ForgetRuntime<SoundComponent>(scene.Registry()); }
 
             void OnUpdate(Scene& scene, float seconds) override
             {
@@ -29,6 +29,7 @@ namespace DXEngine
                 for (auto [id, s] : scene.Registry().view<SoundComponent>().each())
                 {
                     if (!s.walls || !s.inWorld) continue;
+                    SoundRuntime& rt = RuntimeOf<SoundComponent>(scene.Registry(), id);
                     if ((n++ + m_Frame) % 6 == 0)                       // each a few times a second
                     {
                         DirectX::XMFLOAT3 at;
@@ -37,10 +38,10 @@ namespace DXEngine
                         const float distance = std::sqrt(way.x * way.x + way.y * way.y + way.z * way.z);
                         PhysicsHit hit;
                         // (what it sits on or in is not in its way: the last half metre)
-                        s.runtime.blocked = distance > 0.5f && distance < s.farthest * 1.05f
+                        rt.blocked = distance > 0.5f && distance < s.farthest * 1.05f
                             && m_Physics->Raycast(ear->at, { way.x / distance, way.y / distance, way.z / distance }, distance - 0.5f, hit);
                     }
-                    s.runtime.behind += ((s.runtime.blocked ? 1.0f : 0.0f) - s.runtime.behind) * (1.0f - std::exp(-std::max(seconds, 0.0f) * 8.0f));
+                    rt.behind += ((rt.blocked ? 1.0f : 0.0f) - rt.behind) * (1.0f - std::exp(-std::max(seconds, 0.0f) * 8.0f));
                 }
             }
 

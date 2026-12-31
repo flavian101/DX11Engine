@@ -15,9 +15,6 @@ namespace DXEngine
         uint64_t version = 0;                                // changes with what there is to see
         std::shared_ptr<RippleDraw> draw;                    // the renderer's (RippleGpu::Update), kept as long as the component
 
-        WaterRipplesRuntime() = default;
-        WaterRipplesRuntime(const WaterRipplesRuntime&) {}
-        WaterRipplesRuntime& operator=(const WaterRipplesRuntime&) { Clear(); return *this; }
         void Clear() { field.reset(); between = 1.0f; Changed(); }
         void Changed() { ++version; }
     };
@@ -32,12 +29,12 @@ namespace DXEngine
     // ------------------------------------------------------------------
     struct WaterRipplesComponent
     {
+        using Runtime = WaterRipplesRuntime;
+
         float strength = 1.0f;                               // how high what moves in it pushes the water
         float fade = 4.0f;                                   // seconds until a ring is as good as gone
         float rain = 0.0f;                                   // drops a second on a square metre
         RippleDetail detail = RippleDetail::Normal;
-
-        WaterRipplesRuntime runtime;
     };
 
     // ------------------------------------------------------------------

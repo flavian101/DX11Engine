@@ -15,7 +15,7 @@ namespace DXEngine
         // Is it to be seen, as far as its own times and its Trigger go
         bool Wanted(Scene& scene, Entity e, ScreenRectComponent& r, float dt)
         {
-            ScreenRectRuntime& rt = r.runtime;
+            ScreenRectRuntime& rt = e.Runtime<ScreenRectComponent>();
             const auto begin = [&] { rt.begun = true; rt.time = -std::max(r.delay, 0.0f); };
             const bool first = !rt.begun;
             const Uuid trigger = ScreenLayout::TriggerOf(scene, e);
@@ -36,9 +36,9 @@ namespace DXEngine
             return !trigger || r.once || rt.inside;
         }
 
-        void Fade(ScreenRectComponent& r, bool wanted, float dt)
+        void Fade(Entity e, const ScreenRectComponent& r, bool wanted, float dt)
         {
-            float& shown = r.runtime.shown;
+            float& shown = e.Runtime<ScreenRectComponent>().shown;
             const float seconds = wanted ? r.fadeIn : r.fadeOut;
             const float target = wanted ? 1.0f : 0.0f;
             if (!(seconds > 0.0f)) shown = target;
@@ -47,8 +47,8 @@ namespace DXEngine
 
         void StartAnew(Scene& scene, Entity e)                   // it and all in it: seen from the beginning again
         {
-            if (ScreenRectComponent* r = e.TryGet<ScreenRectComponent>()) r->runtime = {};
-            if (ScreenButtonComponent* b = e.TryGet<ScreenButtonComponent>()) b->runtime = {};
+            if (e.Has<ScreenRectComponent>()) e.Runtime<ScreenRectComponent>() = {};
+            if (e.Has<ScreenButtonComponent>()) e.Runtime<ScreenButtonComponent>() = {};
             for (Entity c = scene.FirstChild(e); c; c = scene.NextSibling(c)) StartAnew(scene, c);
         }
 
@@ -62,8 +62,8 @@ namespace DXEngine
         {
             Entity top;
             uint32_t highest = 0;
-            for (auto [id, m] : scene.Registry().view<ScreenMenuComponent>().each())
-                if (m.runtime.open > highest && scene.Registry().all_of<ScreenRectComponent>(id)) { highest = m.runtime.open; top = scene.Wrap(id); }
+            for (auto [id, m] : scene.Registry().view<ScreenMenuRuntime>().each())
+                if (m.open > highest && scene.Registry().all_of<ScreenRectComponent>(id)) { highest = m.open; top = scene.Wrap(id); }
             return top;
         }
     }
@@ -75,22 +75,20 @@ namespace DXEngine
         return false;
     }
 
-    bool GameScreen::IsOpen(Entity menu) { const ScreenMenuComponent* m = menu.TryGet<ScreenMenuComponent>(); return m && m->runtime.open > 0; }
+    bool GameScreen::IsOpen(Entity menu) { return menu.Has<ScreenMenuComponent>() && menu.Runtime<ScreenMenuComponent>().open > 0; }
 
     void GameScreen::OpenMenu(Scene& scene, Entity menu)
     {
-        ScreenMenuComponent* m = menu.TryGet<ScreenMenuComponent>();
-        if (!m || m->runtime.open > 0) return;
+        if (!menu.Has<ScreenMenuComponent>() || IsOpen(menu)) return;
         uint32_t highest = 0;
-        for (auto [id, other] : scene.Registry().view<ScreenMenuComponent>().each()) highest = std::max(highest, other.runtime.open);
+        for (auto [id, other] : scene.Registry().view<ScreenMenuRuntime>().each()) highest = std::max(highest, other.open);
         StartAnew(scene, menu);
-        m->runtime.open = highest + 1;
-        m->runtime.begun = true;
+        menu.Runtime<ScreenMenuComponent>() = { .open = highest + 1, .begun = true };
     }
 
     void GameScreen::CloseMenu(Scene&, Entity menu)
     {
-        if (ScreenMenuComponent* m = menu.TryGet<ScreenMenuComponent>()) m->runtime.open = 0;
+        if (menu.Has<ScreenMenuComponent>()) menu.Runtime<ScreenMenuComponent>().open = 0;
     }
 
     ScreenAsked GameScreen::Update(Scene& scene, const ScreenInput& input, float gameTime, float realTime, float width, float height)
@@ -102,7 +100,7 @@ namespace DXEngine
 
         // ---- menus: the ones open from the start, and the keys
         for (auto [id, m] : registry.view<ScreenMenuComponent>().each())
-            if (!m.runtime.begun) { m.runtime.begun = true; if (m.openAtStart) OpenMenu(scene, scene.Wrap(id)); }
+            if (bool& begun = RuntimeOf<ScreenMenuComponent>(registry, id).begun; !begun) { begun = true; if (m.openAtStart) OpenMenu(scene, scene.Wrap(id)); }
         for (const int key : input.keys)
         {
             const Entity top = TopMenu(scene);
@@ -111,7 +109,7 @@ namespace DXEngine
                 if (m.key == key && key != 0 && registry.all_of<ScreenRectComponent>(id)) { OpenMenu(scene, scene.Wrap(id)); break; }
         }
         for (auto [id, m] : registry.view<ScreenMenuComponent>().each())
-            if (m.runtime.open > 0 && m.pause && registry.all_of<ScreenRectComponent>(id)) m_Paused = true;
+            if (m.pause && IsOpen(scene.Wrap(id)) && registry.all_of<ScreenRectComponent>(id)) m_Paused = true;
         if (m_Paused) gameTime = 0.0f;
 
         // ---- what is seen
@@ -122,10 +120,10 @@ namespace DXEngine
             const float dt = menu ? realTime : gameTime;
             if (menu && !IsOpen(menu))
             {
-                if (menu == e) Fade(r, false, dt);               // a menu may fade out; what is in it goes with it
+                if (menu == e) Fade(e, r, false, dt);               // a menu may fade out; what is in it goes with it
                 continue;
             }
-            Fade(r, Wanted(scene, e, r, dt), dt);
+            Fade(e, r, Wanted(scene, e, r, dt), dt);
         }
 
         // ---- buttons
@@ -173,11 +171,12 @@ namespace DXEngine
         for (auto [id, b] : registry.view<ScreenButtonComponent>().each())
         {
             const float step = realTime / kHoverSeconds;
-            b.runtime.hover = std::clamp(b.runtime.hover + (chosen && chosen.Id() == id ? step : -step), 0.0f, 1.0f);
+            float& hover = RuntimeOf<ScreenButtonComponent>(registry, id).hover;
+            hover = std::clamp(hover + (chosen && chosen.Id() == id ? step : -step), 0.0f, 1.0f);
         }
         if (!fired) return asked;
 
-        if (SoundComponent* s = fired.TryGet<SoundComponent>()) s->Ask();                                     // it clicks
+        if (fired.Has<SoundComponent>()) fired.Runtime<SoundComponent>().Ask();                                     // it clicks
         const ScreenButtonComponent& b = fired.Get<ScreenButtonComponent>();
         switch (b.does)
         {

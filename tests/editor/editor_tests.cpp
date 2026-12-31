@@ -412,24 +412,24 @@ static void TestCreateAndDuplicateParticleEmitters()
     CHECK(NameOf(fire) == "Campfire" && NameOf(smoke) == "Smoke" && !scene.GetParent(fire).IsValid());
     CHECK(fire.Get<ParticleEmitterComponent>().settings.render.blend == Particles::ParticleBlend::Additive);      // fire glows
     CHECK(smoke.Get<ParticleEmitterComponent>().settings.render.blend == Particles::ParticleBlend::Alpha);        // smoke hides
-    CHECK(!fire.Get<ParticleEmitterComponent>().runtime.emitter);                                                 // nothing runs until the system does
+    CHECK(!fire.Runtime<ParticleEmitterComponent>().emitter);                                                 // nothing runs until the system does
     CHECK(std::string(SceneEditing::EmitterPresetName(SceneEditing::EmitterPreset::Empty)) == "Empty emitter");
 
     // run it, then duplicate: the copy has the settings but its own (not yet started) simulation
     for (int i = 0; i < 10; ++i) ParticleSystem::Update(scene, 0.05f);
-    CHECK(ParticleSystem::AliveCount(fire.Get<ParticleEmitterComponent>()) > 0);
+    CHECK(ParticleSystem::AliveCount(fire.Runtime<ParticleEmitterComponent>()) > 0);
     CHECK(SceneEditing::CanDuplicate(scene, fire));
     Entity copy = SceneEditing::Duplicate(scene, fire);
     CHECK(copy.IsValid() && copy.Has<ParticleEmitterComponent>() && NameOf(copy) == "Campfire (Copy)");
-    CHECK(!copy.Get<ParticleEmitterComponent>().runtime.emitter);
+    CHECK(!copy.Runtime<ParticleEmitterComponent>().emitter);
     CHECK(copy.Get<ParticleEmitterComponent>().settings.spawnRate == fire.Get<ParticleEmitterComponent>().settings.spawnRate);
 
     // they are independent: editing one changes nothing in the other
     copy.Get<ParticleEmitterComponent>().settings.spawnRate = 3.0f;
-    copy.Get<ParticleEmitterComponent>().MarkChanged();
+    copy.Runtime<ParticleEmitterComponent>().MarkChanged();
     CHECK(fire.Get<ParticleEmitterComponent>().settings.spawnRate != 3.0f);
     ParticleSystem::Update(scene, 0.05f);
-    CHECK(fire.Get<ParticleEmitterComponent>().runtime.emitter.get() != copy.Get<ParticleEmitterComponent>().runtime.emitter.get());
+    CHECK(fire.Runtime<ParticleEmitterComponent>().emitter.get() != copy.Runtime<ParticleEmitterComponent>().emitter.get());
 }
 
 // The procedural sun and the scene's directional light tell one story: the light travels away from the sun.
@@ -981,7 +981,7 @@ static void TestDuplicateAnimatedModel()
     const AnimatorComponent& c = copy.Get<AnimatorComponent>();
     CHECK(c.clips.size() == 1 && c.skeleton == animator.skeleton);      // the data is shared ...
     CHECK(Near(c.time, 0.75f) && Near(c.speed, 2.0f));                  // ... the settings are copied ...
-    CHECK(!c.runtime.controller);                                       // ... and the playback is its own
+    CHECK(!copy.Runtime<AnimatorComponent>().controller);                                       // ... and the playback is its own
 
     auto kids = scene.GetChildren(copy);
     CHECK(kids.size() == 1 && kids[0].Has<SkinnedMeshComponent>() && kids[0].Has<MeshRendererComponent>());
