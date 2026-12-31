@@ -51,7 +51,7 @@ namespace DXEngine
         // Any system may be handed copies of these three; they work for as long as the program runs.
         ComponentRegistry& components;
         const PlayerInputSource input;                       // this frame's keys and mouse, the same that the engine's systems have
-        const std::shared_ptr<const ScenePhysics> physics;   // what is solid, for a Raycast. It does not run in a scene that has nothing solid: then nothing is hit
+        const std::shared_ptr<const ScenePhysics> physics;   // what is solid, for a Raycast, and what hit what (Contacts). It does not run in a scene that has nothing solid: then nothing is hit
         const SceneAsker goTo;                               // to another scene, as if through a Scene door
 
         // Null: nothing is added.

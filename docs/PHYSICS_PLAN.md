@@ -308,6 +308,31 @@ minute. Dropping 60 stones on a hill takes about 0.15 s. The play case of `edit_
 - **Characters and the camera**: ticked, somebody between the camera and the player pulls the camera in; the one the arm hangs on never does. People muffle no sound and stop no
   particles, whatever the table says: sparks start inside somebody.
 
+## Contacts: what hit what, and how hard
+
+A game's own code reads them once a frame, after everybody moved, as it reads who entered a Trigger:
+
+```cpp
+for (const Contact& c : game.physics->Contacts())            // in a system at GameCode::AfterTriggers
+    if (c.what != Contact::Ended && c.speed > 6.0f) Hurt(c.a, c.b, c.point, c.speed);
+```
+
+- **A list, no callbacks.** Jolt reports from many threads in the middle of a step, every triangle by itself. `physics/ContactBook` notes what is new while a step runs, and after it
+  makes one entry of it for each two bodies, always in the same order.
+- **`Began`, `Again`, `Ended`.** `Again` is a new blow between two that touch already: a crate tips over and slams down. Two that lie on each other, slide or roll make no
+  entries; `Touching(entity)` says who touches it now.
+- **Asleep still touches.** Jolt says "removed" when things fall asleep. That is not passed on; they are looked at again when one of them wakes.
+- **`Ended` comes a twentieth of a second late.** Jolt loses sight of a thing that tips over for a step now and then, and it would begin and end all the time. Of what is removed, it comes
+  at once.
+- **`speed`** is how fast they came together at the place where they struck, before they held each other up: within 5 % of the sums at 20 to 240 frames a second. Jolt
+  reports two bodies up to 2 cm early; they count from the step on that brings them together. Laid down gently it is up to 0.2 metres a second.
+- **`push`** (kg metres a second, as `RigidBodyRuntime::push`) is what it took to stop them, a bounce included, reckoned for these two alone: that a heap lies on one of them it does not know.
+- **Characters** are not in the simulation. What they touch is looked at after each move: landing, a wall, a crate, each other. `Again` is not for them.
+- **The physics takes 60 steps a second**: where more frames are shown, some have no contacts; in a long frame there may be a `Began` and an `Ended` of the same two.
+- **What it costs** (Release): a step of 1000 things that fall side by side 2 to 3 % more; in one tight heap about 5 % while it comes down, less than that once it is down. Nothing falls otherwise
+  because of it, to the bit.
+- **Not yet:** a component that plays a sound or gives off dust on a blow, without code.
+
 ## Building Jolt
 
 It becomes a git submodule fixed at `v5.7.0`, built in `cmake/ThirdParty.cmake` like the others. Its defaults do not fit ours, so these are set:
@@ -346,7 +371,8 @@ Build Game puts Jolt's license text beside the game.
 square wide. `trigger_tests`: entering and leaving, quick characters, and a door that opens, waits and shuts.
 `physics_layers_tests`: the table, its file, and every pair of kinds of things with the tick and without. `layers_in_game_tests`: who goes by it in a game.
 `physics_layers_window_tests`: the window and the lists in the Inspector. `characters_meet_tests`: characters found by rays and sweeps, stopping each other, in a crowd, put into each
-other; and that one alone walks to a hair as before. `falling_tests`: any frame rate, stacks, rolling, lifts, pushing. `rigid_body_tests`: the same in a scene. `drop_to_rest_tests`. `character_physics_tests`: walls, slopes, steps of 0.3 and 0.6 m, ceilings, lifts. `scene_serializer_tests` and `linked_copies_tests`
+other; and that one alone walks to a hair as before. `contact_tests`: each blow once, with the right speed
+at any frame rate, tipping over, asleep, removed, lifts, characters, a pile that is the same twice, and all of it in a scene. `falling_tests`: any frame rate, stacks, rolling, lifts, pushing. `rigid_body_tests`: the same in a scene. `drop_to_rest_tests`. `character_physics_tests`: walls, slopes, steps of 0.3 and 0.6 m, ceilings, lifts. `scene_serializer_tests` and `linked_copies_tests`
 for the new components. `editor_ui_tests` for the Inspector and the menus. `sample_project_tests`: the forest's trees are solid.
 
 ## Left out on purpose

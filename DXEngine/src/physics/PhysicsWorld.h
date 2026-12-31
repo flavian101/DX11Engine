@@ -74,6 +74,29 @@ namespace DXEngine
         uint64_t user = 0;                   // the body's, or the character's
     };
 
+    // What came of two that touch, in one step (a 60th of a second), however many corners and triangles they touch with. Two that only lie on each other, slide or roll
+    // make none.
+    struct ContactFacts
+    {
+        enum What : uint8_t
+        {
+            Began,                               // they touch now and did not before
+            Again,                               // they touched until just now, and one struck the other once more: a crate tips over and slams down. Not for characters
+            Ended                                // they have been apart for a twentieth of a second, or one of them is gone. Only a and b count
+        };
+        What what = Began;
+        DirectX::XMFLOAT3 point{ 0, 0, 0 };      // the middle of where they struck
+        DirectX::XMFLOAT3 normal{ 0, 1, 0 };     // from a to b
+        float speed = 0.0f;                      // metres a second towards each other there, before they held each other up. Laid down gently: up to 0.2
+        float push = 0.0f;                       // kg metres a second (RigidBodyRuntime::push): about what it took to stop them. It knows of no third one that is in the way
+    };
+
+    struct BodyContact : ContactFacts
+    {
+        uint32_t a = 0xffffffffu, b = 0xffffffffu;       // PhysicsWorld::Body; a character's: BodyOf
+        uint64_t userA = 0, userB = 0;
+    };
+
     class PhysicsWorld
     {
     public:
@@ -137,6 +160,13 @@ namespace DXEngine
         void SetDamping(Body body, float damping, float turnDamping);    // Falls::damping and turnDamping, from now on
         // It is inside something else where it is, deeper than a hair. 'still': only what does not fall counts.
         bool Overlaps(Body body, bool still = false) const;
+
+        // ---- who touches whom. Nothing is noted before it is asked for, and at best that is before the first body falls: what sleeps already is not seen.
+        void NoteContacts();
+        // What came of it since the last FinishMoves: first of what was removed, then of each step, then of the characters.
+        const std::vector<BodyContact>& Contacts() const;
+        std::vector<Body> Touching(Body body) const;                     // now, also what lies on it asleep. (Not two that both never fell)
+        uint64_t UserOf(Body body) const;
 
         // ---- the nearest solid thing along a line, from either side of its surface. 'direction' need not be a unit vector; 'except': one that
         // it goes through (of a character: BodyOf). 'what': the layers that stop it.

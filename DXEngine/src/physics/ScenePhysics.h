@@ -19,6 +19,11 @@
 //
 // A character can be found by rays and sweeps from its first MoveCharacter on. Two whose layers meet stop each other.
 //
+// What hit what, and how hard, is a list for each frame, read after everybody moved:
+//
+//     for (const Contact& c : game.physics->Contacts())                // in a system at GameCode::AfterTriggers
+//         if (c.what != Contact::Ended && c.speed > 6.0f) Hurt(c.a, c.b, c.point, c.speed);
+//
 // Who meets whom is the project's to say (Use, before the game starts). A Collider, a character and a Scatter's item name their layer; a Rigid body is on that of
 // its first Collider; the ground is World.
 //
@@ -38,6 +43,16 @@
 namespace DXEngine
 {
     class CliffSkin;
+
+    struct Contact : ContactFacts
+    {
+        // The Rigid body, not its Collider; of a scattered thing its Scatter. Which of the two is a says nothing. Of one destroyed since then: not valid, but still
+        // equal to what it was.
+        Entity a, b;
+        // The other one of the two; none when 'one' is neither
+        Entity With(Entity one) const { return one == a ? b : one == b ? a : Entity(); }
+    };
+
     class ScenePhysics
     {
     public:
@@ -67,6 +82,12 @@ namespace DXEngine
         bool SweepSphere(const DirectX::XMFLOAT3& origin, float radius, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what = {}, Entity except = {}) const;
         // Whose surface was hit.
         static Entity EntityOf(Scene& scene, const PhysicsHit& hit);
+
+        // What came of those that touch in this frame, in the order it happened. Good until the next Update. The physics takes 60 steps a second: where more
+        // frames than that are shown, some have none.
+        const std::vector<Contact>& Contacts() const { return m_Contacts; }
+        // Who touches it now, or what it hangs on; each one once.
+        std::vector<Entity> Touching(Entity entity) const;
 
         // One step of the character 'entity' is, from 'feet' (made there the first time; put there when it was moved by other means).
         CharacterState MoveCharacter(Entity entity, const CharacterShape& shape, const DirectX::XMFLOAT3& feet, const CharacterMove& move, float deltaSeconds);
@@ -109,6 +130,7 @@ namespace DXEngine
 
         std::vector<Falling::Part> PartsNow(Scene& scene, Entity body) const;
         void MoveWhatFalls(Scene& scene, float seconds);
+        void TakeContacts(Scene& scene);                         // the world's new ones
         PhysicsWorld::Body BodyOf(Entity entity) const;          // its own, or that of the nearest it hangs on
         int  LayerOf(const std::string& id, int usual, const Scene& scene, entt::entity owner);
 
@@ -120,5 +142,6 @@ namespace DXEngine
         std::unordered_map<entt::entity, Ground> m_Grounds;
         std::unordered_map<entt::entity, Walker> m_Walkers;
         ScatterPhysics m_Scattered;
+        std::vector<Contact> m_Contacts;
     };
 }

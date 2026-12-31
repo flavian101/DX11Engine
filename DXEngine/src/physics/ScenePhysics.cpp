@@ -71,6 +71,7 @@ namespace DXEngine
         End();
         m_Layers = m_Next;
         m_World = std::make_unique<PhysicsWorld>(m_Layers);
+        m_World->NoteContacts();
         TransformSystem::Update(scene);
         CliffSystem::Finish(scene);                              // (what is stood on is there from the first moment)
         Update(scene);
@@ -84,6 +85,7 @@ namespace DXEngine
         m_Walkers.clear();
         m_Scattered.Reset();
         m_Unknown.clear();
+        m_Contacts.clear();
         m_World.reset();
     }
 
@@ -124,6 +126,7 @@ namespace DXEngine
             push = { 0.0f, 0.0f, 0.0f };
         }
         m_World->Step(seconds);
+        TakeContacts(scene);
 
         // where they are now; what hangs on another one after that one
         std::vector<std::pair<int, entt::entity>> order;
@@ -159,6 +162,7 @@ namespace DXEngine
         if (!m_World) Begin(scene);
         TransformSystem::Update(scene);                          // (what a Mover just moved: this frame's place, not the last one's)
         m_World->FinishMoves();
+        m_Contacts.clear();
         entt::registry& registry = scene.Registry();
 
         // ---- gone
@@ -424,6 +428,25 @@ namespace DXEngine
         return scene.Registry().valid(id) ? scene.Wrap(id) : Entity();
     }
 
+    void ScenePhysics::TakeContacts(Scene& scene)
+    {
+        const std::vector<BodyContact>& all = m_World->Contacts();
+        const auto who = [&](uint64_t user) { return scene.Wrap(static_cast<entt::entity>(static_cast<uint32_t>(user))); };
+        for (size_t i = m_Contacts.size(); i < all.size(); ++i) m_Contacts.push_back({ all[i], who(all[i].userA), who(all[i].userB) });
+    }
+
+    std::vector<Entity> ScenePhysics::Touching(Entity entity) const
+    {
+        std::vector<Entity> them;
+        if (!m_World) return them;
+        for (const PhysicsWorld::Body body : m_World->Touching(BodyOf(entity)))
+        {
+            const Entity other = entity.GetScene()->Wrap(static_cast<entt::entity>(static_cast<uint32_t>(m_World->UserOf(body))));
+            if (std::find(them.begin(), them.end(), other) == them.end()) them.push_back(other);
+        }
+        return them;
+    }
+
     CharacterState ScenePhysics::MoveCharacter(Entity entity, const CharacterShape& shape, const XMFLOAT3& feet, const CharacterMove& move, float dt)
     {
         if (!m_World) return { feet };
@@ -445,6 +468,7 @@ namespace DXEngine
             m_World->PlaceCharacter(w.character, feet);
         const CharacterState state = m_World->MoveCharacter(w.character, move, dt);
         w.feet = state.feet;
+        if (scene) TakeContacts(*scene);
         return state;
     }
 }

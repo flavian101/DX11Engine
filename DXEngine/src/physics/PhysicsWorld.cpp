@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "PhysicsWorld.h"
+#include "ContactBook.h"
 #include "JoltCommon.h"
 #include "core/GameClock.h"
 #include "core/Log.h"
@@ -84,6 +85,7 @@ namespace DXEngine
             float verticalSpeed = 0.0f;
             float floor = 0.0f;                      // where it last stood: the floor where there is nothing below
             JPH::Vec3 carried = JPH::Vec3::sZero();  // the speed of what it jumped or fell off
+            JPH::Vec3 went = JPH::Vec3::sZero();     // the speed of its last move
         };
         struct Place { JPH::RVec3 position; JPH::Quat rotation; };
         // Moved by MoveTo: where it was when the frame began and where it is, and where the last step left it (a step may be ahead of the game)
@@ -211,6 +213,38 @@ namespace DXEngine
                 Bodies().SetPositionAndRotation(w.found, w.body->GetPosition(), w.body->GetRotation(), JPH::EActivation::DontActivate);
         }
 
+        // How fast a spot of a body goes in this frame
+        JPH::Vec3 SpeedOf(JPH::BodyID id, JPH::Vec3Arg spot, float seconds) const
+        {
+            if (Place was, now; Went(id, was, now))
+                return (spot - JPH::Vec3(was.position) - was.rotation * (now.rotation.Conjugated() * (spot - JPH::Vec3(now.position)))) / seconds;
+            const Walker* somebody = WalkerOf(id);
+            return somebody ? somebody->went : JPH::Vec3::sZero();
+        }
+        const Walker* WalkerOf(JPH::BodyID found) const
+        {
+            if (system.GetBodyInterfaceNoLock().GetObjectLayer(found) < kWalkers) return nullptr;
+            for (const auto& [number, other] : walkers) if (other.found == found) return &other;
+            return nullptr;
+        }
+
+        // What the character is at after a move, which it began with 'speed'
+        void Feel(const Walker& w, JPH::Vec3Arg speed, float seconds)
+        {
+            if (!contacts || w.found.IsInvalid()) return;
+            constexpr float kNear = 0.02f;           // metres: no farther away than that it still touches what it touched (as bodies do)
+            felt.clear();
+            for (const JPH::CharacterContact& c : w.body->GetActiveContacts())
+                if (!c.mBodyB.IsInvalid() && !c.mWasDiscarded && (c.mHadCollision || c.mDistance < kNear))
+                {
+                    const JPH::Vec3 point(c.mPosition), towards = -c.mContactNormal;
+                    const Walker* somebody = WalkerOf(c.mBodyB);
+                    const float mass = w.body->GetMass(), both = somebody ? 1.0f / (1.0f / mass + 1.0f / somebody->body->GetMass()) : mass;
+                    felt.push_back({ c.mBodyB, c.mHadCollision, point, towards, (speed - SpeedOf(c.mBodyB, point, seconds)).Dot(towards), both });
+                }
+            contacts->Walked(w.found, felt, seconds);
+        }
+
         // What rests on it, or leans on it, notices that it goes
         void WakeAround(JPH::BodyID id)
         {
@@ -270,6 +304,8 @@ namespace DXEngine
         std::vector<JPH::BodyID>               placed;
         float                                  ahead = 0.0f;           // seconds the steps are ahead of the game: 0 up to kStep
         bool                                   full = false;           // said that there are too many contacts
+        std::unique_ptr<ContactBook>           contacts;               // (after 'system', which it listens to) none: nobody asked
+        std::vector<ContactBook::Felt>         felt;
         std::unordered_map<uint32_t, Walker>   walkers;
         uint32_t                               nextWalker = 0;
     };
@@ -318,6 +354,7 @@ namespace DXEngine
         if (body == kNone) return;
         const JPH::BodyID id(body);
         m->WakeAround(id);
+        if (m->contacts) m->contacts->Forget(id);
         m->driven.erase(body);
         m->falling.erase(body);
         m->Bodies().RemoveBody(id);
@@ -354,6 +391,7 @@ namespace DXEngine
 
     void PhysicsWorld::FinishMoves()
     {
+        if (m->contacts) m->contacts->list.clear();
         if (m->falling.empty()) { m->driven.clear(); return; }
         for (auto& [id, d] : m->driven) { d.last = d.now; d.moved = false; }           // (Step lets go of the ones that stay)
         for (auto& [id, f] : m->falling) f.last = f.shown;
@@ -384,7 +422,9 @@ namespace DXEngine
                     bodies.MoveKinematic(JPH::BodyID(id), there.position, there.rotation, kStep);
                 }
                 if (i == steps) for (auto& [id, f] : m->falling) if (!f.settled) f.before = m->PlaceOf(JPH::BodyID(id));
+                if (m->contacts) m->contacts->BeforeStep(kStep);
                 const JPH::EPhysicsUpdateError error = m->system.Update(kStep, 1, &m->temp, jobs);
+                if (m->contacts) m->contacts->AfterStep();
                 if (error != JPH::EPhysicsUpdateError::None && !m->full)
                 {
                     m->full = true;
@@ -492,6 +532,17 @@ namespace DXEngine
         return deep.found;
     }
 
+    void PhysicsWorld::NoteContacts() { if (!m->contacts) m->contacts = std::make_unique<ContactBook>(m->system); }
+
+    const std::vector<BodyContact>& PhysicsWorld::Contacts() const
+    {
+        static const std::vector<BodyContact> none;
+        return m->contacts ? m->contacts->list : none;
+    }
+
+    std::vector<PhysicsWorld::Body> PhysicsWorld::Touching(Body body) const { return m->contacts ? m->contacts->Touching(body) : std::vector<Body>(); }
+    uint64_t PhysicsWorld::UserOf(Body body) const { return body == kNone ? 0 : m->system.GetBodyInterfaceNoLock().GetUserData(JPH::BodyID(body)); }
+
     bool PhysicsWorld::Raycast(const XMFLOAT3& origin, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what, Body except) const
     {
         const JPH::Vec3 along = ToJolt(direction).NormalizedOr(JPH::Vec3::sZero());
@@ -580,6 +631,7 @@ namespace DXEngine
     {
         const auto gone = m->walkers.find(character);
         if (gone == m->walkers.end()) return;
+        if (const JPH::BodyID found = gone->second.found; !found.IsInvalid() && m->contacts) m->contacts->Forget(found);
         if (const JPH::BodyID found = gone->second.found; !found.IsInvalid()) { m->Bodies().RemoveBody(found); m->Bodies().DestroyBody(found); }
         m->walkers.erase(gone);
     }
@@ -597,6 +649,7 @@ namespace DXEngine
         Impl::Walker& w = found->second;
         w.body->SetPosition(JPH::RVec3(ToJolt(feet)));
         m->Follow(w);
+        w.went = JPH::Vec3::sZero();
         w.grounded = false;
         w.verticalSpeed = 0.0f;
         w.carried = JPH::Vec3::sZero();
@@ -723,6 +776,8 @@ namespace DXEngine
             }
         }
         m->Follow(w);
+        m->Feel(w, speed, seconds);
+        w.went = JPH::Vec3(c.GetPosition() - before) / seconds;
         const float jumpInHeight = static_cast<float>(c.GetPosition().GetY() - before.GetY()) - speed.GetY() * seconds;
         CharacterState now = state(stood && w.grounded && !jumps && std::fabs(jumpInHeight) > kStepNoticed ? jumpInHeight : 0.0f);
         const JPH::Vec3 went = JPH::Vec3(c.GetPosition() - before) / seconds - w.carried;

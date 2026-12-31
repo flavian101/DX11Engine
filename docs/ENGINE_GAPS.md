@@ -437,7 +437,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 - **What is there:** Sounds from a place or everywhere, on Triggers, asked for by animation events and buttons, music through menus and Scene doors, echoes, walls, volumes ([ROADMAP.md](ROADMAP.md), "Sound").
 - **Not there:**
   - *Steps that know the ground.* A footstep is one Sound with several files, the same on grass, wood and stone. A Collider and a terrain's layers have no name for what they are made of.
-  - *Blows.* A Rigid body that falls makes no sound: contacts of the physics ask nobody.
+  - *Blows.* A Rigid body that falls makes no sound by itself. What hit what and how hard is known now (`ScenePhysics::Contacts`), but only code can do something with it.
   - *Who listens.* It is the camera. In third person other engines put the ears between the camera and the character, or let one choose.
   - *Along a river.* A Sound is a point; a stream needs several, or one that glides to the nearest point of its course.
   - *Surround and headphones.* The output is left and right. Above, below and behind are told only by being duller. Of a file with more than two channels the first two are heard.
