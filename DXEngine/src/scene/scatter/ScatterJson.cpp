@@ -129,6 +129,7 @@ namespace DXEngine::ScatterJson
         if (item.solid != ScatterItem::Solid::No) i.Set("solid", NameOf(kSolid, item.solid));
         if (item.trunkWidth > 0.0f) i.Set("trunkWidth", item.trunkWidth);
         if (item.trunkHeight > 0.0f) i.Set("trunkHeight", item.trunkHeight);
+        if (!item.layer.empty()) i.Set("layer", item.layer);
         Value variants = Value::MakeArray();
         for (const ScatterVariant& v : item.variants)
         {
@@ -183,6 +184,7 @@ namespace DXEngine::ScatterJson
         if (i.Has("solid") && !ParseEnum(kSolid, i["solid"].AsString(), item.solid)) ctx.Warn(ctx.who + ": '" + item.name + "' is solid as '" + i["solid"].AsString() + "', which is nothing known: it is not solid");
         ReadClamped(ctx, i, "scatter", "trunkWidth", item.trunkWidth, 0.0f, 100.0f);
         ReadClamped(ctx, i, "scatter", "trunkHeight", item.trunkHeight, 0.0f, 1000.0f);
+        item.layer = i["layer"].AsString();
         item.variants.clear();
         for (size_t k = 0; k < i["variants"].Size(); ++k)
         {

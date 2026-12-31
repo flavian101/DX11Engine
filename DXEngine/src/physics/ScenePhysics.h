@@ -17,6 +17,9 @@
 // The things of a Scatter whose items are solid are there near characters and near the spring arms that stop at things, not everywhere
 // (ScatterPhysics). They do not ask for physics either.
 //
+// Who meets whom is the project's to say (Use, before the game starts). A Collider, a character and a Scatter's item name their layer; a Rigid body is on that of
+// its first Collider; the ground is World.
+//
 // Skipped: terrains that are not 'solid', and Colliders at or under a character (it is its own capsule and must not run into itself).
 // ============================================================================
 #include "physics/ColliderShapes.h"
@@ -25,6 +28,8 @@
 #include "physics/ScatterPhysics.h"
 #include "scene/Scene.h"
 #include <memory>
+#include <set>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -37,6 +42,10 @@ namespace DXEngine
         // Something in the scene uses physics: a Collider, a character, or a spring arm that is stopped by things.
         static bool Needed(const Scene& scene);
 
+        // The table counts from the next Begin on: a world keeps the one it was made with.
+        void Use(const PhysicsLayers& layers) { m_Next = layers; }
+        const PhysicsLayers& Layers() const { return m_Layers; }         // that of the game that runs
+
         void Begin(Scene& scene);
         void Update(Scene& scene, float deltaSeconds = 0.0f);                          // (begins by itself when Begin was not called)
         void End();
@@ -48,8 +57,9 @@ namespace DXEngine
         size_t ScatteredCount() const { return m_Scattered.Count(); }
 
         // The nearest solid thing along a line, or for a sphere (see PhysicsWorld). Nothing is hit while it does not run.
-        bool Raycast(const DirectX::XMFLOAT3& origin, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit) const;
-        bool SweepSphere(const DirectX::XMFLOAT3& origin, float radius, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit) const;
+        // 'what': the layers that stop it:  physics.Layers().Mask({ "world", "barrier" }), or whatever a layer meets:  physics.Layers().MetBy(...)
+        bool Raycast(const DirectX::XMFLOAT3& origin, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what = {}) const;
+        bool SweepSphere(const DirectX::XMFLOAT3& origin, float radius, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what = {}) const;
         // Whose surface was hit.
         static Entity EntityOf(Scene& scene, const PhysicsHit& hit);
 
@@ -90,11 +100,14 @@ namespace DXEngine
             std::shared_ptr<const CliffSkin> cliffs;         // the rock on its steep ground (null: none)
             DirectX::XMFLOAT4X4 world, toBody;
         };
-        struct Walker { PhysicsWorld::Character character; CharacterShape shape; DirectX::XMFLOAT3 feet; };
+        struct Walker { PhysicsWorld::Character character; CharacterShape shape; int layer; DirectX::XMFLOAT3 feet; };
 
         std::vector<Falling::Part> PartsNow(Scene& scene, Entity body) const;
         void MoveWhatFalls(Scene& scene, float seconds);
+        int  LayerOf(const std::string& id, int usual, const Scene& scene, entt::entity owner);
 
+        PhysicsLayers m_Next, m_Layers;
+        std::set<std::string> m_Unknown;                         // layers that somebody names and the project does not have: said once
         std::unique_ptr<PhysicsWorld> m_World;
         std::unordered_map<entt::entity, Solid> m_Solids;
         std::unordered_map<entt::entity, Falling> m_Falling;

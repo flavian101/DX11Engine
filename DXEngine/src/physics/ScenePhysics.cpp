@@ -12,7 +12,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
-#include <set>
 
 namespace DXEngine
 {
@@ -52,6 +51,7 @@ namespace DXEngine
             entt::entity owner;
             ColliderShapes::Pose pose;
             float friction, bounce;
+            int layer;
             std::vector<RigidBodies::Part> parts;                // of what falls
         };
         struct Tile { std::shared_ptr<const Heightfield> ground; uint32_t x, z; XMFLOAT4X4 toBody; PhysicsShapePtr shape; std::shared_ptr<const CliffTile> rock; };      // of the ground, or of its cliffs
@@ -69,7 +69,8 @@ namespace DXEngine
     void ScenePhysics::Begin(Scene& scene)
     {
         End();
-        m_World = std::make_unique<PhysicsWorld>();
+        m_Layers = m_Next;
+        m_World = std::make_unique<PhysicsWorld>(m_Layers);
         TransformSystem::Update(scene);
         CliffSystem::Finish(scene);                              // (what is stood on is there from the first moment)
         Update(scene);
@@ -82,7 +83,20 @@ namespace DXEngine
         m_Grounds.clear();
         m_Walkers.clear();
         m_Scattered.Reset();
+        m_Unknown.clear();
         m_World.reset();
+    }
+
+    int ScenePhysics::LayerOf(const std::string& id, int usual, const Scene& scene, entt::entity owner)
+    {
+        const int layer = m_Layers.Of(id, usual);
+        if (!id.empty() && m_Layers.Find(id) < 0 && m_Unknown.insert(id).second)
+        {
+            const NameComponent* name = scene.Registry().try_get<NameComponent>(owner);
+            Log::Warning("Physics", "'" + (name ? name->name : std::string("something")) + "' is on the layer '" + id + "', which this project does not have: it counts as "
+                                        + m_Layers.All()[static_cast<size_t>(usual)].name);
+        }
+        return layer;
     }
 
     std::vector<ScenePhysics::Falling::Part> ScenePhysics::PartsNow(Scene& scene, Entity body) const
@@ -191,7 +205,7 @@ namespace DXEngine
             if (cells.insert(at).second) around.push_back({ (std::get<0>(at) + 0.5f) * kCell, (std::get<1>(at) + 0.5f) * kCell, (std::get<2>(at) + 0.5f) * kCell });
         }
         // (the world is sorted anew each time: it also gives back the room of what went)
-        if (m_Scattered.Update(scene, *m_World, around)) m_World->OptimizeAfterAdding();
+        if (m_Scattered.Update(scene, *m_World, around, [&](const std::string& id, entt::entity scatter) { return LayerOf(id, PhysicsLayers::kWorld, scene, scatter); })) m_World->OptimizeAfterAdding();
 
         std::vector<ColliderShapes::Plan> plans;
         std::vector<Tile> tiles;
@@ -229,7 +243,7 @@ namespace DXEngine
             if (ColliderShapes::PoseOf(t.world, pose))
             {
                 solid.toBody = pose.toBody;
-                planned.push_back({ Planned::Kind::Solid, plans.size(), 1, id, pose, collider.friction, collider.bounce, {} });
+                planned.push_back({ Planned::Kind::Solid, plans.size(), 1, id, pose, collider.friction, collider.bounce, LayerOf(collider.layer, PhysicsLayers::kWorld, scene, id), {} });
                 plans.push_back(ColliderShapes::PlanFor(scene, e, collider, pose));
             }
             m_Solids.emplace(id, std::move(solid));              // (also one no shape can be made of: it is not tried again every frame)
@@ -285,7 +299,7 @@ namespace DXEngine
                 std::vector<Entity> parts;
                 for (const Falling::Part& part : now.parts) parts.push_back(scene.Wrap(part.owner));
                 const ColliderComponent surface = parts.empty() ? ColliderComponent() : now.parts.front().collider;
-                Planned p{ Planned::Kind::Falls, plans.size(), 0, id, pose, surface.friction, surface.bounce, RigidBodies::PlanFor(scene, e, parts, pose) };
+                Planned p{ Planned::Kind::Falls, plans.size(), 0, id, pose, surface.friction, surface.bounce, LayerOf(surface.layer, PhysicsLayers::kThings, scene, id), RigidBodies::PlanFor(scene, e, parts, pose) };
                 p.count = p.parts.size();
                 for (const RigidBodies::Part& part : p.parts) plans.push_back(part.plan);
                 planned.push_back(std::move(p));
@@ -322,7 +336,7 @@ namespace DXEngine
                 for (uint32_t x = 0; x * Heightfield::kTile + 1 < terrain.heightfield->Columns(); ++x)
                     tiles.push_back({ terrain.heightfield, x, z, pose.toBody });
             if (cliffs) for (const std::shared_ptr<CliffTile>& piece : cliffs->Tiles()) tiles.push_back({ nullptr, 0, 0, pose.toBody, nullptr, piece });
-            planned.push_back({ Planned::Kind::Ground, first, tiles.size() - first, id, pose, 0.8f, 0.0f, {} });
+            planned.push_back({ Planned::Kind::Ground, first, tiles.size() - first, id, pose, 0.8f, 0.0f, PhysicsLayers::kWorld, {} });
             m_Grounds.emplace(id, std::move(ground));
         }
         if (planned.empty()) { MoveWhatFalls(scene, seconds); return; }
@@ -340,7 +354,7 @@ namespace DXEngine
         bodies.reserve(planned.size());
         for (const Planned& p : planned)
         {
-            PhysicsWorld::BodyDesc body{ nullptr, p.pose.position, p.pose.rotation, p.friction, p.bounce, static_cast<uint64_t>(entt::to_integral(p.owner)), {} };
+            PhysicsWorld::BodyDesc body{ nullptr, p.pose.position, p.pose.rotation, p.friction, p.bounce, static_cast<uint64_t>(entt::to_integral(p.owner)), {}, p.layer };
             if (p.kind == Planned::Kind::Solid) body.shape = shapes[p.number];
             else if (p.kind == Planned::Kind::Falls)
             {
@@ -380,14 +394,14 @@ namespace DXEngine
         MoveWhatFalls(scene, seconds);
     }
 
-    bool ScenePhysics::Raycast(const XMFLOAT3& origin, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit) const
+    bool ScenePhysics::Raycast(const XMFLOAT3& origin, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what) const
     {
-        return m_World && m_World->Raycast(origin, direction, maxDistance, hit);
+        return m_World && m_World->Raycast(origin, direction, maxDistance, hit, what);
     }
 
-    bool ScenePhysics::SweepSphere(const XMFLOAT3& origin, float radius, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit) const
+    bool ScenePhysics::SweepSphere(const XMFLOAT3& origin, float radius, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what) const
     {
-        return m_World && m_World->SweepSphere(origin, radius, direction, maxDistance, hit);
+        return m_World && m_World->SweepSphere(origin, radius, direction, maxDistance, hit, what);
     }
 
     Entity ScenePhysics::EntityOf(Scene& scene, const PhysicsHit& hit)
@@ -400,15 +414,18 @@ namespace DXEngine
     {
         if (!m_World) return { feet };
         const entt::entity id = entity.Id();
+        Scene* scene = entity.GetScene();
+        const CharacterControllerComponent* controller = entity.TryGet<CharacterControllerComponent>();
+        const int layer = controller && scene ? LayerOf(controller->layer, PhysicsLayers::kCharacters, *scene, id) : static_cast<int>(PhysicsLayers::kCharacters);
         auto found = m_Walkers.find(id);
-        if (found != m_Walkers.end() && !(found->second.shape == shape))
+        if (found != m_Walkers.end() && !(found->second.shape == shape && found->second.layer == layer))
         {
             m_World->RemoveCharacter(found->second.character);
             m_Walkers.erase(found);
             found = m_Walkers.end();
         }
         if (found == m_Walkers.end())
-            found = m_Walkers.emplace(id, Walker{ m_World->AddCharacter(shape, feet), shape, feet }).first;
+            found = m_Walkers.emplace(id, Walker{ m_World->AddCharacter(shape, feet, layer), shape, layer, feet }).first;
         Walker& w = found->second;
         if (std::fabs(feet.x - w.feet.x) + std::fabs(feet.y - w.feet.y) + std::fabs(feet.z - w.feet.z) > 1e-3f)
             m_World->PlaceCharacter(w.character, feet);

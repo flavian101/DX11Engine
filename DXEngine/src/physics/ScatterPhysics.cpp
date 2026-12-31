@@ -48,10 +48,10 @@ namespace DXEngine
     bool ScatterPhysics::Source::SameThings(const Source& o) const
     {
         return scatter == o.scatter && surface == o.surface && placed == o.placed && patch == o.patch && item == o.item && solid == o.solid
-            && width == o.width && height == o.height && models == o.models;
+            && width == o.width && height == o.height && layer == o.layer && models == o.models;
     }
 
-    bool ScatterPhysics::Update(Scene& scene, PhysicsWorld& world, const std::vector<XMFLOAT3>& around)
+    bool ScatterPhysics::Update(Scene& scene, PhysicsWorld& world, const std::vector<XMFLOAT3>& around, const LayerOf& layerOf)
     {
         entt::registry& registry = scene.Registry();
 
@@ -70,7 +70,8 @@ namespace DXEngine
                 bool onACharacter = false;                           // it must not run into what grows on it
                 for (Entity e = scene.Wrap(surface); e.IsValid() && !onACharacter; e = scene.GetParent(e)) onACharacter = e.Has<CharacterControllerComponent>();
                 if (onACharacter) continue;
-                Source s{ id, surface, now.placed, draw.patch, item.id, item.solid, item.trunkWidth, item.trunkHeight, {}, draw.world };
+                Source s{ id, surface, now.placed, draw.patch, item.id, item.solid, item.trunkWidth, item.trunkHeight,
+                    layerOf ? layerOf(item.layer, id) : static_cast<int>(PhysicsLayers::kWorld), {}, draw.world };
                 for (size_t v = 0; v < item.variants.size(); ++v) s.models.push_back(item.ModelOf(v, now.shapes.get()));
                 sources.push_back(std::move(s));
                 items.push_back(&item);
@@ -92,7 +93,7 @@ namespace DXEngine
         for (size_t i = 0; i < sources.size(); ++i)
             for (const Source& was : m_Sources)
                 if (was.scatter == sources[i].scatter && was.item == sources[i].item && was.surface == sources[i].surface)
-                    anew[i] = was.solid != sources[i].solid || was.width != sources[i].width || was.height != sources[i].height || was.models != sources[i].models;
+                    anew[i] = was.solid != sources[i].solid || was.width != sources[i].width || was.height != sources[i].height || was.layer != sources[i].layer || was.models != sources[i].models;
 
         // ---- which tiles stay, and which are missing
         using Key = std::tuple<entt::entity, entt::entity, uint32_t, const ScatterTile*>;
@@ -184,6 +185,7 @@ namespace DXEngine
                 ColliderShapes::Pose pose;
                 XMFLOAT3 scale;
                 body.user = static_cast<uint64_t>(entt::to_integral(s.scatter));
+                body.layer = s.layer;
                 if (v < looks[next.source].size() && looks[next.source][v].solid != ScatterItem::Solid::No && PoseOf(m, s.rigid, pose, scale))
                 {
                     body.position = pose.position;

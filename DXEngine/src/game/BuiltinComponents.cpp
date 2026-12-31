@@ -580,6 +580,7 @@ namespace DXEngine
                 .Number("stepHeight", &C::stepHeight, "Step height", 0.0, 10.0).Step(0.01).Unit("%.2f m").Hint("A step no higher is walked up")
                 .Number("maxSlope", &C::maxSlope, "Steepest slope", 0.0, 89.0).Usual(0.0, 89.0).Unit("%.0f deg")
                 .Number("strength", &C::strength, "Strength", 0.0, 1000000.0).Step(5.0).Unit("%.0f N").Hint("How hard it pushes what has a Rigid Body: 500 moves a crate of about 100 kg")
+                .Layer("layer", &C::layer, "Layer").IfChanged().Hint("What stops it. The project says which layers meet.")
                 .Choice("driver", &C::driver, "Driven by", { { CharacterDriver::Player, "player", "The player" }, { CharacterDriver::Nobody, "nobody", "Nobody" } }).IfChanged()
                 .Choice("facing", &C::facing, "Looks", { { CharacterFacing::Camera, "camera", "With the camera" }, { CharacterFacing::Movement, "movement", "Where it goes" },
                     { CharacterFacing::Steered, "steered", "Where it goes, in a bend" } }).IfChanged()
@@ -636,7 +637,8 @@ namespace DXEngine
                 .Number("tolerance", &ColliderComponent::tolerance, "Within", 0.0, 1.0).IfMissing(0.0).Step(0.0002).Unit("%.3f m")
                     .Hint("How far its triangles may lie from the drawn ones. 1 cm: nobody notices, and of a dense model few are left.\n0: exactly the drawn ones. From about 3 cm on thin things (a plank, a railing) may get holes.")
                 .Whole("pieces", &ColliderComponent::mostPieces, "At most", 1, 64).IfChanged().Step(0.1).Unit("%.0f wraps").Hint("More follow the model more closely, take longer to make when the game starts, and cost a little more")
-                .Choice("axis", &ColliderComponent::axis, "Along", { { 0, "x", "Its X" }, { 1, "y", "Its Y" }, { 2, "z", "Its Z" } }).IfChanged();
+                .Choice("axis", &ColliderComponent::axis, "Along", { { 0, "x", "Its X" }, { 1, "y", "Its Y" }, { 2, "z", "Its Z" } }).IfChanged()
+                .Layer("layer", &ColliderComponent::layer, "Layer").IfChanged().Hint("Who meets it. The project says which layers meet.");
         }
 
         // "xz": along (or about) these it does not go

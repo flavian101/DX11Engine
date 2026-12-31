@@ -1,6 +1,7 @@
 #pragma once
 #include <DirectXMath.h>
 #include <cstdint>
+#include <string>
 
 namespace DXEngine
 {
@@ -34,12 +35,14 @@ namespace DXEngine
 
         float friction = 0.5f;                           // 0 = ice
         float bounce = 0.0f;                             // 0 = none, 1 = all of it
+        std::string layer;                               // who meets it (the id of one of the project's: physics/PhysicsLayers.h). "": World, or Things if it falls
 
         bool operator==(const ColliderComponent& o) const
         {
             return shape == o.shape && offset.x == o.offset.x && offset.y == o.offset.y && offset.z == o.offset.z
                 && size.x == o.size.x && size.y == o.size.y && size.z == o.size.z
-                && radius == o.radius && height == o.height && axis == o.axis && mostPieces == o.mostPieces && tolerance == o.tolerance && friction == o.friction && bounce == o.bounce;
+                && radius == o.radius && height == o.height && axis == o.axis && mostPieces == o.mostPieces && tolerance == o.tolerance && friction == o.friction && bounce == o.bounce
+                && layer == o.layer;
         }
     };
 }

@@ -73,6 +73,7 @@ namespace DXEngine
         Solid solid = Solid::No;
         float trunkWidth = 0.0f;         // metres at size 1; 0 = as thick as the model's trunk is
         float trunkHeight = 0.0f;        // metres at size 1; 0 = most of the model's height
+        std::string layer;               // who meets it (the id of one of the project's: physics/PhysicsLayers.h). "": World
         std::vector<ScatterRule> rules;
 
         void Sanitize();

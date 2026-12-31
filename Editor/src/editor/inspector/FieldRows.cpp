@@ -162,6 +162,7 @@ namespace DXEngine
             ImGui::PopID();
             return changed;
         }
+        case FieldKind::Layer: return false;           // (there is nothing to choose from yet: the project has no table)
         case FieldKind::File:
         {
             ImGui::PushID(label);

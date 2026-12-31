@@ -60,6 +60,7 @@ endfunction()
 
 # ---- no GPU, no window --------------------------------------------------------------------------------------------------
 dx_add_test(physics/physics_world_tests)        # solid bodies: rays, the ground as it is drawn, characters on steps, slopes, lifts and over borders
+dx_add_test(physics/physics_layers_tests)       # who meets whom: the table and its file, every pair of kinds, rays that ask some layers, a scene that names them
 dx_add_test(physics/falling_tests)              # what falls and is pushed: any frame rate, stacks, rolling, lifts, a character that pushes
 dx_add_test(physics/rigid_body_tests)           # entities that fall: under parents, of several parts, on lifts, on plates, down a hill
 dx_add_test(physics/drop_to_rest_tests)         # things of a scene fall, tumble and stay where they come to rest

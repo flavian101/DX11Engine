@@ -302,7 +302,7 @@ namespace DXEngine
                 if (d.body == PhysicsWorld::kNone) return false;
                 const BodyState s = m_World.StateOf(d.body);
                 PhysicsHit hit;
-                return !s.resting && s.position.y < m_Area.lo.y - 1.0f && !m_World.Raycast({ s.position.x, s.position.y + d.height, s.position.z }, { 0, -1, 0 }, 10000.0f, hit, d.body);
+                return !s.resting && s.position.y < m_Area.lo.y - 1.0f && !m_World.Raycast({ s.position.x, s.position.y + d.height, s.position.z }, { 0, -1, 0 }, 10000.0f, hit, {}, d.body);
             }
 
             Scene& m_Scene;

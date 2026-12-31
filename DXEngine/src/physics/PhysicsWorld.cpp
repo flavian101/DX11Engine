@@ -32,8 +32,20 @@ namespace DXEngine
 
     namespace
     {
-        constexpr JPH::ObjectLayer kStill = 0, kMoving = 1;              // what never moved, and what does
-        constexpr JPH::uint kLayers = 2;
+        // Jolt's layers are ours twice: for what never moved, and for what does (two things that never move are not looked at)
+        constexpr JPH::uint kLayers = 2 * PhysicsLayers::kMost;
+        constexpr JPH::ObjectLayer Still(int layer)  { return static_cast<JPH::ObjectLayer>(2 * layer); }
+        constexpr JPH::ObjectLayer Moving(int layer) { return static_cast<JPH::ObjectLayer>(2 * layer + 1); }
+        constexpr bool IsMoving(JPH::ObjectLayer layer) { return (layer & 1) != 0; }
+        // Those of a mask
+        struct OnLayers final : JPH::ObjectLayerFilter
+        {
+            explicit OnLayers(LayerMask m) : mask(m) {}
+            bool ShouldCollide(JPH::ObjectLayer layer) const override { return mask.Has(layer / 2); }
+            LayerMask mask;
+        };
+        // Only what never moved, on any layer
+        struct OnlyStill final : JPH::ObjectLayerFilter { bool ShouldCollide(JPH::ObjectLayer layer) const override { return !IsMoving(layer); } };
         const JPH::BroadPhaseLayer kStillPhase(0), kMovingPhase(1);
         constexpr JPH::uint kMostBodies = 65536;
         constexpr float kStickDown = 0.5f;           // metres: walking down a slope or a step keeps the feet on it instead of hopping
@@ -65,6 +77,7 @@ namespace DXEngine
             std::unique_ptr<Footing> footing;        // (before 'body', which knows it)
             JPH::Ref<JPH::CharacterVirtual> body;
             CharacterShape shape;
+            LayerMask meets;                         // the layers that stop it
             bool  grounded = false;
             float verticalSpeed = 0.0f;
             float floor = 0.0f;                      // where it last stood: the floor where there is nothing below
@@ -76,8 +89,8 @@ namespace DXEngine
         // Falls: where the last two steps left it, and where it is shown, in this frame and the one before
         struct Falling { Place before, after, last, shown; bool settled = false; };
 
-        Impl()
-            : phases(kLayers, 2), pairs(kLayers),
+        explicit Impl(const PhysicsLayers& whoMeetsWhom)
+            : layers(whoMeetsWhom), phases(kLayers, 2), pairs(kLayers),
               versusPhase((Setup(), phases), 2, pairs, kLayers),
               temp(8 * 1024 * 1024), alone(JPH::cMaxPhysicsJobs)
         {
@@ -89,10 +102,13 @@ namespace DXEngine
 
         void Setup()                                 // (before versusPhase, which reads both tables)
         {
-            phases.MapObjectToBroadPhaseLayer(kStill, kStillPhase);
-            phases.MapObjectToBroadPhaseLayer(kMoving, kMovingPhase);
-            pairs.EnableCollision(kMoving, kStill);
-            pairs.EnableCollision(kMoving, kMoving);
+            for (int a = 0; a < PhysicsLayers::kMost; ++a)
+            {
+                phases.MapObjectToBroadPhaseLayer(Still(a), kStillPhase);
+                phases.MapObjectToBroadPhaseLayer(Moving(a), kMovingPhase);
+                for (int b = 0; b < layers.Count(); ++b)
+                    if (a < layers.Count() && layers.Meets(a, b)) { pairs.EnableCollision(Moving(a), Still(b)); pairs.EnableCollision(Moving(a), Moving(b)); }
+            }
         }
 
         JPH::BodyInterface& Bodies() { return system.GetBodyInterfaceNoLock(); }
@@ -108,8 +124,9 @@ namespace DXEngine
                     if (!desc.falls->lockTurn[axis]) free |= static_cast<JPH::EAllowedDOFs>(8 << axis);
                 }
             const bool falls = free != JPH::EAllowedDOFs::None;                  // (held every way it stands still)
+            const int layer = std::clamp(desc.layer.value_or(desc.falls ? PhysicsLayers::kThings : PhysicsLayers::kWorld), 0, layers.Count() - 1);
             JPH::BodyCreationSettings s(desc.shape->shape.GetPtr(), JPH::RVec3(ToJolt(desc.position)), ToJolt(desc.rotation),
-                                        falls ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static, falls ? kMoving : kStill);
+                                        falls ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static, falls ? Moving(layer) : Still(layer));
             if (falls)
             {
                 const Falls& f = *desc.falls;
@@ -195,12 +212,12 @@ namespace DXEngine
                 box = lock.GetBody().GetWorldSpaceBounds();
             }
             box.ExpandBy(JPH::Vec3::sReplicate(0.1f));
-            Bodies().ActivateBodiesInAABox(box, system.GetDefaultBroadPhaseLayerFilter(kMoving), system.GetDefaultLayerFilter(kMoving));
+            Bodies().ActivateBodiesInAABox(box, JPH::BroadPhaseLayerFilter(), JPH::ObjectLayerFilter());
         }
 
         // On ground it can walk on. A rounded foot half way over the edge of a step touches it from the side, which looks like a slope too
         // steep: for one that 'stood' until now it is footing all the same when the top of that edge is walkable.
-        bool Standing(const JPH::CharacterVirtual& c, const CharacterShape& shape, bool stood) const
+        bool Standing(const JPH::CharacterVirtual& c, const Walker& walker, bool stood) const
         {
             using State = JPH::CharacterVirtual::EGroundState;
             if (c.GetGroundState() == State::OnGround) return true;
@@ -209,17 +226,17 @@ namespace DXEngine
             const float up = out.GetY();
             out.SetY(0.0f);
             const float across = out.Length();
-            if (across < 1e-3f || up > shape.stepHeight) return false;
+            if (across < 1e-3f || up > walker.shape.stepHeight) return false;
             const JPH::RVec3 above = c.GetGroundPosition() + out / across * kPastEdge + JPH::Vec3(0, kPastEdge, 0);
             const JPH::RRayCast down(above, JPH::Vec3(0, -2.0f * kPastEdge, 0));
             JPH::RayCastResult hit;
-            if (!system.GetNarrowPhaseQueryNoLock().CastRay(down, hit)) return false;
+            if (!system.GetNarrowPhaseQueryNoLock().CastRay(down, hit, {}, OnLayers(walker.meets))) return false;
             const JPH::BodyLockRead lock(system.GetBodyLockInterfaceNoLock(), hit.mBodyID);
             return lock.Succeeded() && !c.IsSlopeTooSteep(lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, down.GetPointOnRay(hit.mFraction)));
         }
 
         // How far a character at 'feet' could be lifted, at most 'height'.
-        float RoomAbove(const JPH::CharacterVirtual& c, JPH::RVec3Arg feet, float height) const
+        float RoomAbove(const JPH::CharacterVirtual& c, const Walker& walker, JPH::RVec3Arg feet, float height) const
         {
             // (a little smaller than it is: the wall it leans on is not in the way)
             constexpr float kSlimmer = 0.96f;
@@ -227,10 +244,11 @@ namespace DXEngine
             const JPH::RMat44 at = JPH::RMat44::sRotationTranslation(c.GetRotation(), feet).PreTranslated(c.GetShape()->GetCenterOfMass());
             const JPH::RShapeCast lift(c.GetShape(), JPH::Vec3::sReplicate(kSlimmer), at, up);
             JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
-            system.GetNarrowPhaseQueryNoLock().CastShape(lift, {}, feet, hit, system.GetDefaultBroadPhaseLayerFilter(kMoving), system.GetDefaultLayerFilter(kMoving));
+            system.GetNarrowPhaseQueryNoLock().CastShape(lift, {}, feet, hit, {}, OnLayers(walker.meets));
             return hit.HadHit() ? hit.mHit.mFraction * height : height;
         }
 
+        const PhysicsLayers                    layers;                 // (before the tables, which are filled from it)
         JPH::BroadPhaseLayerInterfaceTable     phases;
         JPH::ObjectLayerPairFilterTable        pairs;
         JPH::ObjectVsBroadPhaseLayerFilterTable versusPhase;
@@ -246,7 +264,7 @@ namespace DXEngine
         uint32_t                               nextWalker = 0;
     };
 
-    PhysicsWorld::PhysicsWorld() { StartJolt(); m = std::make_unique<Impl>(); }
+    PhysicsWorld::PhysicsWorld(const PhysicsLayers& layers) { StartJolt(); m = std::make_unique<Impl>(layers); }
 
     PhysicsWorld::~PhysicsWorld()
     {
@@ -306,7 +324,7 @@ namespace DXEngine
         JPH::BodyInterface& bodies = m->Bodies();
         if (bodies.GetMotionType(id) == JPH::EMotionType::Static)
         {
-            bodies.SetObjectLayer(id, kMoving);
+            bodies.SetObjectLayer(id, static_cast<JPH::ObjectLayer>(bodies.GetObjectLayer(id) | 1));      // (of the same layer, but moving)
             bodies.SetMotionType(id, JPH::EMotionType::Kinematic, JPH::EActivation::DontActivate);
         }
         if (bodies.GetMotionType(id) != JPH::EMotionType::Kinematic) return;            // (what falls goes its own way: PlaceBody)
@@ -453,14 +471,14 @@ namespace DXEngine
             bool found = false;
         } deep;
         const JPH::IgnoreSingleBodyFilter others(id);
-        const JPH::SpecifiedObjectLayerFilter onlyStill(kStill);
+        const OnlyStill onlyStill;
         const JPH::ObjectLayerFilter any;
         m->system.GetNarrowPhaseQueryNoLock().CollideShape(lock.GetBody().GetShape(), JPH::Vec3::sOne(), lock.GetBody().GetCenterOfMassTransform(), JPH::CollideShapeSettings(),
                                                            lock.GetBody().GetCenterOfMassPosition(), deep, {}, still ? static_cast<const JPH::ObjectLayerFilter&>(onlyStill) : any, others);
         return deep.found;
     }
 
-    bool PhysicsWorld::Raycast(const XMFLOAT3& origin, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, Body except) const
+    bool PhysicsWorld::Raycast(const XMFLOAT3& origin, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what, Body except) const
     {
         const JPH::Vec3 along = ToJolt(direction).NormalizedOr(JPH::Vec3::sZero());
         if (along.IsNearZero() || !(maxDistance > 0.0f)) return false;
@@ -468,7 +486,7 @@ namespace DXEngine
         JPH::RayCastSettings settings;
         settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
         JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> nearest;
-        m->system.GetNarrowPhaseQueryNoLock().CastRay(ray, settings, nearest, {}, {}, JPH::IgnoreSingleBodyFilter(JPH::BodyID(except)));
+        m->system.GetNarrowPhaseQueryNoLock().CastRay(ray, settings, nearest, {}, OnLayers(what), JPH::IgnoreSingleBodyFilter(JPH::BodyID(except)));
         if (!nearest.HadHit()) return false;
         const JPH::RVec3 at = ray.GetPointOnRay(nearest.mHit.mFraction);
         const JPH::BodyLockRead lock(m->system.GetBodyLockInterfaceNoLock(), nearest.mHit.mBodyID);
@@ -484,11 +502,11 @@ namespace DXEngine
         return true;
     }
 
-    bool PhysicsWorld::SweepSphere(const XMFLOAT3& origin, float radius, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit) const
+    bool PhysicsWorld::SweepSphere(const XMFLOAT3& origin, float radius, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, LayerMask what) const
     {
         const JPH::Vec3 along = ToJolt(direction).NormalizedOr(JPH::Vec3::sZero());
         if (along.IsNearZero() || !(maxDistance > 0.0f)) return false;
-        if (!(radius > 1e-4f)) return Raycast(origin, direction, maxDistance, hit);
+        if (!(radius > 1e-4f)) return Raycast(origin, direction, maxDistance, hit, what);
         const JPH::SphereShape sphere(radius);
         sphere.SetEmbedded();
         const JPH::RVec3 from(ToJolt(origin));
@@ -496,7 +514,7 @@ namespace DXEngine
         JPH::ShapeCastSettings settings;
         settings.mBackFaceModeTriangles = settings.mBackFaceModeConvex = JPH::EBackFaceMode::CollideWithBackFaces;
         JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> nearest;
-        m->system.GetNarrowPhaseQueryNoLock().CastShape(cast, settings, from, nearest);
+        m->system.GetNarrowPhaseQueryNoLock().CastShape(cast, settings, from, nearest, {}, OnLayers(what));
         if (!nearest.HadHit()) return false;
         hit.distance = nearest.mHit.mFraction * maxDistance;
         hit.point = FromJolt(JPH::Vec3(from + nearest.mHit.mContactPointOn2));
@@ -505,7 +523,7 @@ namespace DXEngine
         return true;
     }
 
-    PhysicsWorld::Character PhysicsWorld::AddCharacter(const CharacterShape& shape, const XMFLOAT3& feet)
+    PhysicsWorld::Character PhysicsWorld::AddCharacter(const CharacterShape& shape, const XMFLOAT3& feet, int layer)
     {
         CharacterShape s = shape;
         s.radius = std::clamp(s.radius, 0.05f, 10.0f);
@@ -526,6 +544,7 @@ namespace DXEngine
 
         Impl::Walker walker;
         walker.shape = s;
+        walker.meets = m->layers.MetBy(std::clamp(layer, 0, m->layers.Count() - 1));
         walker.floor = feet.y;
         walker.body = new JPH::CharacterVirtual(settings, JPH::RVec3(ToJolt(feet)), JPH::Quat::sIdentity(), 0, &m->system);
         walker.footing = std::make_unique<Impl::Footing>();
@@ -591,8 +610,8 @@ namespace DXEngine
 
         // ---- move
         const JPH::RVec3 before = c.GetPosition();
-        const JPH::DefaultBroadPhaseLayerFilter phases = m->system.GetDefaultBroadPhaseLayerFilter(kMoving);
-        const JPH::DefaultObjectLayerFilter layers = m->system.GetDefaultLayerFilter(kMoving);
+        const JPH::BroadPhaseLayerFilter phases;
+        const OnLayers layers(w.meets);
         const JPH::BodyFilter anyBody;
         const JPH::ShapeFilter anyShape;
         JPH::CharacterVirtual::ExtendedUpdateSettings how;
@@ -600,7 +619,7 @@ namespace DXEngine
         how.mWalkStairsStepUp = JPH::Vec3::sZero();                      // (the same)
         c.ExtendedUpdate(seconds, JPH::Vec3(0, -std::max(move.gravity, 0.0f), 0), how, phases, layers, anyBody, anyShape, m->temp);
 
-        const auto standing = [&] { return m->Standing(c, w.shape, stood && !jumps); };
+        const auto standing = [&] { return m->Standing(c, w, stood && !jumps); };
         if (stood && !jumps && !standing())
             c.StickToFloor(JPH::Vec3(0, -kStickDown, 0), phases, layers, anyBody, anyShape, m->temp);
 
@@ -617,7 +636,7 @@ namespace DXEngine
             {
                 JPH::StateRecorderImpl there;
                 c.SaveState(there);
-                const float room = m->RoomAbove(c, before, w.shape.stepHeight);
+                const float room = m->RoomAbove(c, w, before, w.shape.stepHeight);
                 bool over = false;
                 if (room > 1e-3f)
                 {
@@ -660,7 +679,7 @@ namespace DXEngine
             const JPH::RVec3 at = c.GetPosition();
             PhysicsHit hit;
             if (at.GetY() <= w.floor && !(jumps && rose > 0.0f)
-                && !Raycast(FromJolt(JPH::Vec3(at) + JPH::Vec3(0, w.shape.height * 0.5f, 0)), { 0, -1, 0 }, kFar, hit))
+                && !Raycast(FromJolt(JPH::Vec3(at) + JPH::Vec3(0, w.shape.height * 0.5f, 0)), { 0, -1, 0 }, kFar, hit, w.meets))
             {
                 c.SetPosition(JPH::RVec3(at.GetX(), w.floor, at.GetZ()));
                 w.verticalSpeed = 0.0f;

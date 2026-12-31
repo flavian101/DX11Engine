@@ -9,7 +9,9 @@
 #include "physics/PhysicsWorld.h"
 #include "scene/scatter/ScatterComponent.h"
 #include "scene/Scene.h"
+#include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace DXEngine
@@ -23,8 +25,10 @@ namespace DXEngine
         static constexpr float  kComes = 40.0f, kGoes = 56.0f;       // metres from the nearest of 'around' to a tile
         static constexpr size_t kMostAtOnce = 1000;                  // things made solid in one frame, after the first (a tile is not split)
 
+        // The number of the layer an item of a Scatter names (ScatterItem::layer).
+        using LayerOf = std::function<int(const std::string& id, entt::entity scatter)>;
         // 'around': where the characters are. Once a frame, transforms current. True when bodies came or went.
-        bool Update(Scene& scene, PhysicsWorld& world, const std::vector<DirectX::XMFLOAT3>& around);
+        bool Update(Scene& scene, PhysicsWorld& world, const std::vector<DirectX::XMFLOAT3>& around, const LayerOf& layerOf = {});
         // Forgets everything; its world is gone.
         void Reset() { *this = ScatterPhysics(); }
 
@@ -49,6 +53,7 @@ namespace DXEngine
             uint32_t item = 0;
             ScatterItem::Solid solid = ScatterItem::Solid::No;
             float width = 0.0f, height = 0.0f;
+            int layer = PhysicsLayers::kWorld;
             std::vector<const void*> models;
             DirectX::XMFLOAT4X4 rigid;
             bool SameThings(const Source& o) const;                  // but for where they are

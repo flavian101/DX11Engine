@@ -32,7 +32,8 @@ namespace DXEngine
             case FieldKind::Vector:
             case FieldKind::Colour: return SceneJson::Floats(static_cast<const float*>(at), f.count);
             case FieldKind::Text:
-            case FieldKind::File:   return As<std::string>(at);
+            case FieldKind::File:
+            case FieldKind::Layer:  return As<std::string>(at);
             case FieldKind::Entity: return As<Uuid>(at).ToString();
             case FieldKind::Choice:
                 for (const FieldChoice& c : f.choices) if (c.value == static_cast<int>(f.Get(component))) return c.key;
@@ -87,6 +88,7 @@ namespace DXEngine
             }
             case FieldKind::Text:
             case FieldKind::File:
+            case FieldKind::Layer:
                 if (from.IsString()) As<std::string>(at) = from.AsString();
                 else wrong("is not a text, left out");
                 break;
@@ -146,7 +148,8 @@ namespace DXEngine
             for (int i = 0; i < count; ++i) if (static_cast<const float*>(In(a))[i] != static_cast<const float*>(In(b))[i]) return false;
             return true;
         case FieldKind::Text:
-        case FieldKind::File:   return As<std::string>(In(a)) == As<std::string>(In(b));
+        case FieldKind::File:
+        case FieldKind::Layer:  return As<std::string>(In(a)) == As<std::string>(In(b));
         case FieldKind::Entity: return As<Uuid>(In(a)) == As<Uuid>(In(b));
         case FieldKind::Own:    return false;
         default:                return Get(a) == Get(b);
@@ -162,7 +165,8 @@ namespace DXEngine
         case FieldKind::Vector:
         case FieldKind::Colour: std::memcpy(In(to), In(from), count * sizeof(float)); break;
         case FieldKind::Text:
-        case FieldKind::File:   As<std::string>(In(to)) = As<std::string>(In(from)); break;
+        case FieldKind::File:
+        case FieldKind::Layer:  As<std::string>(In(to)) = As<std::string>(In(from)); break;
         case FieldKind::Entity: As<Uuid>(In(to)) = As<Uuid>(In(from)); break;
         case FieldKind::Whole:
         case FieldKind::Choice: std::memcpy(In(to), In(from), bytes); break;

@@ -275,6 +275,26 @@ minute. Dropping 60 stones on a hill takes about 0.15 s. The play case of `edit_
 3000 of them solid at a time, 500 boxes of 2 m in heaps, somebody walking): 38 ms to begin, 5.8 ms a frame in the first 5 seconds (12 at most),
 1.6 ms once they lie still.
 
+## Layers: who meets whom
+
+`physics/PhysicsLayers`: everything solid is on one layer, and one table says of any two whether what is on them collides. Up to 16 layers. Four are always there:
+
+| Layer | Who is on it without a choice | Does not meet at first |
+|---|---|---|
+| World | Colliders, the ground, scattered things | |
+| Things | Rigid bodies | |
+| Characters | Character controllers | Characters, Camera |
+| Camera | nobody: a spring arm asks as this one what stops it | Characters |
+
+- **A scene names a layer by its id** (`"layer": "barrier"` on a Collider, a character or a Scatter's item), which never changes; the name people read may. A layer the
+  project does not have stays in the file, counts as the usual one, and is said once in the Console.
+- **A Rigid body is on the layer of its first Collider**, as its friction is that one's. The ground is always World.
+- **One table, not a list on every object**: there is one place to look when something passes through a wall.
+- **Rays and sweeps say what stops them** (`LayerMask`): some layers by their ids, or whatever a layer meets. Without a word everything does.
+- **What a character does not meet is not there for it at all**: no wall, no ceiling over a step, no footing, no floor far below.
+- **To Jolt each layer is two**, for what never moved and what does, so two things that stand are never looked at.
+- **The table of a running game does not change** (`ScenePhysics::Use` counts from the next start).
+
 ## Building Jolt
 
 It becomes a git submodule fixed at `v5.7.0`, built in `cmake/ThirdParty.cmake` like the others. Its defaults do not fit ours, so these are set:
@@ -311,7 +331,7 @@ Build Game puts Jolt's license text beside the game.
 
 `physics_world_tests` (no window or graphics card): falling, resting, rays, shapes at odd sizes, terrain against our own heights, holes exactly one
 square wide. `trigger_tests`: entering and leaving, quick characters, and a door that opens, waits and shuts.
-`falling_tests`: any frame rate, stacks, rolling, lifts, pushing. `rigid_body_tests`: the same in a scene. `drop_to_rest_tests`. `character_physics_tests`: walls, slopes, steps of 0.3 and 0.6 m, ceilings, lifts. `scene_serializer_tests` and `linked_copies_tests`
+`physics_layers_tests`: the table, its file, and every pair of kinds of things with the tick and without. `falling_tests`: any frame rate, stacks, rolling, lifts, pushing. `rigid_body_tests`: the same in a scene. `drop_to_rest_tests`. `character_physics_tests`: walls, slopes, steps of 0.3 and 0.6 m, ceilings, lifts. `scene_serializer_tests` and `linked_copies_tests`
 for the new components. `editor_ui_tests` for the Inspector and the menus. `sample_project_tests`: the forest's trees are solid.
 
 ## Left out on purpose

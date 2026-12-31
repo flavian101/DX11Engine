@@ -599,6 +599,7 @@ namespace DXEngine
         float stepHeight = 0.4f;           // metres: a step no higher is walked up
         float maxSlope = 50.0f;            // degrees: steeper ground is slid down
         float strength = 500.0f;           // newtons: how hard it pushes what falls (a Rigid body) out of its way
+        std::string layer;                 // what stops it (the id of one of the project's: physics/PhysicsLayers.h). "": Characters
         // how it turns and gets going
         CharacterFacing facing = CharacterFacing::Camera;
         float turnSpeed = 540.0f;          // degrees a second (Movement, Steered); 0 = at once
