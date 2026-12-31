@@ -428,18 +428,22 @@ namespace DXEngine
 
         auto& svc = *ctx.services;
         const VertexLayout& layout = resource->GetVertexData()->GetLayout();
+        // (null: it is being made and nothing can stand in for it, or not even the fallback compiles. Every pass leaves the draw out then)
+        const uint32_t features = PassFeatures(material, ctx.targets.ambient != nullptr, solidPart, m_Ripples, m_Waves, m_Impostor, m_GivesWay);
+        return svc.shaders->GetShaderForMaterial(layout, &material, features);
+    }
+
+    uint32_t MeshDrawer::PassFeatures(const Material& material, bool ambient, bool solidPart, bool ripples, bool waves, bool impostor, bool givesWay)
+    {
         // The opaque pass has a second picture bound while ambient occlusion is on (ForwardPass); no other pass has one. Decided from the
         // material's queue, so that the passes that only want its vertex shader (pre-pass, highlight) get the very same variant.
-        uint32_t passFeatures = solidPart ? ShaderFeature::SolidPart : 0u;
-        if (ctx.targets.ambient && material.GetRenderQueue() == RenderQueue::Opaque) passFeatures |= ShaderFeature::AmbientTarget;
-        if (m_Ripples) passFeatures |= ShaderFeature::WaterRipples;
-        if (m_Waves) passFeatures |= ShaderFeature::WaterWaves;
-        if (m_Impostor) passFeatures |= ShaderFeature::Impostor;
-        if (m_GivesWay) passFeatures |= ShaderFeature::GivesWay;
-        std::shared_ptr<ShaderProgram> program = svc.shaders->GetShaderForMaterial(layout, &material, passFeatures);
-        if (!program || !program->IsValid())
-            program = svc.shaders->GetFallbackShader(material.GetShadingModel());
-        return program;
+        uint32_t features = solidPart ? ShaderFeature::SolidPart : 0u;
+        if (ambient && material.GetRenderQueue() == RenderQueue::Opaque) features |= ShaderFeature::AmbientTarget;
+        if (ripples) features |= ShaderFeature::WaterRipples;
+        if (waves) features |= ShaderFeature::WaterWaves;
+        if (impostor) features |= ShaderFeature::Impostor;
+        if (givesWay) features |= ShaderFeature::GivesWay;
+        return features;
     }
 
     void MeshDrawer::DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material, uint32_t submeshIndex, uint32_t lod,

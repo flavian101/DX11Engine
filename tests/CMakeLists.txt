@@ -246,6 +246,7 @@ dx_add_test(renderer/exposure_tests GPU)                # automatic exposure: th
 dx_add_test(renderer/transparency_tests GPU)            # leaves before leaves, in any order; soft edges and glass still see-through; the debug layer has nothing to say
 dx_add_test(renderer/glass_tests GPU)                   # glass and water: what shows through, bent, blurred, coloured; the order; the depth afterwards
 dx_add_test(renderer/water_ripples_render_tests GPU)    # rings in the picture where they are in the world; the same picture bit for bit without them; --look, --cost
+dx_add_test(renderer/shaders_ahead_render_tests GPU)    # every shader of a scene is there before it is shown; what comes later stands in for a moment
 dx_add_test(renderer/view_culling_render_tests GPU)     # with and without culling the same picture, perspective and orthographic
 dx_add_test(renderer/light_grid_render_tests GPU)       # lamps near and far light the same with the grid of cells as when every pixel asks every lamp
 dx_add_test(renderer/water_bodies_render_tests GPU)     # rivers, falls and lakes in a landscape: --look, --film, --cost

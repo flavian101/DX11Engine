@@ -2,6 +2,8 @@
 #include "ShaderBytecodeCache.h"
 #include <d3dcompiler.h>          // D3D_COMPILER_VERSION
 #include <atomic>
+#include <condition_variable>
+#include <set>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -20,6 +22,10 @@ namespace DXEngine::RHI
             std::mutex g_Mutex;
             std::string g_Directory;
             std::atomic<uint32_t> g_Read{ 0 }, g_Compiled{ 0 };
+
+            std::mutex g_CompilingMutex;
+            std::condition_variable g_OneIsDone;
+            std::set<std::string> g_Compiling;
 
             void Mix(uint64_t& hash, const void* data, size_t size)
             {
@@ -115,6 +121,25 @@ namespace DXEngine::RHI
         {
             std::error_code ec;
             if (!file.empty()) fs::remove(fs::path(file), ec);
+        }
+
+        Compiling::Compiling(const std::string& file) : m_File(file)
+        {
+            if (m_File.empty()) return;
+            std::unique_lock<std::mutex> lock(g_CompilingMutex);
+            m_Waited = g_Compiling.contains(m_File);
+            g_OneIsDone.wait(lock, [&] { return !g_Compiling.contains(m_File); });
+            g_Compiling.insert(m_File);
+        }
+
+        Compiling::~Compiling()
+        {
+            if (m_File.empty()) return;
+            {
+                std::lock_guard<std::mutex> lock(g_CompilingMutex);
+                g_Compiling.erase(m_File);
+            }
+            g_OneIsDone.notify_all();
         }
 
         Stats GetStats() { return { g_Read.load(), g_Compiled.load() }; }

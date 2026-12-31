@@ -2,6 +2,7 @@
 #include "ImpostorSystem.h"
 #include "../Cache/ResourceCache.h"
 #include "../ShaderCache.h"
+#include "../Passes/MeshDrawer.h"
 #include "../Systems/SceneExtraction.h"
 #include "RHI/GraphicsDevice.h"
 #include "core/Log.h"
@@ -296,6 +297,24 @@ namespace DXEngine
         return sum;
     }
 
+    bool ImpostorSystem::ShadersReady(const Thing& t, bool ambient) const
+    {
+        ShaderCache& shaders = *m_Services->shaders;
+        const uint64_t before = shaders.Unanswered();
+        shaders.Ahead([&]
+        {
+            for (const ImpostorPart& part : t.parts)
+            {
+                const VertexLayout& layout = part.mesh->GetResource()->GetVertexData()->GetLayout();
+                shaders.GetShaderForMaterial(layout, part.material.get(), ShaderFeature::ImpostorBake);
+                shaders.GetShaderForMaterial(layout, part.material.get(), MeshDrawer::PassFeatures(*part.material, ambient, false, false, false, false, true));
+            }
+            shaders.GetShaderForMaterial(t.card->GetResource()->GetVertexData()->GetLayout(), t.material.get(), MeshDrawer::PassFeatures(*t.material, ambient, false, false, false, true, false));
+            for (const char* pack : { "ImpostorPack.ps.hlsl", "ImpostorPackSurface.ps.hlsl" }) shaders.GetPostProcessShader(pack);
+        }, true);
+        return shaders.Unanswered() == before;
+    }
+
     bool ImpostorSystem::TakeView(FrameContext& ctx, Thing& t, uint32_t view)
     {
         RHI::ICommandBuffer& cmd = *ctx.cmd;
@@ -415,6 +434,7 @@ namespace DXEngine
             if (!t.draw.colour && kept >= kMostThings) continue;
             any = true;
             if (m_Frame - t.changedAt < kSettleFrames) continue;
+            if (!ShadersReady(t, ctx.targets.ambient != nullptr)) continue;      // (taken once: not without one of its parts. It is a mesh until then)
             const uint64_t each = std::max<uint64_t>(TrianglesOf(t), 1);
             while (views < kViewsPerFrame && t.views < kViews && (views == 0 || triangles + each <= kTrianglesPerFrame))
             {

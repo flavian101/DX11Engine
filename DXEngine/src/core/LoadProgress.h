@@ -49,6 +49,7 @@ namespace DXEngine
         // (Of the main thread, like the frames.)
         void HoldUntilDrawn(const std::string& what);
         void FrameDone();
+        bool Holding();                                   // is the bar kept up for a frame that is not drawn yet? Then that one may take its time
 
         // The calling thread's loads are to stop once 'flag' is true (null: they never are). It must outlive them.
         void StopWhen(const std::atomic<bool>* flag);

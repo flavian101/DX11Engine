@@ -212,7 +212,7 @@ assets.
   * *HLSL:* `GenerateMaterialGraph` writes one function that stands before the shader's own text; `EvaluateSurface` calls it last (`HAS_MATERIAL_GRAPH`). A material without a
     graph gets the shader it always had. **All numbers and colours are in the material's constant buffer, so changing one never compiles;** only wiring does.
   * *Shadows:* a cut-out whose graph drives Opacity casts the shadow of its holes, with a caster that runs only that part of the graph. Vertex colour counts as white there.
-  * *Compiling:* a game makes the shaders while it loads. The editor makes them on a worker (`ShaderCacheConfig::compileGraphsAside`) and draws the last version that worked
+  * *Compiling:* as every other shader (section 2, "No draw waits for a shader"): workers make it, and the last version that worked is drawn
     until then, or the material without its graph. A compiler's message finds its node by the line (`#line <node> "graph"`).
   * *Not yet:* moving vertices, nodes with HLSL of one's own, groups and comments, a small picture on each node, terrain, water and sky.
 * **The names the engine writes** (`AssetNames`, `EngineAssetBridge`): generated meshes carry all their parameters
@@ -295,6 +295,16 @@ names: `struct MoverComponent { using Runtime = MoverRuntime; ... }`. It is a co
 * Left in the components on purpose: a transform's world matrix, the height field, paint and foliage of a terrain (the document's own data), an Animator's clip time and whether it plays
   (both are saved), the bed of a river, and the shared meshes and materials.
 * Tests: `runtime_tests`.
+
+**No draw waits for a shader** (`renderer/ShaderCache.h`, `ShaderMaking.h`, `ShadersAhead.h`). A shader takes up to seconds to compile the first time, and milliseconds from
+the disk after that. A program that shows its frames as they come calls `Renderer::NeverWaitForShaders` (`Application` does); without it (tests, tools) whoever asks waits, and every picture is whole.
+* *Ahead:* while the loading bar holds the window, the first picture asks for every shader its scene can need, wherever the camera looks and also for what is hidden, and waits for all
+  of them side by side. What to ask for is decided by the code the draws go by: `SceneExtraction::EachLook`, `MeshDrawer::PassFeatures`, `RenderPass::Programs`. **A new way of drawing something
+  belongs there too**, or it comes late (`shaders_ahead_render_tests` turns round in a place with one of everything).
+* *What can wait:* the shaders of reflection probes and of the pictures of far things are made after that, behind the urgent ones. A probe or a picture is only taken once nothing is missing in it.
+* *Later* (an edit, a thing a game makes): workers of a low priority make it. Until it is ready the most alike one stands in (the same model and mesh with fewer textures), or the thing is left out.
+  Nothing changes within a frame: `ShaderCache::Update` puts in place what is done. A door to another scene opens when its shaders are there. The Renderer panel says how many are being made.
+* *Left:* the graphics driver translates a shader once more at its first draw, which D3D11 has no way to do ahead.
 
 **Where things are is asked of the index, not of every object** (`scene/SceneIndex.h`). Who wants what is in view, reaches into a shadow or is under the cursor calls
 `SceneIndex::UpToDate(scene)` and `Find(volume or ray)`; the picture, its shadows and the clicks do. It is a tree of world boxes round everything with a MeshRenderer.
@@ -417,6 +427,7 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 | C7 | The scene target was 8-bit and every pixel shader tone mapped and encoded its own output: no HDR, no exposure, blending and any later bloom or IBL worked on tone-mapped values. | Fixed in code (P4b step 1; GPU check pending): every `RenderView` has an RGBA16F scene target, shaders write linear HDR, `TonemapPass` does exposure (EV) + curve + display encoding in one place. Still open: HDR *images* are decoded to 8 bits (step 3) |
 | C8 | `Renderer` was a global static: no second view (material preview, second viewport), no headless instance. | Fixed. `Renderer` is an instance owned by `Application`; `RenderView` (target, size, clear colour, stats) + `Renderer::Render(view, scene, camera)` draw any scene through any number of views; `BeginScene/Submit/EndScene` remain as the main view's sequence. The editor's "View 2" panel is the first user. `Renderer::Get()` / `PrimaryDevice()` remain for code that cannot be handed a renderer (loaders) |
 | C9 | The picture, its shadows and every ray of a click walked over every mesh of the scene, and a caster was made and sorted for each, whether it reached a shadow or not. | Fixed (`SceneIndex`, section 2). `extraction_benchmark` with 50 000 objects, 9000 of them in view: view 10.7 -> 5.4 ms, shadows 21.8 -> 1.8 ms, a click 4.2 -> 0.75 ms; what is left of the view is the 9000 objects themselves |
+| C10 | A shader was compiled by the draw that needed it first: the game stood still for up to 4.5 s whenever something new came into view, unless all of it had been seen before. | Fixed (`ShaderCache::Update`, `ShadersAhead`, section 2). The Hollow, once round with no shader kept: the longest frames 4526, 4479, 4052 ms ... -> 190, 87, 64 ms, and no draw without its shader. The very first start is about as long as before (60 s with the loading bar, it was 58 s and then 37 s of hitches) |
 
 ### D. Architecture
 | ID | Problem | Status |
@@ -1571,8 +1582,8 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     models with the files they name inside them (`.bin`, `.mtl`, textures, found by scanning the model file). A file inside the project
     keeps its path; one outside goes to `external/<folder>-<hash>/`; the scenes are rewritten to the new relative names. A missing file
     keeps its name and is a warning. The cooked textures of the images copied come along in `.cache/textures`, and so do the compiled shaders that were used since any shader was changed last
-    (`.cache/shaders`): look at each scene in the editor once before building, or the game compiles what is missing while it runs
-    (a big scene stood still for about 40 s at its first start without them). For this a compiled shader's name does not depend on the folder its source is in.
+    (`.cache/shaders`): open each scene in the editor once before building (that makes all of its shaders), or the game makes them behind its loading bar
+    (about a minute for a big scene). For this a compiled shader's name does not depend on the folder its source is in.
     Everything is looked up first, so a build that cannot work (a broken scene, no program, too little room on the disk) leaves the folder as it was. Building again writes only what is different; `.build.json` in the folder says what the
     builds wrote there, so what the game does not need any more is removed, but never a file that somebody else put there or changed. The icon is put into the copied program
     (`ProgramIcon`: an `.ico`, or any picture, made into the sizes Windows wants).

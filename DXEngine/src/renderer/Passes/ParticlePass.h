@@ -30,6 +30,7 @@ namespace DXEngine
         void Execute(FrameContext& ctx) override;
         void Shutdown() override;
         std::string GetName() const override { return "ParticlePass"; }
+        void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
 
         // Files were renamed or deleted: a path may be another picture now, so each is read again when it is next drawn.
         void ForgetSprites() { m_Sprites.clear(); }

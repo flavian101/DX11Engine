@@ -326,9 +326,6 @@ namespace DXEngine
         if (!m_ShaderWatchStarted)
         {
             m_ShaderWatchStarted = true;
-            ShaderCacheConfig config = shaders->GetConfig();
-            config.compileGraphsAside = true;                          // a graph is wired while it is seen: nobody waits for its shader
-            shaders->SetConfig(config);
             shaders->EnableHotReload(true);                            // a saved shader (or a file it #includes) is rebuilt within half a second
             // Called when a shader fails to compile (possibly in the middle of drawing): the status bar says so (the cache has already put the
             // error in the Log, so the Console lists it). The old program

@@ -25,6 +25,7 @@ namespace DXEngine
         void Execute(FrameContext& ctx) override;
         void Shutdown() override;
         std::string GetName() const override { return "ScreenPass"; }
+        void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
 
         // Files were changed, renamed or deleted: read again.
         void ForgetPictures() { m_Pictures.clear(); m_Letters.clear(); }

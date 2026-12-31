@@ -7,6 +7,11 @@
 
 namespace DXEngine
 {
+    void FxaaPass::Programs(const FrameContext& ctx, std::vector<const char*>& programs) const
+    {
+        if (ctx.targets.toneMapped) programs.push_back("Fxaa.ps.hlsl");
+    }
+
     void FxaaPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;

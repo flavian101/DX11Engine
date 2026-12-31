@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace DXEngine
 {
@@ -31,6 +32,9 @@ namespace DXEngine
         virtual void Finalize(FrameContext& ctx)   {}
         virtual void Shutdown()                    {}
         virtual void OnResize(uint32_t width, uint32_t height) {}
+
+        // Adds the post-process programs (ShaderCache::GetPostProcessShader) it will draw this view's pictures with: they are made before the first one.
+        virtual void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const {}
 
         virtual std::string GetName() const = 0;
 

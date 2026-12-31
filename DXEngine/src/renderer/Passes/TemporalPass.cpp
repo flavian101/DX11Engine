@@ -44,6 +44,12 @@ namespace DXEngine
         return m_Constants != nullptr;
     }
 
+    void TemporalPass::Programs(const FrameContext& ctx, std::vector<const char*>& programs) const
+    {
+        // (both: which one it is goes by how large the scene is drawn, and that changes while it runs)
+        if (ctx.temporal) programs.insert(programs.end(), { "Temporal.ps.hlsl", "TemporalUpscale.ps.hlsl" });
+    }
+
     void TemporalPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;

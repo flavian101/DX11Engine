@@ -68,6 +68,7 @@ namespace DXEngine {
 		m_Renderer = std::make_unique<Renderer>();
 		if (!m_Renderer->Init(m_Window->GetHwnd(), m_Window->GetWidth(), m_Window->GetHeight()))
 			throw std::runtime_error("The renderer could not be initialised (see the debugger output). A DirectX 11 capable GPU is required.");
+		m_Renderer->NeverWaitForShaders();
 	}
 
 	void Application::ShowLoading()

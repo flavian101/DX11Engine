@@ -1,10 +1,12 @@
 #include "dxpch.h"
 #include "core/Log.h"
+#include "core/JobSystem.h"
 #include "core/LoadProgress.h"
 #include "assets/EngineRoot.h"
 #include "ShaderCache.h"
+#include <bit>
 #include <filesystem>
-#include <fstream>
+#include <thread>
 
 
 namespace DXEngine
@@ -14,6 +16,11 @@ namespace DXEngine
 		// a material that has no graph (any more) may still have pictures that were chosen for one: they make no variants
 		constexpr uint64_t kGraphPictures = 0xFFull << static_cast<uint32_t>(TextureSlot::GraphColor0);
 		static_assert(static_cast<uint32_t>(TextureSlot::GraphData3) - static_cast<uint32_t>(TextureSlot::GraphColor0) == 7);
+
+		// What a variant may differ in from the one it stands in for while that is being made (Nearest): how its surface looks, never what is
+		// bound to it or where its points are. The first ones either way; the second ones it may lack, but not have.
+		constexpr uint32_t kEitherWay = ShaderFeature::Blended | ShaderFeature::Fades | ShaderFeature::FadesWhole | ShaderFeature::FadesCutout | ShaderFeature::AmbientTarget;
+		constexpr uint32_t kMayLack = ShaderFeature::WaterRipples | ShaderFeature::GivesWay;
 	}
 
 	std::string ShaderCacheStats::ToString() const {
@@ -68,16 +75,7 @@ namespace DXEngine
 
 		LogInfo("ShaderCache: Initializing...");
 
-		// Load the base shader of every shading model (the file names come from the ShadingModels table)
-		for (const ShadingModelInfo& info : ShadingModels::All())
-			LoadBaseShader(info.name, info.vertexShader, info.pixelShader);
-
-		//precompile common variants
-		if (m_Config.precompileCommonVariants)
-		{
-			PrecompileCommonVariants();
-		}
-
+		m_Queue = std::make_shared<ShaderQueue>();
 		m_Initialized = true;
 		LogInfo("ShaderCache initialized successfully");
 		return true;
@@ -87,17 +85,18 @@ namespace DXEngine
 	{
 		if (!m_Initialized) return;
 
+		m_Queue->Clear();
+		m_Workers.reset();                                          // (what they are making uses the device: that is waited for)
+
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
 
-		m_BaseShaders.clear();
 		m_VariantCache.clear();
 		m_FallbackShaders.clear();
-		for (auto& program : m_ShadowCasterPrograms) program.reset();
+		m_Casters = {};
 		m_PostPrograms.clear();
-		for (auto& [key, entry] : m_Graphs) if (entry.job) entry.job->done.wait(false);      // (they use the device)
 		m_Graphs.clear();
 		m_GraphProblems.clear();
-		m_GraphJobs = 0;
+		m_Making = 0;
 		m_FileTimestamps.clear();
 
 		m_Initialized = false;
@@ -109,21 +108,207 @@ namespace DXEngine
 		if (!m_Initialized)
 			return;
 
-		m_CurrentFrame++;
+		{
+			std::lock_guard<std::mutex> lock(m_CacheMutex);
+			m_CurrentFrame++;
+			PlaceWhatIsDone();
+			ForgetGraphs();
+		}
 
 		// with hot reload on, look at the files' modification times now and then (not every frame: it is a system call per file)
 		const size_t every = std::max<size_t>(1, m_Config.hotReloadCheckFrames);
 		if (m_Config.enableHotReload && (m_CurrentFrame % every == 0)) {
 			CheckForFileChanges();
 		}
-		UpdateGraphs();
+	}
+
+	// ========== MADE ASIDE ==========
+	std::shared_ptr<ShaderMaking> ShaderCache::Order(ShaderRecipe recipe, bool again)
+	{
+		const auto job = std::make_shared<ShaderMaking>();
+		job->recipe = std::move(recipe);
+		job->again = again;
+		job->canWait = m_CanWait;
+		job->debug = m_Config.enableDebugInfo;
+		job->optimize = m_Config.enableOptimization;
+		if (Waits())
+		{
+			const LoadProgress::Scope loading("preparing the shaders");
+			++m_Stats.waitedFor;
+			job->Make(*m_Device);
+			return job;
+		}
+		// Of a low priority: the frames go on beside them. Two fewer than the machine has, for the same reason.
+		if (!m_Workers) m_Workers = std::make_unique<JobSystem>(std::max(3u, std::thread::hardware_concurrency()) - 2u, true);
+		++m_Making;
+		m_Queue->Add(job);
+		m_Workers->Submit([device = m_Device, queue = m_Queue] { if (const auto next = queue->Next()) next->Make(*device); });
+		return job;
+	}
+
+	void ShaderCache::Begin(Entry& entry, bool again)
+	{
+		if (again) ++m_Reload.left;
+		entry.stale = false;
+		entry.job = Order(entry.recipe, again);
+		if (Waits()) Place(entry);
+	}
+
+	std::shared_ptr<ShaderProgram> ShaderCache::ProgramOf(Entry& entry)
+	{
+		entry.lastUsedFrame = m_CurrentFrame;
+		if (entry.program || entry.failed) return entry.program;
+		if (entry.job && !m_CanWait) entry.job->canWait = false;
+		if (!entry.job) Begin(entry, false);
+		else if (Waits())
+		{
+			++m_Stats.waitedFor;
+			entry.job->Wait();
+			--m_Making;
+			Place(entry);
+		}
+		if (!entry.program && entry.job) ++m_Unanswered;
+		return entry.program;
+	}
+
+	void ShaderCache::TakeOver(ShaderMaking& job, std::vector<std::string>& dependencies)
+	{
+		dependencies.clear();
+		for (ShaderMaking::File& file : job.files) {
+			m_FileTimestamps.try_emplace(file.path, file.time);          // (looked at only when hot reload is on. 0, not there: creating it counts as a change)
+			dependencies.push_back(std::move(file.path));
+		}
+		for (const ShaderMaking::Said& said : job.said) RecordCompileResult(said.file, said.defines, said.ok, said.message);
+	}
+
+	void ShaderCache::Place(Entry& entry)
+	{
+		const std::shared_ptr<ShaderMaking> job = std::move(entry.job);
+		entry.job.reset();
+		TakeOver(*job, entry.dependencies);
+		const std::string what = job->recipe.pixelShader.empty() ? job->recipe.vertexShader : job->recipe.pixelShader;
+		if (job->program)
+		{
+			if (entry.program) m_Replaced = true;
+			else if (entry.kind == Kind::Variant) m_Stats.totalVariants++;
+			entry.program = job->program;
+			entry.failed = false;
+			entry.nearest.reset();
+			++m_Placed;
+			LogInfo("Made a program of " + what);
+		}
+		else
+		{
+			// One that was drawing goes on: a typo in the middle of an edit must not make the objects that use it disappear.
+			entry.failed = !entry.program;
+			if (!job->again && entry.kind == Kind::Variant) m_Stats.compilationFailures++;
+			if (job->said.empty()) LogError("Failed to create a shader program of " + what);
+		}
+		if (job->again) ReloadCounted(job->program != nullptr);
+		if (entry.stale) Begin(entry, true);
+	}
+
+	void ShaderCache::ForEachEntry(const std::function<void(Entry&)>& use)
+	{
+		for (auto& [key, entry] : m_VariantCache) use(entry);
+		for (Entry& entry : m_Casters) if (!entry.recipe.Empty()) use(entry);
+		for (auto& [name, entry] : m_PostPrograms) use(entry);
+	}
+
+	void ShaderCache::PlaceWhatIsDone()
+	{
+		if (m_Making == 0) return;
+		const auto place = [this](Entry& entry) { if (entry.job && entry.job->done) { --m_Making; Place(entry); } };
+		ForEachEntry(place);
+		for (auto& [model, entry] : m_FallbackShaders) place(entry);
+		for (auto& [key, entry] : m_Graphs) if (entry.job && entry.job->done) { --m_Making; FinishGraphJob(key, entry); }
+	}
+
+	size_t ShaderCache::Making() const
+	{
+		std::lock_guard<std::mutex> lock(m_CacheMutex);
+		return m_Making;
+	}
+
+	uint64_t ShaderCache::Unanswered() const
+	{
+		std::lock_guard<std::mutex> lock(m_CacheMutex);
+		return m_Unanswered;
+	}
+
+	bool ShaderCache::IsMaking(const std::string& pixelShaderFile) const
+	{
+		std::lock_guard<std::mutex> lock(m_CacheMutex);
+		const auto it = m_PostPrograms.find(pixelShaderFile);
+		return it != m_PostPrograms.end() && it->second.job && !it->second.program;
+	}
+
+	void ShaderCache::Ahead(const std::function<void()>& ask, bool canWait)
+	{
+		const bool ahead = std::exchange(m_Ahead, true), could = std::exchange(m_CanWait, canWait);
+		ask();
+		m_Ahead = ahead;
+		m_CanWait = could;
+	}
+
+	size_t ShaderCache::Awaited()
+	{
+		size_t count = 0;
+		const auto look = [&](const auto& entry) { count += entry.job && !entry.job->canWait; };
+		ForEachEntry(look);
+		for (const auto& [model, entry] : m_FallbackShaders) look(entry);
+		for (const auto& [key, entry] : m_Graphs) look(entry);
+		return count;
+	}
+
+	void ShaderCache::Finish()
+	{
+		size_t left = 0;
+		{
+			std::lock_guard<std::mutex> lock(m_CacheMutex);
+			left = Awaited();
+		}
+		size_t most = left;
+		if (left == 0) return;
+		const LoadProgress::Scope loading("preparing the shaders");
+		for (int i = 0; left > 0; ++i)
+		{
+			if (i % 10 == 0) LoadProgress::Report("preparing the shaders", most - left, most);       // (that also keeps the window answering)
+			std::this_thread::sleep_for(std::chrono::milliseconds(3));
+			std::lock_guard<std::mutex> lock(m_CacheMutex);
+			PlaceWhatIsDone();
+			left = Awaited();
+			most = std::max(most, left);
+		}
+	}
+
+	// While a variant is being made, the most alike of those that are ready: the same model on the same kind of mesh, with some of its textures. A thing
+	// that gets one more texture or starts to fade is drawn as it was before for these moments. Null: there is none.
+	std::shared_ptr<ShaderProgram> ShaderCache::Nearest(const ShaderVariantKey& key, Entry& entry)
+	{
+		if (entry.nearestOf == m_Placed) return entry.nearest;       // (asked for every draw)
+		entry.nearestOf = m_Placed;
+		entry.nearest.reset();
+		if (key.featureFlags & (ShaderFeature::Impostor | ShaderFeature::ImpostorBake)) return nullptr;
+		int best = INT_MIN;
+		for (const auto& [other, candidate] : m_VariantCache)
+		{
+			if (!candidate.program || other.model != key.model || other.layoutHash != key.layoutHash || (other.textureMask & ~key.textureMask) != 0) continue;
+			const uint32_t differs = other.featureFlags ^ key.featureFlags;
+			if ((differs & ~(kEitherWay | kMayLack)) != 0 || (other.featureFlags & differs & kMayLack) != 0) continue;
+			const int score = -8 * std::popcount(other.textureMask ^ key.textureMask) - std::popcount(differs);
+			if (score <= best) continue;
+			best = score;
+			entry.nearest = candidate.program;
+		}
+		return entry.nearest;
 	}
 
 	std::shared_ptr<ShaderProgram> ShaderCache::GetShaderForMaterial(const VertexLayout& layout, const Material* material, uint32_t passFeatures)
 	{
 		if (!m_Initialized) {
 			LogError("ShaderCache not initialized");
-			return GetFallbackShader(ShadingModel::Lit);
+			return nullptr;
 		}
 
 		if (!material) {
@@ -145,14 +330,9 @@ namespace DXEngine
 		if (material->DrawnGraph())                        // (one test for all the others)
 			if (auto program = GraphVariant(key, layout, *material)) return program;
 
-		// Try to get cached variant (the layout is only read when it has to be compiled)
-		auto shader = GetShaderVariant(key, layout);
-		if (!shader) {
-			LogWarning("Failed to get shader variant, using fallback");
-			return GetFallbackShader(material->GetShadingModel());
-		}
-
-		return shader;
+		bool broken = false;
+		auto program = Variant(key, layout, broken);
+		return broken ? GetFallbackShader(material->GetShadingModel()) : program;
 	}
 
 	size_t ShaderCache::ShadowCasterVariant(bool skinned, bool cutout, bool hasTexCoords, uint64_t textureMask)
@@ -193,37 +373,23 @@ namespace DXEngine
 	std::shared_ptr<ShaderProgram> ShaderCache::ShadowCasterProgram(size_t index)
 	{
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
-		if (m_ShadowCasterPrograms[index])
-			return m_ShadowCasterPrograms[index];
-
-		auto program = BuildShadowCaster(index, &m_ShadowCasterDependencies[index]);
-		if (!program)
-			return nullptr;
-
-		m_ShadowCasterPrograms[index] = program;   // (cleared with the rest in ClearCache / Shutdown)
-		return program;
+		Entry& entry = m_Casters[index];
+		if (entry.recipe.Empty()) entry.recipe = CasterRecipe(index);
+		return ProgramOf(entry);
 	}
 
-	std::shared_ptr<ShaderProgram> ShaderCache::BuildShadowCaster(size_t index, std::vector<std::string>* dependencies)
+	ShaderRecipe ShaderCache::CasterRecipe(size_t index) const
 	{
+		ShaderRecipe recipe;
+		recipe.depthOnly = true;
 		if (index == kTerrainPatchCaster || index == kTerrainPatchHoleCaster)
 		{
 			// the GPU terrain: its own vertex shader, the position alone; with holes also the cell, and a pixel shader that leaves them out
 			const bool holes = index == kTerrainPatchHoleCaster;
-			const std::string defines = std::string("#define TERRAIN_PATCH 1\n#define TERRAIN_PATCH_DEPTH_ONLY 1\n")
-			                          + (holes ? "#define TERRAIN_PATCH_HOLES 1\n" : "");
-			std::shared_ptr<RHI::IShader> vs, ps;
-			try
-			{
-				vs = CompileShaderFromFile(m_Config.shaderDirectory + "TerrainPatch.vs.hlsl", RHI::ShaderStage::Vertex, defines, dependencies);
-				if (holes) ps = CompileShaderFromFile(m_Config.shaderDirectory + "ShadowCaster.ps.hlsl", RHI::ShaderStage::Pixel, defines, dependencies);
-			}
-			catch (const std::exception& e) { LogError("Terrain patch shadow shader failed to compile: " + std::string(e.what())); }
-			if (!vs || (holes && !ps)) return nullptr;
-			auto program = ShaderProgram::CreateDepthOnly(vs, ps);
-			if (!program || !program->IsValid()) return nullptr;
-			if (dependencies) WatchFiles(*dependencies);
-			return program;
+			recipe.defines = std::string("#define TERRAIN_PATCH 1\n#define TERRAIN_PATCH_DEPTH_ONLY 1\n") + (holes ? "#define TERRAIN_PATCH_HOLES 1\n" : "");
+			recipe.vertexShader = m_Config.shaderDirectory + "TerrainPatch.vs.hlsl";
+			if (holes) recipe.pixelShader = m_Config.shaderDirectory + "ShadowCaster.ps.hlsl";
+			return recipe;
 		}
 
 		// the variant number says everything (ShadowCasterVariant): solid 0 / 1, cut-out 2 + skinned + 2 * pictures
@@ -233,7 +399,7 @@ namespace DXEngine
 		const bool skinned = cutout ? ((index - 2) & 1) != 0 : index == 1;
 		const uint32_t pictures = cutout ? static_cast<uint32_t>((index - 2) >> 1) : 0;
 
-		std::string defines;
+		std::string& defines = recipe.defines;
 		if (motion) defines += "#define MOTION_VECTORS 1\n";
 		if (skinned) defines += "#define HAS_SKINNING_ATTRIBUTES 1\n";
 		if (cutout)
@@ -248,29 +414,10 @@ namespace DXEngine
 				defines += MaterialSlots::GenerateTextureDefines(mask);             // HAS_DIFFUSE_TEXTURE / HAS_OPACITY_MAP, from the slot table
 			}
 		}
-
-		const std::string vsPath = m_Config.shaderDirectory + "ShadowCaster.vs.hlsl";
-		const std::string psPath = m_Config.shaderDirectory + "ShadowCaster.ps.hlsl";
-
-		std::shared_ptr<RHI::IShader> vs, ps;
-		try
-		{
-			vs = CompileShaderFromFile(vsPath, RHI::ShaderStage::Vertex, defines, dependencies);
-			if (cutout || motion)
-				ps = CompileShaderFromFile(psPath, RHI::ShaderStage::Pixel, defines, dependencies);     // only a cut-out has one, or what writes the motion
-		}
-		catch (const std::exception& e)
-		{
-			LogError("Shadow caster shader failed to compile: " + std::string(e.what()));
-		}
-		if (!vs || ((cutout || motion) && !ps))
-			return nullptr;
-
-		auto program = motion ? std::make_shared<ShaderProgram>(vs, ps) : ShaderProgram::CreateDepthOnly(vs, ps);
-		if (!program || !program->IsValid())
-			return nullptr;
-		if (dependencies) WatchFiles(*dependencies);
-		return program;
+		recipe.vertexShader = m_Config.shaderDirectory + "ShadowCaster.vs.hlsl";
+		if (cutout || motion) recipe.pixelShader = m_Config.shaderDirectory + "ShadowCaster.ps.hlsl";     // only a cut-out has one, or what writes the motion
+		recipe.depthOnly = !motion;
+		return recipe;
 	}
 
 	std::string ShaderCache::VertexShaderOfPostProgram(const std::string& pixelShaderFile)
@@ -289,295 +436,69 @@ namespace DXEngine
 	std::shared_ptr<ShaderProgram> ShaderCache::GetPostProcessShader(const std::string& pixelShaderFile)
 	{
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
-		auto it = m_PostPrograms.find(pixelShaderFile);
-		if (it != m_PostPrograms.end())
-			return it->second.program;                       // (a program that failed to build is not stored: it is retried when a file changes)
-
-		PostEntry entry;
-		entry.program = BuildPostProcess(pixelShaderFile, &entry.dependencies);
-		if (!entry.program)
-			return nullptr;
-		return m_PostPrograms.emplace(pixelShaderFile, std::move(entry)).first->second.program;
-	}
-
-	std::shared_ptr<ShaderProgram> ShaderCache::BuildPostProcess(const std::string& pixelShaderFile, std::vector<std::string>* dependencies)
-	{
-		std::shared_ptr<RHI::IShader> vs, ps;
-		try
-		{
-			// both are compiled even when the first fails: both errors are reported
-			vs = CompileShaderFromFile(m_Config.shaderDirectory + VertexShaderOfPostProgram(pixelShaderFile), RHI::ShaderStage::Vertex, std::string(), dependencies);
-			ps = CompileShaderFromFile(m_Config.shaderDirectory + pixelShaderFile, RHI::ShaderStage::Pixel, std::string(), dependencies);
-		}
-		catch (const std::exception& e)
-		{
-			LogError("Post-process shader '" + pixelShaderFile + "' failed to compile: " + std::string(e.what()));
-		}
-		if (dependencies) WatchFiles(*dependencies);          // watched even when it failed: fixing the file must rebuild it
-		if (!vs || !ps)
-			return nullptr;
-
-		auto program = std::make_shared<ShaderProgram>(vs, ps);
-		return program->IsValid() ? program : nullptr;
+		const auto it = m_PostPrograms.find(pixelShaderFile);
+		if (it != m_PostPrograms.end()) return ProgramOf(it->second);
+		Entry& entry = m_PostPrograms[pixelShaderFile];
+		entry.recipe.vertexShader = m_Config.shaderDirectory + VertexShaderOfPostProgram(pixelShaderFile);
+		entry.recipe.pixelShader = m_Config.shaderDirectory + pixelShaderFile;
+		return ProgramOf(entry);
 	}
 
 	std::shared_ptr<ShaderProgram> ShaderCache::GetShaderVariant(const ShaderVariantKey& key, const VertexLayout& layout)
 	{
+		bool broken = false;
+		return Variant(key, layout, broken);
+	}
+
+	std::shared_ptr<ShaderProgram> ShaderCache::Variant(const ShaderVariantKey& key, const VertexLayout& layout, bool& broken)
+	{
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
 		auto it = m_VariantCache.find(key);
-		if (it != m_VariantCache.end())
+		if (it == m_VariantCache.end())
 		{
-			m_Stats.cacheHits++;
-			it->second.lastUsedFrame = m_CurrentFrame;
-			return it->second.program;
+			m_Stats.cacheMisses++;
+			it = m_VariantCache.try_emplace(key).first;
+			it->second.kind = Kind::Variant;
+			it->second.recipe = VariantRecipe(key, layout);
 		}
+		else if (it->second.program) m_Stats.cacheHits++;
 
-		if (m_FailedVariants.find(key) != m_FailedVariants.end())
-			return nullptr;                                 // it did not compile and nothing it depends on has changed since
-
-		m_Stats.cacheMisses++;
-
-		//Create a new variant
-		std::vector<std::string> dependencies;
-		auto program = CreateShaderVariant(key, layout, &dependencies);
-		if (program)
-		{
-			VariantEntry entry;
-			entry.program = program;
-			entry.lastUsedFrame = m_CurrentFrame;
-			entry.layout = layout;                         // (only on a miss: this copy is not made per draw)
-			entry.dependencies = std::move(dependencies);
-
-			auto [vsPath, psPath] = GetShaderPaths(key);
-
-			entry.vsPath = vsPath;
-			entry.psPath = psPath;
-			m_VariantCache[key] = entry;
-			m_Stats.totalVariants++;
-
-			LogInfo("Created shader variant: " + key.ToString());
-		}
-		else {
-			m_Stats.compilationFailures++;
-			LogError("Failed to create shader variant: " + key.ToString());
-			VariantEntry failed;                            // remembered, with what a reload needs to try it again
-			auto [failedVs, failedPs] = GetShaderPaths(key);
-			failed.vsPath = failedVs;
-			failed.psPath = failedPs;
-			failed.layout = layout;
-			failed.dependencies = std::move(dependencies);
-			WatchFiles(failed.dependencies);
-			m_FailedVariants[key] = std::move(failed);
-		}
-
-		return program;
+		std::shared_ptr<ShaderProgram> program = ProgramOf(it->second);
+		broken = it->second.failed;
+		return program || broken ? program : Nearest(key, it->second);
 	}
 
-	std::shared_ptr<ShaderProgram>ShaderCache::GetFallbackShader(ShadingModel model)
+	ShaderRecipe ShaderCache::VariantRecipe(const ShaderVariantKey& key, const VertexLayout& layout)
 	{
-		// Check if we have a fallback for this material type
-		auto it = m_FallbackShaders.find(model);
-		if (it != m_FallbackShaders.end()) {
-			return it->second;
-		}
-		if (m_FailedFallbacks.count(static_cast<int>(model)))
-			return nullptr;                                 // it did not compile; tried again when a shader file changes (a reload forgets this)
-
-		// Create minimal fallback shader
-		VertexLayout fallbackLayout;
-		fallbackLayout.Position();
-
-		switch (model) {
-		case ShadingModel::Sky:
-			fallbackLayout.Normal();
-			break;
-		default:
-			fallbackLayout.Normal();
-			fallbackLayout.TexCoord(0);
-			break;
-		}
-
-		fallbackLayout.Finalize();
-
-		ShaderVariantKey key;
-		key.model = model;
-		key.layoutHash = fallbackLayout.GetHash();
-		key.featureFlags = AnalyzeVertexLayout(fallbackLayout);
-		std::vector<std::string> dependencies;
-		auto fallback = CreateShaderVariant(key, fallbackLayout, &dependencies);
-		if (fallback) {
-			m_FallbackShaders[model] = fallback;
-		}
-		else {
-			m_FailedFallbacks.insert(static_cast<int>(model));
-			WatchFiles(dependencies);
-		}
-
-		return fallback;
+		ShaderRecipe recipe;
+		std::tie(recipe.vertexShader, recipe.pixelShader) = GetShaderPaths(key);
+		recipe.standInVertexShader = m_Config.shaderDirectory + m_Config.fallbackVertexShader;
+		recipe.standInPixelShader = m_Config.shaderDirectory + m_Config.fallbackPixelShader;
+		recipe.defines = GenerateDefinesString(key.featureFlags, key.textureMask, layout);
+		return recipe;
 	}
 
-	bool ShaderCache::LoadBaseShader(const std::string& name, const std::string& vsPath, const std::string& psPath)
+	std::shared_ptr<ShaderProgram> ShaderCache::GetFallbackShader(ShadingModel model)
 	{
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
-
-		std::string fullVsPath = m_Config.shaderDirectory + vsPath;
-		std::string fullPsPath = m_Config.shaderDirectory + psPath;
-
-		//Compile Shaders without defines
-		auto vsShader = CompileShaderFromFile(fullVsPath, RHI::ShaderStage::Vertex);
-		auto psShader = CompileShaderFromFile(fullPsPath, RHI::ShaderStage::Pixel);
-
-		if (!vsShader || !psShader)
+		Entry& entry = m_FallbackShaders[model];
+		if (entry.recipe.Empty())
 		{
-			LogError("Failed to load base shader: " + name);
-			return false;
+			// a minimal one, for what every mesh has
+			VertexLayout layout;
+			layout.Position();
+			layout.Normal();
+			if (model != ShadingModel::Sky) layout.TexCoord(0);
+			layout.Finalize();
+
+			ShaderVariantKey key;
+			key.model = model;
+			key.layoutHash = layout.GetHash();
+			key.featureFlags = AnalyzeVertexLayout(layout);
+			entry.kind = Kind::Fallback;
+			entry.recipe = VariantRecipe(key, layout);
 		}
-		try
-		{
-			auto program = std::make_shared<ShaderProgram>(vsShader, psShader);
-			ShaderEntry entry;
-			entry.program = program;
-			entry.vsPath = fullVsPath;
-			entry.psPath = fullPsPath;
-			entry.lastModified = GetFileModificationTime(fullVsPath);
-
-			m_BaseShaders[name] = entry;
-			LogInfo("loaded Base Shader: " + name);
-			return true;
-		}
-		catch (const std::exception& e)
-		{
-			LogError("Failed to create shader program for " + name + ": " + e.what());
-			return false;
-		}
-	}
-
-	std::shared_ptr<ShaderProgram> ShaderCache::GetBaseShader(const std::string& name) {
-		std::lock_guard<std::mutex> lock(m_CacheMutex);
-
-		auto it = m_BaseShaders.find(name);
-		if (it != m_BaseShaders.end()) {
-			return it->second.program;
-		}
-
-		LogWarning("Base shader not found: " + name);
-		return nullptr;
-	}
-
-	std::shared_ptr<ShaderProgram> ShaderCache::CreateShaderVariant(const ShaderVariantKey& key, const VertexLayout& layout, std::vector<std::string>* dependencies)
-	{
-		auto [vsPath, psPath] = GetShaderPaths(key);
-
-		// Check if shader files exist (one that does not is an error the user can see; creating it later rebuilds this variant)
-		const bool vsExists = std::filesystem::exists(vsPath), psExists = std::filesystem::exists(psPath);
-		for (const std::string* path : { &vsPath, &psPath }) {
-			const bool exists = path == &vsPath ? vsExists : psExists;
-			RecordCompileResult(*path, "missing", exists, "the shader file does not exist: the fallback shader is used instead");
-			if (!exists && dependencies) dependencies->push_back(NormalizePath(*path));
-		}
-		if (!vsExists || !psExists) {
-			LogError("Shader files not found: " + vsPath + " or " + psPath);
-
-			// Try fallback
-			vsPath = m_Config.shaderDirectory + m_Config.fallbackVertexShader;
-			psPath = m_Config.shaderDirectory + m_Config.fallbackPixelShader;
-
-			if (!std::filesystem::exists(vsPath) || !std::filesystem::exists(psPath)) {
-				LogError("Fallback shader files not found");
-				return nullptr;
-			}
-		}
-
-		// Generate defines
-		std::string defines = GenerateDefinesString(key.featureFlags, key.textureMask, layout);
-
-		// Compile with defines
-		auto vsShader = CompileShaderFromFile(vsPath, RHI::ShaderStage::Vertex, defines, dependencies);
-		auto psShader = CompileShaderFromFile(psPath, RHI::ShaderStage::Pixel, defines, dependencies);   // (both are compiled even when the first fails: both errors are reported)
-
-
-		if (!vsShader || !psShader) {
-			return nullptr;
-		}
-
-		try {
-			auto program = std::make_shared<ShaderProgram>(vsShader, psShader);
-
-			// Watch every file it was made from (the cache looks at them only when hot reload is on)
-			if (dependencies) WatchFiles(*dependencies);
-
-			return program;
-		}
-		catch (const std::exception& e) {
-			LogError("Failed to create shader program: " + std::string(e.what()));
-			return nullptr;
-		}
-
-	}
-
-	std::shared_ptr<RHI::IShader> ShaderCache::CompileShaderFromFile(
-		const std::string& path,
-		RHI::ShaderStage stage,
-		const std::string& defines,
-		std::vector<std::string>* dependencies)
-	{
-		// Load source
-		std::string source = LoadShaderSource(path);
-		if (source.empty()) {
-			LogError("Failed to load shader source: " + path);
-			RecordCompileResult(path, defines, false, "cannot read the shader file (missing or empty)");
-			return nullptr;
-		}
-		if (dependencies) CollectDependencies(path, source, *dependencies, 0);   // watched even when this compile fails: fixing the file must reload it
-
-		// Prepend: the texture declarations (generated from the slot table, so no shader declares a texture register by
-		// hand), then the #defines. "#line 1" makes compiler messages count from the shader file's own first line again
-		// instead of from the top of this generated text.
-		std::string finalSource = MaterialSlots::GenerateHlslDeclarations() + defines + "\n#line 1\n" + source;
-
-		//Shader Desc
-		RHI::ShaderDesc desc = DescribeShader(path, stage, std::move(finalSource));
-
-		std::string message;
-		desc.errorOutput = &message;
-
-		//retuns compiled shader (made in milliseconds when it was compiled before: ShaderBytecodeCache; else up to seconds, with the bar)
-		const LoadProgress::Scope loading("preparing the shaders");
-		std::shared_ptr<RHI::IShader> shader;
-		try { shader = m_Device->CreateShader(desc); }
-		catch (const std::exception& e) { if (message.empty()) message = e.what(); }     // (the device throws when it does not compile)
-		if (shader) {
-			RecordCompileResult(path, defines, true, std::string());
-		}
-		else {
-			if (message.empty()) message = "the shader could not be compiled";
-			RecordCompileResult(path, defines, false, message);
-		}
-		return shader;
-	}
-
-	RHI::ShaderDesc ShaderCache::DescribeShader(const std::string& path, RHI::ShaderStage stage, std::string source) const
-	{
-		RHI::ShaderDesc desc;
-		desc.debugName = path;
-		desc.sourceCode = std::move(source);
-		desc.stage = stage;
-		desc.entryPoint = "main";
-
-		// Set compilation flags based on config
-		if (m_Config.enableDebugInfo) {
-			desc.enableDebug = true;
-			desc.optimizationLevel = RHI::OptimizationLevel::None;
-		}
-		else if (m_Config.enableOptimization) {
-			desc.enableDebug = false;													//TO-DO Improve optimization Selection
-			desc.optimizationLevel = RHI::OptimizationLevel::Level3;
-		}
-		else {
-			desc.enableDebug = false;
-			desc.optimizationLevel = RHI::OptimizationLevel::Level1;
-		}
-		return desc;
+		return ProgramOf(entry);
 	}
 
 	uint32_t ShaderCache::AnalyzeVertexLayout(const VertexLayout& layout) {
@@ -682,71 +603,18 @@ namespace DXEngine
 		return defines.str();
 	}
 
-	void ShaderCache::PrecompileCommonVariants() {
-		LogInfo("Precompiling common shader variants...");
-
-		// Common vertex layouts
-		std::vector<VertexLayout> layouts = {
-			VertexLayout::CreateBasic(),    // Position, Normal, TexCoord
-			VertexLayout::CreateLit(),      // + Tangent
-			VertexLayout::CreateSkinned()   // + Blend data
-		};
-
-		// Common material types
-		// (a blended material is the same model with the Blended feature: the common blended Lit variant is added below)
-		std::vector<ShadingModel> models = {
-			ShadingModel::Lit,
-			ShadingModel::Unlit
-		};
-
-		size_t variantsCompiled = 0;
-
-		for (auto& layout : layouts) {
-			layout.Finalize();
-
-			for (ShadingModel model : models) {
-				ShaderVariantKey key;
-				key.model = model;
-				key.layoutHash = layout.GetHash();
-				key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, false, false);   // no textures: mask 0
-
-				if (GetShaderVariant(key, layout)) {       // (kept: they used to be compiled and thrown away)
-					variantsCompiled++;
-				}
-				if (model == ShadingModel::Lit) {          // the blended twin (glass, fades)
-					key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, true, false);
-					if (GetShaderVariant(key, layout)) variantsCompiled++;
-				}
-			}
-		}
-
-		LogInfo("Precompiled " + std::to_string(variantsCompiled) + " shader variants");
-	}
-
-	void ShaderCache::PrecompileVariantForMaterial(ShadingModel model) {
-		VertexLayout layout = VertexLayout::CreateLit();
-		layout.Finalize();
-
-		ShaderVariantKey key;
-		key.model = model;
-		key.layoutHash = layout.GetHash();
-		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, false, false);
-
-		GetShaderVariant(key, layout);
-	}
-
 	// ========== CACHE MANAGEMENT ==========
 	void ShaderCache::ClearCache() {
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
 
-		m_VariantCache.clear();
-		for (auto& program : m_ShadowCasterPrograms) program.reset();
-		for (auto& dependencies : m_ShadowCasterDependencies) dependencies.clear();
+		m_VariantCache.clear();                                    // (what is being made for them comes to nothing)
+		m_Queue->Clear();
+		m_Casters = {};
 		m_PostPrograms.clear();
-		RetryGraphs([](const std::vector<std::string>&) { return true; });
 		m_FallbackShaders.clear();
-		m_FailedVariants.clear();
-		m_FailedFallbacks.clear();
+		RetryGraphs([](const std::vector<std::string>&) { return true; });
+		m_Making = std::count_if(m_Graphs.begin(), m_Graphs.end(), [](const auto& item) { return item.second.job != nullptr; });
+		m_Reload = {};
 		m_Errors.clear();
 		m_Stats.totalVariants = 0;
 
@@ -763,7 +631,7 @@ namespace DXEngine
 		// Create vector of variants sorted by last usage
 		std::vector<std::pair<ShaderVariantKey, size_t>> usageVector;
 		for (const auto& [key, entry] : m_VariantCache) {
-			usageVector.emplace_back(key, entry.lastUsedFrame);
+			if (entry.program && !entry.job) usageVector.emplace_back(key, entry.lastUsedFrame);
 		}
 
 		// Sort by usage (oldest first)
@@ -784,166 +652,71 @@ namespace DXEngine
 	void ShaderCache::EnableHotReload(bool enable) {
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
 		m_Config.enableHotReload = enable;
-		if (enable) {
-			// what was built before it was turned on is watched from now on
-			for (const auto& [key, entry] : m_VariantCache) WatchFiles(entry.dependencies);
-			for (const auto& dependencies : m_ShadowCasterDependencies) WatchFiles(dependencies);
-			for (const auto& [name, entry] : m_PostPrograms) WatchFiles(entry.dependencies);
-		}
 		LogInfo("Hot reload " + std::string(enable ? "enabled" : "disabled"));
 	}
 
 	void ShaderCache::ReloadShader(const std::string& shaderPath) {
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
-		const std::string path = NormalizePath(shaderPath);
-		auto dependsOn = [&path](const std::vector<std::string>& files) { return std::find(files.begin(), files.end(), path) != files.end(); };
-
-		// The shaders about to be rebuilt forget their errors: the rebuild reports what still fails (so a failure that is still there is
-		// reported again for this save, and one that was fixed goes away).
-		{
-			std::set<std::string> rebuilding;
-			for (const auto& [key, entry] : m_VariantCache)
-				if (dependsOn(entry.dependencies)) { rebuilding.insert(NormalizePath(entry.vsPath)); rebuilding.insert(NormalizePath(entry.psPath)); }
-			for (const auto& [key, entry] : m_FailedVariants)
-				if (dependsOn(entry.dependencies)) { rebuilding.insert(NormalizePath(entry.vsPath)); rebuilding.insert(NormalizePath(entry.psPath)); }
-			for (size_t i = 0; i < kShadowCasterPrograms; ++i)
-				if (m_ShadowCasterPrograms[i] && dependsOn(m_ShadowCasterDependencies[i]))
-				{
-					if (i == kTerrainPatchCaster || i == kTerrainPatchHoleCaster)
-					{
-						rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "TerrainPatch.vs.hlsl"));
-						if (i == kTerrainPatchHoleCaster) rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "ShadowCaster.ps.hlsl"));
-						continue;
-					}
-					rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "ShadowCaster.vs.hlsl"));
-					if (i >= 2) rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "ShadowCaster.ps.hlsl"));
-				}
-			for (const auto& [name, entry] : m_PostPrograms)
-				if (dependsOn(entry.dependencies)) { rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "Fullscreen.vs.hlsl")); rebuilding.insert(NormalizePath(m_Config.shaderDirectory + name)); }
-			for (auto it = m_Errors.begin(); it != m_Errors.end(); )
-				it = rebuilding.count(it->second.error.file) ? m_Errors.erase(it) : std::next(it);
-		}
-
-		// Rebuild everything made from this file, now. One that does not compile keeps its old program (the error is in GetErrors()):
-		// a typo in the middle of an edit must not make the objects that use it disappear.
-		size_t rebuilt = 0, failed = 0;
-		for (auto& [key, entry] : m_VariantCache) {
-			if (!dependsOn(entry.dependencies)) continue;
-			std::vector<std::string> dependencies;
-			auto program = CreateShaderVariant(key, entry.layout, &dependencies);
-			if (program) {
-				entry.program = std::move(program);
-				entry.dependencies = std::move(dependencies);
-				++rebuilt;
-				m_Stats.hotReloads++;
-			}
-			else {
-				++failed;
-				entry.dependencies = std::move(dependencies);      // (the files it was being made from are the ones to watch)
-			}
-		}
-		for (size_t i = 0; i < kShadowCasterPrograms; ++i) {
-			if (!m_ShadowCasterPrograms[i] || !dependsOn(m_ShadowCasterDependencies[i])) continue;
-			std::vector<std::string> dependencies;
-			if (auto program = BuildShadowCaster(i, &dependencies)) { m_ShadowCasterPrograms[i] = std::move(program); ++rebuilt; m_Stats.hotReloads++; }
-			else ++failed;
-			m_ShadowCasterDependencies[i] = std::move(dependencies);
-		}
-		for (auto& [name, entry] : m_PostPrograms) {
-			if (!dependsOn(entry.dependencies)) continue;
-			std::vector<std::string> dependencies;
-			if (auto program = BuildPostProcess(name, &dependencies)) { entry.program = std::move(program); ++rebuilt; m_Stats.hotReloads++; }
-			else ++failed;                                          // the old program stays
-			entry.dependencies = std::move(dependencies);
-		}
-		RetryFailedVariants(dependsOn, rebuilt, failed);           // the ones that did not compile before may compile now
-		RetryGraphs(dependsOn);
-		m_FallbackShaders.clear();                                 // (only used after a failure: rebuilt from the files as they are, when needed)
-		m_FailedFallbacks.clear();
-
-		UpdateFileTimestamp(path);
-		Log::Info("Shader", "Reloaded " + path + ": " + std::to_string(rebuilt) + " rebuilt" + (failed ? ", " + std::to_string(failed) + " failed (the old program stays)" : std::string()));
+		const std::string path = ShaderFiles::Normalize(shaderPath);
+		if (const uint64_t time = ShaderFiles::TimeOf(path)) m_FileTimestamps[path] = time;
+		Reload([&path](const std::vector<std::string>& files) { return std::find(files.begin(), files.end(), path) != files.end(); }, path);
 	}
 
 	void ShaderCache::ReloadAllShaders() {
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
+		m_Errors.clear();
+		for (auto& [path, time] : m_FileTimestamps)
+			if (const uint64_t now = ShaderFiles::TimeOf(path)) time = now;
+		Reload([](const std::vector<std::string>&) { return true; }, "all shaders");
+	}
 
-		m_Errors.clear();                                          // everything is rebuilt: the rebuild reports what still fails
-		size_t rebuilt = 0, failed = 0;
-		for (auto& [key, entry] : m_VariantCache) {
-			std::vector<std::string> dependencies;
-			if (auto program = CreateShaderVariant(key, entry.layout, &dependencies)) { entry.program = std::move(program); ++rebuilt; m_Stats.hotReloads++; }
-			else ++failed;
-			entry.dependencies = std::move(dependencies);
-		}
-		for (size_t i = 0; i < kShadowCasterPrograms; ++i) {
-			if (!m_ShadowCasterPrograms[i]) continue;
-			std::vector<std::string> dependencies;
-			if (auto program = BuildShadowCaster(i, &dependencies)) { m_ShadowCasterPrograms[i] = std::move(program); ++rebuilt; m_Stats.hotReloads++; }
-			else ++failed;
-			m_ShadowCasterDependencies[i] = std::move(dependencies);
-		}
-		for (auto& [name, entry] : m_PostPrograms) {
-			std::vector<std::string> dependencies;
-			if (auto program = BuildPostProcess(name, &dependencies)) { entry.program = std::move(program); ++rebuilt; m_Stats.hotReloads++; }
-			else ++failed;
-			entry.dependencies = std::move(dependencies);
-		}
-		RetryFailedVariants([](const std::vector<std::string>&) { return true; }, rebuilt, failed);
-		RetryGraphs([](const std::vector<std::string>&) { return true; });
-		m_FallbackShaders.clear();
-		m_FailedFallbacks.clear();
+	void ShaderCache::Reload(const std::function<bool(const std::vector<std::string>&)>& wanted, const std::string& what)
+	{
+		// The shaders about to be made again forget their errors: making them reports what still fails (so a failure that is still there is
+		// reported again for this save, and one that was fixed goes away).
+		std::set<std::string> files;
+		ForEachEntry([&](Entry& entry) {
+			if (!wanted(entry.dependencies)) return;
+			files.insert(ShaderFiles::Normalize(entry.recipe.vertexShader));
+			if (!entry.recipe.pixelShader.empty()) files.insert(ShaderFiles::Normalize(entry.recipe.pixelShader));
+		});
+		std::erase_if(m_Errors, [&](const auto& item) { return files.contains(item.second.error.file); });
 
-		// Update all file timestamps
-		for (const auto& [path, _] : m_FileTimestamps) {
-			UpdateFileTimestamp(path);
-		}
+		m_Reload.what = what;
+		++m_Reload.left;                                           // (this loop: the message comes once, at the end)
+		ForEachEntry([&](Entry& entry) {
+			if (entry.job) entry.stale = entry.stale || entry.dependencies.empty() || wanted(entry.dependencies);      // (it may have been read already)
+			else if (wanted(entry.dependencies)) Begin(entry, true);
+		});
+		RetryGraphs(wanted);
+		std::erase_if(m_FallbackShaders, [](const auto& item) { return !item.second.job; });       // (only used after a failure: made of the files as they are, when needed)
+		for (auto& [model, entry] : m_FallbackShaders) entry.stale = true;
+		if (--m_Reload.left == 0) ReloadCounted({});
+	}
 
-		Log::Info("Shader", "Reloaded all shader variants (" + std::to_string(rebuilt) + " rebuilt" + (failed ? ", " + std::to_string(failed) + " failed (the old program stays)" : std::string()) + ")");
+	// One of a reload is made, or could not be; the last one: a line in the log.
+	void ShaderCache::ReloadCounted(std::optional<bool> made)
+	{
+		if (made)
+		{
+			if (*made) { ++m_Reload.made; m_Stats.hotReloads++; }
+			else ++m_Reload.failed;
+			if (--m_Reload.left > 0) return;
+		}
+		Log::Info("Shader", "Reloaded " + (m_Reload.what.empty() ? "a shader" : m_Reload.what) + ": " + std::to_string(m_Reload.made) + " rebuilt"
+			+ (m_Reload.failed ? ", " + std::to_string(m_Reload.failed) + " failed (the old program stays)" : std::string()));
+		m_Reload = {};
 	}
 
 	void ShaderCache::CheckForFileChanges() {
 		std::vector<std::string> changedFiles;
-
 		for (const auto& [filePath, storedTime] : m_FileTimestamps) {
-			if (HasFileChanged(filePath)) {
-				changedFiles.push_back(filePath);
-			}
+			const uint64_t now = ShaderFiles::TimeOf(filePath);
+			if (now != 0 && now != storedTime) changedFiles.push_back(filePath);
 		}
-
-		if (!changedFiles.empty()) {
-			LogInfo("Hot reloading shaders due to file changes");
-			for (const auto& file : changedFiles) {
-				ReloadShader(file);
-			}
-		}
+		for (const auto& file : changedFiles) ReloadShader(file);
 	}
 
-	void ShaderCache::UpdateFileTimestamp(const std::string& filePath) {
-		try {
-			if (std::filesystem::exists(filePath)) {
-				m_FileTimestamps[filePath] = GetFileModificationTime(filePath);
-			}
-		}
-		catch (...) {
-			// Ignore filesystem errors
-		}
-	}
-
-	bool ShaderCache::HasFileChanged(const std::string& filePath) {
-		try {
-			if (!std::filesystem::exists(filePath)) {
-				return false;
-			}
-
-			uint64_t currentTime = GetFileModificationTime(filePath);
-			auto it = m_FileTimestamps.find(filePath);
-			return it != m_FileTimestamps.end() && it->second != currentTime;
-		}
-		catch (...) {
-			return false;
-		}
-	}
 	std::pair<std::string, std::string> ShaderCache::GetShaderPaths(const ShaderVariantKey& key) {
 		auto paths = GetShaderPaths(key.model);
 		if (key.featureFlags & ShaderFeature::TerrainPatch) paths.first = m_Config.shaderDirectory + "TerrainPatch.vs.hlsl";
@@ -960,93 +733,14 @@ namespace DXEngine
 		return { m_Config.shaderDirectory + info.vertexShader, m_Config.shaderDirectory + info.pixelShader };
 	}
 
-	std::string ShaderCache::LoadShaderSource(const std::string& path) {
-		std::ifstream file(path);
-		if (!file.is_open()) {
-			return "";
-		}
-
-		std::stringstream buffer;
-		buffer << file.rdbuf();
-		return buffer.str();
-	}
-
-	uint64_t ShaderCache::GetFileModificationTime(const std::string& path) {
-		try {
-			auto ftime = std::filesystem::last_write_time(path);
-			return std::chrono::duration_cast<std::chrono::milliseconds>(
-				ftime.time_since_epoch()).count();
-		}
-		catch (...) {
-			return 0;
-		}
-	}
-
-	std::string ShaderCache::NormalizePath(const std::string& path)
-	{
-		return std::filesystem::path(path).lexically_normal().generic_string();
-	}
-
-	void ShaderCache::RetryFailedVariants(const std::function<bool(const std::vector<std::string>&)>& wanted, size_t& rebuilt, size_t& failed)
-	{
-		for (auto it = m_FailedVariants.begin(); it != m_FailedVariants.end(); ) {
-			if (!wanted(it->second.dependencies)) { ++it; continue; }
-			std::vector<std::string> dependencies;
-			auto program = CreateShaderVariant(it->first, it->second.layout, &dependencies);
-			if (!program) {
-				it->second.dependencies = std::move(dependencies);
-				++failed;
-				++it;
-				continue;
-			}
-			VariantEntry entry;
-			entry.program = std::move(program);
-			entry.lastUsedFrame = m_CurrentFrame;
-			entry.layout = std::move(it->second.layout);
-			entry.dependencies = std::move(dependencies);
-			auto [vsPath, psPath] = GetShaderPaths(it->first);
-			entry.vsPath = vsPath;
-			entry.psPath = psPath;
-			m_VariantCache[it->first] = std::move(entry);
-			m_Stats.totalVariants++;
-			m_Stats.hotReloads++;
-			++rebuilt;
-			it = m_FailedVariants.erase(it);
-		}
-	}
-
-	void ShaderCache::WatchFiles(const std::vector<std::string>& files)
-	{
-		for (const std::string& file : files) {
-			if (m_FileTimestamps.find(file) != m_FileTimestamps.end()) continue;
-			UpdateFileTimestamp(file);
-			if (m_FileTimestamps.find(file) == m_FileTimestamps.end())
-				m_FileTimestamps[file] = 0;                    // not there (yet): creating it counts as a change
-		}
-	}
-
-	void ShaderCache::CollectDependencies(const std::string& path, const std::string& source, std::vector<std::string>& out, int depth)
-	{
-		const std::string self = NormalizePath(path);
-		if (std::find(out.begin(), out.end(), self) == out.end()) out.push_back(self);
-		if (depth >= 8) return;                                   // a file that includes itself, or an absurd chain: stop
-
-		const std::string directory = std::filesystem::path(path).parent_path().generic_string();
-		for (const std::string& include : ShaderUtils::FindIncludes(source, directory)) {
-			const std::string normalized = NormalizePath(include);
-			if (std::find(out.begin(), out.end(), normalized) != out.end()) continue;
-			CollectDependencies(include, LoadShaderSource(include), out, depth + 1);    // (a file that is missing is still watched: creating it reloads)
-		}
-	}
-
 	void ShaderCache::RecordCompileResult(const std::string& file, const std::string& defines, bool ok, const std::string& message)
 	{
-		const std::string key = NormalizePath(file) + "#" + std::to_string(std::hash<std::string>{}(defines));
+		const std::string key = ShaderFiles::Normalize(file) + "#" + std::to_string(std::hash<std::string>{}(defines));
 		if (ok) {
 			m_Errors.erase(key);
 			return;
 		}
-		ShaderCompileError error{ NormalizePath(file), message };
+		ShaderCompileError error{ ShaderFiles::Normalize(file), message };
 		// the same failure is reported once: another variant of the same file (the fallback, say) fails the same way
 		const bool known = std::any_of(m_Errors.begin(), m_Errors.end(), [&](const auto& item) {
 			return item.second.error.file == error.file && item.second.error.message == error.message; });
@@ -1093,11 +787,6 @@ namespace DXEngine
 		info << "Shader Directory: " << m_Config.shaderDirectory << "\n";
 		info << "Hot Reload: " << (m_Config.enableHotReload ? "Enabled" : "Disabled") << "\n";
 		info << "\n" << m_Stats.ToString();
-
-		info << "\nBase Shaders (" << m_BaseShaders.size() << "):\n";
-		for (const auto& [name, entry] : m_BaseShaders) {
-			info << "  - " << name << "\n";
-		}
 
 		info << "\nCached Variants (" << m_VariantCache.size() << "):\n";
 		for (const auto& [key, entry] : m_VariantCache) {

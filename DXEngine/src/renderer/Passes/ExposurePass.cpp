@@ -16,6 +16,11 @@ namespace DXEngine
         return m_Constants != nullptr;
     }
 
+    void ExposurePass::Programs(const FrameContext& ctx, std::vector<const char*>& programs) const
+    {
+        if (ctx.exposureState) programs.insert(programs.end(), { "ExposureMeter.ps.hlsl", "ExposureAdapt.ps.hlsl" });
+    }
+
     void ExposurePass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;

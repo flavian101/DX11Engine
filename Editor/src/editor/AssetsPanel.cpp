@@ -1042,6 +1042,13 @@ namespace DXEngine
     }
 
     // ============================================================================ model thumbnails
+    // Goes up while something is drawn whose shader is still being made (ShaderCache::Unanswered).
+    static uint64_t ShadersUnanswered()
+    {
+        const auto shaders = Renderer::HasInstance() ? Renderer::Get().GetShaderCache() : nullptr;
+        return shaders ? shaders->Unanswered() : 0;
+    }
+
     bool AssetsPanel::RenderModelThumbnail(const std::string& path, const std::shared_ptr<ModelAsset>& asset)
     {
         if (!asset) return false;
@@ -1050,7 +1057,15 @@ namespace DXEngine
 
         if (!m_ModelRenderer) m_ModelRenderer = std::make_unique<ModelThumbnailRenderer>();
         Assets::Pixels8 pixels;
-        if (!m_ModelRenderer->Render(asset, ThumbnailCache::kModelSize, pixels) || !m_Thumbs.SetModelThumbnail(path, pixels))
+        const uint64_t unanswered = ShadersUnanswered();
+        const bool drawn = m_ModelRenderer->Render(asset, ThumbnailCache::kModelSize, pixels);
+        std::erase_if(m_AwaitsShaders, [&](const auto& waits) { return Assets::NormalizePath(waits.first) == key; });
+        if (ShadersUnanswered() != unanswered)                   // a shader is still being made: something is missing in it. Again in the next frame
+        {
+            m_AwaitsShaders.push_back({ path, asset });
+            return false;
+        }
+        if (!drawn || !m_Thumbs.SetModelThumbnail(path, pixels))
         {
             m_RenderFailed.insert(key);                          // not every frame again
             return false;
@@ -1063,6 +1078,12 @@ namespace DXEngine
     void AssetsPanel::RenderOneMissingModelThumbnail(EditorContext& ctx)
     {
         if (!ctx.device) return;
+        if (!m_AwaitsShaders.empty())
+        {
+            const auto [path, asset] = m_AwaitsShaders.front();
+            RenderModelThumbnail(path, asset);
+            return;
+        }
         if (RenderOneMaterial(ctx)) return;
         for (const ImportedModel& model : ctx.models.All())
         {
@@ -1100,9 +1121,9 @@ namespace DXEngine
             if (!m_ModelRenderer) m_ModelRenderer = std::make_unique<ModelThumbnailRenderer>();
             Assets::Pixels8 pixels;
             const std::shared_ptr<Material> material = bridge->Materials().Get(AssetNames::ToStoredPath(full, ctx.projectRoot), *bridge);
+            const uint64_t unanswered = ShadersUnanswered();
             const bool drawn = material && m_ModelRenderer->Render(material, ThumbnailCache::kModelSize, pixels);
-            // (the shader of its graph is still being made: this was the material without it. Again in the next frame)
-            if (const auto shaders = drawn && material->DrawnGraph() ? Renderer::Get().GetShaderCache() : nullptr; shaders && shaders->IsMakingGraph(material->DrawnGraph()->Id())) return true;
+            if (ShadersUnanswered() != unanswered) return true;      // (as with a model)
             if (!drawn || !m_Thumbs.SetModelThumbnail(full, pixels)) m_RenderFailed.insert(key);
             return true;
         }
@@ -1739,6 +1760,7 @@ namespace DXEngine
             {
                 m_Thumbs.ClearAll();
                 m_RenderFailed.clear();
+                m_AwaitsShaders.clear();
                 CancelPreviews();
             }
             ImGui::EndPopup();

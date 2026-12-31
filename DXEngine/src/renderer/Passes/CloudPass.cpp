@@ -41,6 +41,11 @@ namespace DXEngine
         return made.get();
     }
 
+    void CloudPass::Programs(const FrameContext& ctx, std::vector<const char*>& programs) const
+    {
+        if (ctx.environment.cloudScale > 1) programs.push_back("Clouds.ps.hlsl");
+    }
+
     void CloudPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;

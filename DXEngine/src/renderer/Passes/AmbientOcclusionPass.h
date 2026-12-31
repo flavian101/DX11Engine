@@ -36,6 +36,7 @@ namespace DXEngine
         void Execute(FrameContext& ctx) override;
         void Shutdown() override { m_Targets.clear(); m_Constants.reset(); }
         std::string GetName() const override { return "AmbientOcclusionPass"; }
+        void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
 
     private:
         struct Targets                                        // for one picture size (a few are kept: every view may have its own)

@@ -23,6 +23,8 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <chrono>
+#include <thread>
 #include <vector>
 #include <windows.h>
 #include <d3d11.h>
@@ -270,6 +272,39 @@ namespace
         CHECK(off < colour);
     }
 
+    // ---- its shaders are made while it is drawn already: the mesh until they are there, never a hole, and then a whole picture
+    void TestShadersMadeAside(Renderer& renderer)
+    {
+        Stage s(renderer, Signpost(renderer), "pine", 8.0f, 0.0f);
+        s.Item().impostorFrom = 20.0f;
+        s.LookFrom(0.9f, 0.1f, 60.0f, 2.6f, 9.0f);
+        ShaderCacheConfig config = renderer.GetShaderCache()->GetConfig();
+        config.compileAside = true;
+        renderer.GetShaderCache()->SetConfig(config);
+        std::vector<size_t> covered;                       // pixels of it in each frame
+        int frames = 0, after = 0;
+        for (; frames < 6000 && after < 5; ++frames)
+        {
+            const Picture p = s.Draw();
+            size_t seen = 0;
+            for (int y = 0; y < kSize; ++y) for (int x = 0; x < kSize; ++x) seen += !Background(p.At(x, y));
+            covered.push_back(seen == static_cast<size_t>(kSize) * kSize ? 0 : seen);       // (all of it: black, the finished picture has no shader yet)
+            after += s.DrawnAsPictures() > 0;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CHECK(s.DrawnAsPictures() == 1 && frames > 10);
+        const size_t whole = covered.back();
+        const auto there = std::find_if(covered.begin(), covered.end(), [&](size_t n) { return n > whole / 2; });
+        CHECK(whole > 500 && std::all_of(there, covered.end(), [&](size_t n) { return n > whole / 2; }));
+        config.compileAside = false;
+        renderer.GetShaderCache()->SetConfig(config);
+        const Picture picture = s.Draw();
+        s.Item().impostor = false;
+        const Difference d = Compare(s.Draw(), picture);
+        std::printf("  made aside: after %d frames; %.1f %% of its pixels are another one's, the colour is off by %.1f\n", frames, 100 * d.outline, d.colour);
+        CHECK(d.outline < 0.35 && d.colour < 12.0);
+    }
+
     // ---- half way from mesh to picture each has some of the pixels, and together they have all of them
     void TestBetween(Renderer& renderer)
     {
@@ -404,6 +439,7 @@ int main(int argc, char** argv)
         said->ClearStoredMessages();
     }
 
+    TestShadersMadeAside(renderer);                       // (first: they are not there yet)
     TestFromAllSides(renderer, "signpost", Signpost(renderer), "pine", 2.6f, 9.0f, 0.35, 12.0);
     TestFromAllSides(renderer, "pine", nullptr, "pine", 3.0f, 10.0f, 0.15, 8.0);
     TestFromAllSides(renderer, "rock", nullptr, "rock", 0.5f, 4.0f, 0.10, 6.0);

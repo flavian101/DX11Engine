@@ -45,6 +45,12 @@ namespace DXEngine
         bool HasPass(const std::string& name) const;
         std::shared_ptr<RenderPass> GetPass(const std::string& name) const;
         size_t GetPassCount() const { return m_Nodes.size(); }
+        std::vector<std::shared_ptr<RenderPass>> Passes() const
+        {
+            std::vector<std::shared_ptr<RenderPass>> passes;
+            for (const PassNode& node : m_Nodes) passes.push_back(node.pass);
+            return passes;
+        }
         std::string GetDebugInfo() const;
 
     private:

@@ -853,6 +853,8 @@ namespace DXEngine
             {
                 PropertyGrid::Text("Hot reload", "%s", shaders->GetConfig().enableHotReload ? "on: a saved shader file is rebuilt automatically" : "off");
                 PropertyGrid::Text("Variants", "%zu built, %zu rebuilt after a change", st.totalVariants, st.hotReloads);
+                if (const size_t making = shaders->Making())
+                    PropertyGrid::Text("Being made", "%zu (what needs them is drawn with the nearest one, or left out, until then)", making);
                 PropertyGrid::Text("Lookups", "%zu hits, %zu misses", st.cacheHits, st.cacheMisses);
                 PropertyGrid::End();
             }

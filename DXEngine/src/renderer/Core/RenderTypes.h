@@ -329,6 +329,7 @@ namespace DXEngine
         uint32_t objectsTooSmall     = 0;  // objects not drawn because they cover less of the screen than ExtractionConfig::minScreenSize
         uint32_t impostorsDrawn      = 0;  // scattered things drawn as pictures of themselves (renderer/Impostors)  (written by SceneExtraction)
         uint32_t impostorViews       = 0;  // pictures of them taken for this one                                  (written by ImpostorSystem)
+        uint32_t shadersAwaited      = 0;  // draws made with a shader that stands in, or left out: the right one is still being made (ShaderCache::Unanswered)
         uint32_t terrainPatches      = 0;  // GPU terrain: quadtree nodes drawn (each a 32 x 32 patch)          (written by SceneExtraction)
 
         void Reset() { *this = RenderStatistics{}; }
@@ -350,6 +351,8 @@ namespace DXEngine
                 oss << "  impostors: " << impostorsDrawn << " things drawn as pictures\n";
             if (terrainPatches)
                 oss << "  GPU terrain: " << terrainPatches << " patches\n";
+            if (shadersAwaited)
+                oss << "  " << shadersAwaited << " draws wait for a shader that is being made\n";
             if (particleEmitters || particlesDropped)
             {
                 oss << "  particles: " << particlesDrawn << " in " << particleEmitters << " emitters";

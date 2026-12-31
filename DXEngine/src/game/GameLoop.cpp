@@ -91,7 +91,7 @@ namespace DXEngine
             host.renderer->CutViews();
             host.renderer->RequestReflectionProbes();
         };
-        doors.settled = [&] { return !(host.sky && host.sky->IsBuilding()) && TextureStreaming::Settled(); };       // (its pictures are sharp when it is shown)
+        doors.settled = [&] { return !(host.sky && host.sky->IsBuilding()) && TextureStreaming::Settled() && (!host.renderer || host.renderer->ShadersReady()); };       // (its pictures are sharp when it is shown)
         m_Doors.Update(scene, game, m_Clock.Real(), doors);
     }
 

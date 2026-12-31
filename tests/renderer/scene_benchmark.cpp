@@ -6,15 +6,21 @@
 //                   [--anti-aliasing off|fxaa|temporal] [--render-scale 0.5..1] [--pictures <folder>] [--passes] [--only still|turn|walk] [--hide <part of a name>] [--warm-up n]
 //                   [--stream]   (only the detail of each picture that is seen: TextureStreaming, as the game does it)
 //                   [--no shadows|soft-shadows|filter|ambient-occlusion|bloom|fog|impostors]
+//                   [--first-look] [--shaders <folder>]
 //
 // (A camera as the editor keeps it: a line of <project>/.editor/editor_views.ini.) Three parts from the same place, n frames each: the
 // camera stands still, turns, and walks. Every frame is 1/60 s of the scene's time however long it took. How many come before the first part
 // depends on the machine, and with them where the sparks and the exposure are: to compare the PICTURES of two versions give both the same
 // --warm-up (that many frames, 300 will do); without it the driver gets the time it needs, for comparing TIMES. --hide and --no (as often as wanted) leave something out, to see what it costs. --pictures writes the last frame of each part (.ppm). --passes prints every pass of each part.
 //
+// --first-look: nothing is waited for; the camera turns once round as soon as the scene is there, and the longest frames are printed: what somebody
+// who sees a place for the first time waits for (shaders, above all). --shaders: where the compiled ones are kept (an empty folder: the very first start).
+//
 // The project is only read. Needs a D3D11 device; run without arguments (as ctest may) it prints SKIPPED and exits 0.
 // ============================================================================
 #include "game/BuiltinComponents.h"
+#include "renderer/ShaderCache.h"
+#include "core/LoadProgress.h"
 #include "scene/AnimationSystem.h"
 #include "project/EngineAssetBridge.h"
 #include "assets/model/ModelLoaderAdapter.h"
@@ -73,7 +79,8 @@ int main(int argc, char** argv)
     const std::string sceneName = argv[2];
     float at[5] = { 0.0f, 10.0f, 20.0f, -0.2f, 0.0f };
     int frames = 150, warmUp = 0, width = 1920, height = 1080;
-    std::string pictures, only;
+    std::string pictures, only, shaders;
+    bool firstLook = false;
     std::vector<std::string> hide, without;
     bool passes = false;
     AntiAliasing antiAliasing = AntiAliasingSettings().method;
@@ -88,6 +95,8 @@ int main(int argc, char** argv)
         else if (a == "--anti-aliasing" && i + 1 < argc) antiAliasing = AntiAliasingFrom(argv[++i], antiAliasing);
         else if (a == "--pictures" && i + 1 < argc) pictures = std::filesystem::absolute(argv[++i]).generic_string();
         else if (a == "--passes") passes = true;
+        else if (a == "--first-look") firstLook = true;
+        else if (a == "--shaders" && i + 1 < argc) shaders = std::filesystem::absolute(argv[++i]).string();
         else if (a == "--stream") TextureStreaming::SetSettings({ .enabled = true });
         else if (a == "--only" && i + 1 < argc) only = argv[++i];
         else if (a == "--hide" && i + 1 < argc) hide.emplace_back(argv[++i]);
@@ -108,7 +117,7 @@ int main(int argc, char** argv)
     renderer.SetGpuProfilingEnabled(true);
 
     // ---- the scene, as the game opens it (what was compiled and cooked is kept, as the program does it)
-    RHI::ShaderBytecodeCache::SetDirectory((EngineRoot::Get() / ".cache" / "shaders").string());
+    RHI::ShaderBytecodeCache::SetDirectory(!shaders.empty() ? shaders : (EngineRoot::Get() / ".cache" / "shaders").string());
     ModelCache::SetDirectory((folder / ".cache" / "models").string());
     TextureCache::SetDirectory((folder / ".cache" / "textures").string());
     std::filesystem::current_path(folder);                       // (as a program that has the project open: particles name their pictures from there)
@@ -184,6 +193,35 @@ int main(int argc, char** argv)
         while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageA(&msg);
     };
     CpuProfiler::SetEnabled(true);
+    if (firstLook)
+    {
+        renderer.NeverWaitForShaders();                            // as the programs do it: behind the loading bar until the first frame is there
+        LoadProgress::HoldUntilDrawn("the scene");
+        constexpr int kRound = 240;
+        std::vector<std::pair<double, int>> times;
+        const auto counts = [] { const auto s = RHI::ShaderBytecodeCache::GetStats(); return std::pair(s.compiled, s.read); };
+        const auto before = counts();
+        std::pair<uint32_t, uint32_t> first;
+        uint64_t without = 0;
+        for (int i = 0; i < kRound; ++i)
+        {
+            const auto start = std::chrono::steady_clock::now();
+            frame(DirectX::XM_2PI * static_cast<float>(i) / kRound, 0.0f);
+            LoadProgress::FrameDone();
+            without += view->GetStats().shadersAwaited;
+            times.push_back({ std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), i });
+            if (i == 1) first = counts();
+        }
+        const auto after = counts();
+        std::printf("first look: the first two frames %.0f and %.0f ms (%u shaders compiled, %u read)\n", times[0].first, times[1].first, first.first - before.first, first.second - before.second);
+        std::sort(times.begin() + 2, times.end(), std::greater<>());
+        std::printf("            then once round (%u compiled, %u read), the longest frames:", after.first - first.first, after.second - first.second);
+        for (int i = 2; i < 12; ++i) std::printf(" %.0f", times[i].first);
+        std::printf(" ms; the usual one %.1f ms; %llu draws had to do without their shader\n", times[times.size() / 2].first, static_cast<unsigned long long>(without));
+        view.reset();
+        renderer.Shutdown();
+        return 0;
+    }
     const auto t0 = std::chrono::steady_clock::now();
     frame(0.0f, 0.0f);
     CliffSystem::Finish(scene, device);              // (a game begins with the rock there too)

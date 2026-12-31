@@ -386,6 +386,7 @@ namespace DXEngine
         TextureSettingsEditor          m_TextureSettings;     // the selected picture's
         std::unique_ptr<ModelThumbnailRenderer> m_ModelRenderer;
         std::map<std::string, std::string> m_MaterialWaits;      // a material file without a picture -> the model it is waiting for
+        std::vector<std::pair<std::string, std::shared_ptr<ModelAsset>>> m_AwaitsShaders;      // models to be drawn again: kept here, one that is read for its picture alone is in no library
         std::set<std::string>          m_RenderFailed;          // models whose picture could not be drawn (not tried again every frame)
         std::deque<std::string>        m_PreviewQueue;
         size_t                         m_PreviewTotal = 0;

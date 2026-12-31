@@ -944,6 +944,87 @@ namespace DXEngine
         });
     }
 
+    void SceneExtraction::EachLook(Scene& scene, const std::function<void(const Look&)>& use) const
+    {
+        const entt::registry& reg = scene.Registry();
+        for (const auto [entity, renderer] : reg.view<MeshRendererComponent>().each())
+        {
+            if (!renderer.mesh || !renderer.mesh->IsValid()) continue;
+            for (size_t si = 0, n = renderer.mesh->GetDrawnSubmeshCount(); si < n; ++si)
+            {
+                const std::shared_ptr<Material>& material = si < renderer.materials.size() && renderer.materials[si] ? renderer.materials[si] : renderer.mesh->GetMaterial(si);
+                if (!material || material->GetRenderQueue() == RenderQueue::Overlay) continue;
+                Look look{ *renderer.mesh, *material };
+                look.moves = !reg.all_of<SkyboxComponent>(entity);
+                look.casts = look.moves && renderer.castsShadows && material->CastsShadow();
+                look.holes = material->IsAlphaTest();
+                if (material->GetShadingModel() == ShadingModel::Water)
+                {
+                    look.ripples = RuntimeOf<WaterRipplesComponent>(reg, entity).draw != nullptr;
+                    if (const WaterWavesRuntime& waves = RuntimeOf<WaterWavesComponent>(reg, entity); waves.draw && waves.draw->image && waves.draw->patches[0])
+                    {
+                        Look moving{ *waves.draw->patches[0], *material };
+                        moving.ripples = look.ripples;
+                        moving.waves = true;
+                        use(moving);
+                        continue;
+                    }
+                }
+                use(look);
+            }
+        }
+
+        for (const auto [entity, renderer, terrain] : reg.view<MeshRendererComponent, TerrainComponent>().each())
+        {
+            const TerrainGpuGround* g = renderer.mesh ? nullptr : GpuGround(terrain, RuntimeOf<TerrainComponent>(reg, entity));
+            if (!g || renderer.materials.empty() || !renderer.materials[0]) continue;
+            const Material& material = *renderer.materials[0];
+            Look ground{ *g->patch, material };
+            ground.casts = renderer.castsShadows && material.GetRenderQueue() == RenderQueue::Opaque;
+            ground.holes = g->holes != nullptr;
+            use(ground);
+            if (const CliffSkin* skin = RuntimeOf<CliffsComponent>(reg, entity).skin.get())
+                for (const std::shared_ptr<CliffTile>& tile : skin->Tiles())
+                    if (tile->mesh && tile->mesh->IsValid())
+                    {
+                        Look rock{ *tile->mesh, material };
+                        rock.casts = ground.casts;
+                        rock.holes = material.IsAlphaTest();
+                        use(rock);
+                        break;                                             // (they are all alike)
+                    }
+        }
+
+        ForEachScattered(scene, [&](const Scattered& s)
+        {
+            m_ImpostorParts.clear();
+            for (const FoliagePart& part : s.model->parts)
+            {
+                const std::shared_ptr<Material>& material = s.MaterialOf(part);
+                if (!part.mesh || !material) continue;
+                Look look{ *part.mesh, *material };
+                look.casts = s.castsShadows && (!material->IsGlass() || material->CastsShadow());
+                look.holes = material->IsAlphaTest();
+                use(look);
+                m_ImpostorParts.push_back({ part.mesh, material, part.submesh, part.local });
+            }
+            const Impostor* impostor = m_Impostors && m_Config.impostors && s.impostor ? m_Impostors->Find(m_ImpostorParts) : nullptr;
+            if (!impostor || !impostor->card || !impostor->material) return;
+            Look picture{ *impostor->card, *impostor->material };
+            picture.impostor = true;
+            use(picture);
+            for (const ImpostorPart& part : m_ImpostorParts)
+            {
+                Look between{ *part.mesh, *part.material };
+                between.givesWay = true;
+                use(between);
+                Look taken{ *part.mesh, *part.material };
+                taken.bake = true;
+                use(taken);
+            }
+        });
+    }
+
     void SceneExtraction::ExtractShadowCasters(Scene& scene, std::vector<ShadowCaster>& items, std::vector<DirectX::BoundingSphere>& bounds,
                                                const ExtractionCamera* camera, const FoundInScene* among, std::vector<uint32_t>* places) const
     {

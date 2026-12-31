@@ -47,6 +47,11 @@ namespace DXEngine
         return it->second.get();
     }
 
+    void ParticlePass::Programs(const FrameContext& ctx, std::vector<const char*>& programs) const
+    {
+        programs.push_back(ShaderCache::kParticlePixelShader);
+    }
+
     void ParticlePass::Execute(FrameContext& ctx)
     {
         const ParticleBatch& batch = ctx.particles;
@@ -57,7 +62,7 @@ namespace DXEngine
         std::shared_ptr<ShaderProgram> program = ctx.services->shaders->GetParticleShader();
         if (!program)
         {
-            if (!m_ReportedShader)
+            if (!m_ReportedShader && !ctx.services->shaders->IsMaking(ShaderCache::kParticlePixelShader))
             {
                 m_ReportedShader = true;
                 Log::Error("Renderer", "ParticlePass: Particle.vs.hlsl / Particle.ps.hlsl did not compile or could not be read: particles are not drawn (see the shader errors)");

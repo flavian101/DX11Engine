@@ -65,6 +65,10 @@ namespace DXEngine
         // The shader cache: the editor turns hot reload on and reads the compile errors from it. Null before Init / after Shutdown.
         // The renderer calls its Update() once per frame (the first view of a frame), so hot reload needs nothing else.
         std::shared_ptr<ShaderCache> GetShaderCache() const;
+        // For who shows the frames as they come (Application): shaders are made by workers (ShaderCacheConfig::compileAside), those of a new scene all
+        // together before it is shown, and no draw waits for one. Without this a picture is always whole, and takes as long as it takes.
+        void NeverWaitForShaders();
+        bool ShadersReady() const;                        // none is being made
 
         // Shading settings that are not lights (ambient, tone mapper, exposure, gamma, IBL strength): shared by every view.
         void SetEnvironment(const RenderEnvironment& environment);

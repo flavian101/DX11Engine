@@ -22,6 +22,7 @@ namespace DXEngine
         void Execute(FrameContext& ctx) override;
         void Shutdown() override { m_Constants.reset(); }
         std::string GetName() const override { return "ExposurePass"; }
+        void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
 
     private:
         std::shared_ptr<RHI::IBuffer> m_Constants;      // b6: ExposureConstants

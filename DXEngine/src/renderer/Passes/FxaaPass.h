@@ -15,5 +15,6 @@ namespace DXEngine
     public:
         void Execute(FrameContext& ctx) override;
         std::string GetName() const override { return "FxaaPass"; }
+        void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
     };
 }

@@ -1,6 +1,7 @@
 // ShaderCache and the shader variant key, without a GPU: a fake device stands in for the compiler (it records what it was asked to
 // compile). What is checked: the vertex layout's hash and attribute mask, the key (four integers), which variants exist, what they
 // are compiled WITH, hot reload, and that a lookup that hits the cache allocates nothing (it runs for every draw).
+#include "core/LoadProgress.h"
 #include "renderer/ShaderCache.h"
 #include "resources/mesh/VertexAttribute.h"
 #include "resources/material/Material.h"
@@ -25,7 +26,7 @@ static int g_failed = 0;
 
 // ------------------------------------------------------------------------------------------------ counting heap allocations
 static std::atomic<size_t> g_allocations{ 0 };
-static bool g_counting = false;
+static thread_local bool g_counting = false;      // (what the workers allocate meanwhile is theirs)
 void* operator new(size_t size)
 {
     if (g_counting) ++g_allocations;
@@ -81,6 +82,7 @@ struct FakeDevice : RHI::IGraphicsDevice
     std::vector<Compile> compiles;
     bool failCompiles = false;
     std::atomic<bool> hold{ false };                // the shaders of material graphs are not ready before this is false again
+    std::atomic<bool> holdAll{ false };             // nor is any
     std::mutex mutex;                               // (those may be made on a worker)
     std::string failMatching;                       // fail only the compiles whose file name contains this (empty: all, when failCompiles)
     RHI::DeviceCapability capability{};
@@ -92,6 +94,7 @@ struct FakeDevice : RHI::IGraphicsDevice
     std::shared_ptr<RHI::IShader> CreateShader(const RHI::ShaderDesc& desc) override
     {
         while (hold && desc.sourceCode.find("HAS_MATERIAL_GRAPH") != std::string::npos) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        while (holdAll) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         const std::lock_guard<std::mutex> lock(mutex);
         compiles.push_back({ desc.debugName, desc.stage, desc.sourceCode });
         if (failCompiles && (failMatching.empty() || desc.debugName.find(failMatching) != std::string::npos))
@@ -143,14 +146,13 @@ struct Env
                 std::ofstream(dir + file) << "// " << file << "\n#include \"common.hlsli\"\n#include \"surface.hlsli\"\n";
         std::ofstream(dir + "ShadowCaster.vs.hlsl") << "#include \"common.hlsli\"\n";
         std::ofstream(dir + "ShadowCaster.ps.hlsl") << "#include \"common.hlsli\"\n";      // the pixel shader of a cut-out caster
+        std::ofstream(dir + "Fullscreen.vs.hlsl") << "// one triangle\n";
         device = std::make_shared<FakeDevice>();
         cache = std::make_unique<ShaderCache>(device);
         ShaderCacheConfig config;
         config.shaderDirectory = dir;
-        config.precompileCommonVariants = false;
         initialized = cache->Initialize(config);
-        device->compiles.clear();                  // what the base shaders cost is not what the tests are about
-        cache->ResetStats();
+        nothingAtStart = device->compiles.empty();
     }
     ~Env() { cache.reset(); std::error_code ec; fs::remove_all(dir, ec); }
 
@@ -176,7 +178,18 @@ struct Env
     std::string dir;
     std::shared_ptr<FakeDevice> device;
     std::unique_ptr<ShaderCache> cache;
-    bool initialized = false;
+    bool initialized = false, nothingAtStart = false;
+
+    // ---- made by workers (ShaderCacheConfig::compileAside)
+    void Aside() { ShaderCacheConfig config = cache->GetConfig(); config.compileAside = true; cache->SetConfig(config); }
+    // lets go what was held, and waits until it is made: the program itself is put in its place by the next Update
+    void LetGo(size_t compiles)
+    {
+        device->holdAll = false;
+        for (int i = 0; i < 1000; ++i) { { const std::lock_guard<std::mutex> lock(device->mutex); if (device->compiles.size() >= compiles) break; } std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    bool AllMade() { for (int i = 0; i < 1000 && cache->Making() > 0; ++i) { cache->Update(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); } return cache->Making() == 0; }
 };
 
 static VertexLayout Basic()   { VertexLayout l = VertexLayout::CreateBasic();   l.Finalize(); return l; }
@@ -861,10 +874,10 @@ static void TestMaterialGraphs()
     const auto usual = env.cache->GetShaderForMaterial(Lit(), &plain);
     env.Compiled();
     const auto drawn = env.cache->GetShaderForMaterial(Lit(), &glows);
-    CHECK(drawn && drawn != usual && env.device->compiles.size() == 2);
-    if (env.device->compiles.size() != 2) return;
-    CHECK(!env.SourceHas(0, "HAS_MATERIAL_GRAPH") && env.SourceHas(1, "#define HAS_MATERIAL_GRAPH 1") && env.SourceHas(1, "void MaterialGraph("));     // the vertex shader is the usual one
-    CHECK(env.SourceHas(1, ("#line 1 \"" + env.dir + "Lit.ps.hlsl\"").c_str()));
+    CHECK(drawn && drawn != usual && env.device->compiles.size() == 1 && drawn->GetVertexShader() == usual->GetVertexShader());        // the vertex shader is the usual one
+    if (env.device->compiles.size() != 1) return;
+    CHECK(env.SourceHas(0, "#define HAS_MATERIAL_GRAPH 1") && env.SourceHas(0, "void MaterialGraph("));
+    CHECK(env.SourceHas(0, ("#line 1 \"" + env.dir + "Lit.ps.hlsl\"").c_str()));
     env.Compiled();
     CHECK(env.cache->GetShaderForMaterial(Lit(), &glows) == drawn && env.cache->GetShaderForMaterial(Lit(), &plain) == usual && env.device->compiles.empty());
 
@@ -957,16 +970,16 @@ static void TestMaterialGraphs()
 static void TestGraphsAside()
 {
     Env env;
-    ShaderCacheConfig config = env.cache->GetConfig();
-    config.compileGraphsAside = true;
-    env.cache->SetConfig(config);
-    const auto wait = [&](uint64_t id) { for (int i = 0; i < 2000 && env.cache->IsMakingGraph(id); ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); env.cache->Update(); } return !env.cache->IsMakingGraph(id); };
     Material plain("plain", ShadingModel::Lit), glows("glows", ShadingModel::Lit);
+    const auto usual = env.cache->GetShaderForMaterial(Lit(), &plain);
+    env.Aside();
+    const auto wait = [&](uint64_t id) { for (int i = 0; i < 2000 && env.cache->IsMakingGraph(id); ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); env.cache->Update(); } return !env.cache->IsMakingGraph(id); };
     const auto graph = std::make_shared<MaterialGraphAsset>(GlowGraph());
     glows.SetGraph(graph);
     env.device->hold = true;
+    const uint64_t unanswered = env.cache->Unanswered();
     const auto meanwhile = env.cache->GetShaderForMaterial(Lit(), &glows);
-    const auto usual = env.cache->GetShaderForMaterial(Lit(), &plain);
+    CHECK(env.cache->Unanswered() > unanswered);
     CHECK(meanwhile && meanwhile == usual && env.cache->IsMakingGraph(graph->Id()));          // the material without its graph
     env.cache->Update();
     // versions that come meanwhile are not queued
@@ -997,6 +1010,256 @@ static void TestGraphsAside()
     env.cache.reset();
 }
 
+// ------------------------------------------------------------------------------------------------ nobody who draws waits
+static void TestMadeAside()
+{
+    Env env;
+    CHECK(env.nothingAtStart);                                                              // a start makes nothing that nobody asked for
+    env.Aside();
+    env.device->holdAll = true;
+    Material lit("lit", ShadingModel::Lit);
+    for (int i = 0; i < 10; ++i) CHECK(!env.cache->GetShaderForMaterial(Lit(), &lit));       // there is nothing like it: left out. And ordered once
+    CHECK(env.cache->Making() == 1 && env.cache->Unanswered() == 10 && env.cache->GetStats().totalVariants == 0 && env.cache->GetStats().cacheMisses == 1);
+    CHECK(!env.cache->GetShadowCasterShader(Lit()) && !env.cache->GetPostProcessShader("Lit.ps.hlsl") && env.cache->IsMaking("Lit.ps.hlsl") && !env.cache->IsMaking("Unlit.ps.hlsl"));
+    CHECK(env.cache->Making() == 3 && env.cache->Unanswered() == 12);
+
+    // ready in the middle of a frame: every request of that frame gets the same answer
+    env.LetGo(5);
+    CHECK(!env.cache->GetShaderForMaterial(Lit(), &lit) && !env.cache->GetShadowCasterShader(Lit()) && env.cache->Making() == 3);
+    env.cache->Update();
+    CHECK(env.cache->Making() == 0 && !env.cache->IsMaking("Lit.ps.hlsl"));
+    const uint64_t before = env.cache->Unanswered();
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &lit) && env.cache->GetShadowCasterShader(Lit()) && env.cache->GetPostProcessShader("Lit.ps.hlsl"));
+    CHECK(env.cache->Unanswered() == before && env.device->compiles.size() == 5 && env.cache->GetStats().totalVariants == 1);
+}
+
+// What is drawn with meanwhile: the most alike of what is ready, but only where that can be drawn at all
+static void TestTheNearestStandsIn()
+{
+    Env env;
+    const VertexLayout layout = Lit();
+    const auto picture = std::make_shared<FakeTexture>();
+    Material plain("plain", ShadingModel::Lit), coloured("coloured", ShadingModel::Lit), full("full", ShadingModel::Lit);
+    coloured.SetTexture(TextureSlot::Diffuse, picture);
+    full.SetTexture(TextureSlot::Diffuse, picture);
+    full.SetTexture(TextureSlot::Normal, picture);
+    full.SetTexture(TextureSlot::Specular, picture);
+    const auto bare = env.cache->GetShaderForMaterial(layout, &plain), withColour = env.cache->GetShaderForMaterial(layout, &coloured);
+    env.Aside();
+    env.device->holdAll = true;
+    CHECK(env.cache->GetShaderForMaterial(layout, &full) == withColour);                     // the one with the most of its textures
+    Material bumpy("bumpy", ShadingModel::Lit);
+    bumpy.SetTexture(TextureSlot::Normal, picture);
+    CHECK(env.cache->GetShaderForMaterial(layout, &bumpy) == bare);                          // never one that reads a texture it does not have
+    Material faded("faded", ShadingModel::Lit);
+    faded.SetRenderState(RenderState::Blended());
+    CHECK(env.cache->GetShaderForMaterial(layout, &faded) == bare);                          // what begins to be seen through
+    CHECK(env.cache->GetShaderForMaterial(layout, &plain, ShaderFeature::AmbientTarget) == bare && env.cache->GetShaderForMaterial(layout, &plain, ShaderFeature::GivesWay) == bare);
+
+    // not: holes, another way of moving its points, only a part of it, a picture of itself, other vertices, another shading model
+    Material leaf("leaf", ShadingModel::Lit), unlit("unlit", ShadingModel::Unlit);
+    leaf.SetAlphaTest(true);
+    CHECK(!env.cache->GetShaderForMaterial(layout, &leaf) && !env.cache->GetShaderForMaterial(Skinned(), &plain) && !env.cache->GetShaderForMaterial(layout, &unlit));
+    for (const uint32_t feature : { ShaderFeature::WaterWaves, ShaderFeature::SolidPart, ShaderFeature::Impostor, ShaderFeature::ImpostorBake })
+        CHECK(!env.cache->GetShaderForMaterial(layout, &plain, feature));
+    CHECK(env.cache->Unanswered() == 12);
+    env.device->holdAll = false;
+    CHECK(env.AllMade());
+    const auto own = env.cache->GetShaderForMaterial(layout, &full);
+    CHECK(own && own != withColour && env.cache->Unanswered() == 12);
+
+    // the one that gives way does not stand in for the others
+    Env other;
+    const auto gives = other.cache->GetShaderForMaterial(layout, &plain, ShaderFeature::GivesWay);
+    other.Aside();
+    other.device->holdAll = true;
+    CHECK(gives && !other.cache->GetShaderForMaterial(layout, &plain));
+    other.device->holdAll = false;
+    CHECK(other.AllMade());
+
+    // the other way round it would read a picture that is not there
+    {
+        Env richer;
+        CHECK(richer.cache->GetShaderForMaterial(layout, &full));
+        richer.Aside();
+        richer.device->holdAll = true;
+        CHECK(!richer.cache->GetShaderForMaterial(layout, &plain) && !richer.cache->GetShaderForMaterial(layout, &coloured));
+        richer.device->holdAll = false;
+    }
+
+    // of several the most alike, in whatever order they came
+    {
+        Env choice;
+        const auto with = [&](std::initializer_list<TextureSlot> slots)
+        {
+            Material m("some", ShadingModel::Lit);
+            for (const TextureSlot slot : slots) m.SetTexture(slot, picture);
+            return choice.cache->GetShaderForMaterial(layout, &m);
+        };
+        using enum TextureSlot;
+        with({});
+        const auto d = with({ Diffuse }), n = with({ Normal }), s = with({ Specular }), dn = with({ Diffuse, Normal }), ns = with({ Normal, Specular });
+        choice.Aside();
+        choice.device->holdAll = true;
+        CHECK(with({ Diffuse, Normal, Emissive }) == dn && with({ Normal, Specular, Emissive }) == ns);
+        CHECK(with({ Diffuse, Emissive }) == d && with({ Normal, Emissive }) == n && with({ Specular, Emissive }) == s);
+        choice.device->holdAll = false;
+    }
+
+    // looked for once, not for every draw, and nothing is allocated for it
+    Env many;
+    many.cache->GetShaderForMaterial(layout, &plain);
+    many.Aside();
+    many.device->holdAll = true;
+    many.cache->GetShaderForMaterial(layout, &full);
+    g_allocations = 0;
+    g_counting = true;
+    for (int i = 0; i < 1000; ++i) many.cache->GetShaderForMaterial(layout, &full);
+    g_counting = false;
+    CHECK(g_allocations == 0);
+    many.device->holdAll = false;
+}
+
+static void TestFailuresAside()
+{
+    Env env;
+    env.Aside();
+    std::vector<std::thread::id> heardOn;
+    env.cache->SetErrorHandler([&](const ShaderCompileError&) { heardOn.push_back(std::this_thread::get_id()); });
+    env.device->failCompiles = true;
+    env.device->failMatching = "Unlit.ps";
+    Material unlit("unlit", ShadingModel::Unlit);
+    CHECK(!env.cache->GetShaderForMaterial(Lit(), &unlit));
+    env.LetGo(2);
+    CHECK(env.cache->ErrorCount() == 0 && heardOn.empty());                                  // it is said between two frames, by who draws
+    CHECK(env.AllMade() && env.cache->ErrorCount() == 1 && heardOn.size() == 1 && heardOn[0] == std::this_thread::get_id());
+    CHECK(!env.cache->GetShaderForMaterial(Lit(), &unlit) && env.AllMade());                 // (the fallback of this model is as broken)
+    env.Compiled();
+    const uint64_t before = env.cache->Unanswered();
+    for (int i = 0; i < 20; ++i) env.cache->GetShaderForMaterial(Lit(), &unlit);
+    CHECK(env.cache->Making() == 0 && env.device->compiles.empty() && env.cache->Unanswered() == before);     // broken is an answer: nobody waits for it
+    env.cache->SetErrorHandler(nullptr);
+}
+
+static void TestReloadAside()
+{
+    Env env;
+    env.cache->EnableHotReload(true);
+    Material lit("lit", ShadingModel::Lit);
+    const auto old = env.cache->GetShaderForMaterial(Lit(), &lit);
+    env.Compiled();
+    env.Aside();
+    env.device->holdAll = true;
+    env.Touch("Lit.ps.hlsl", "// second\n");
+    env.Frames(30);
+    const uint64_t before = env.cache->Unanswered();
+    CHECK(env.cache->Making() == 1 && env.cache->GetShaderForMaterial(Lit(), &lit) == old && env.cache->Unanswered() == before);     // drawn as before the change, and there is no hole
+    env.Touch("Lit.ps.hlsl", "// third\n");                                                  // saved again, while that is being made
+    env.Frames(30);
+    CHECK(env.cache->Making() == 1);
+    env.device->holdAll = false;
+    CHECK(env.AllMade());
+    CHECK(env.device->compiles.size() == 4 && env.device->compiles.back().source.find("// third") != std::string::npos);
+    const auto now = env.cache->GetShaderForMaterial(Lit(), &lit);
+    CHECK(now != old && env.cache->GetStats().hotReloads == 2 && env.cache->TakeReplaced());
+    env.Compiled();
+    env.device->failCompiles = true;
+    env.Touch("Lit.ps.hlsl", "// broken\n");
+    env.Frames(30);
+    CHECK(env.AllMade() && env.cache->GetShaderForMaterial(Lit(), &lit) == now && env.cache->ErrorCount() == 2);
+}
+
+// Before a scene is shown: everything at once, and a bar that says how far it is
+static void TestFinishAndWaiting()
+{
+    Env env;
+    env.Aside();
+    Material lit("lit", ShadingModel::Lit), unlit("unlit", ShadingModel::Unlit);
+    std::vector<std::pair<size_t, size_t>> said;
+    LoadProgress::SetListener([&](const std::string& what, size_t done, size_t total) { if (what == "preparing the shaders" && total > 0) said.push_back({ done, total }); });
+    env.cache->Finish();
+    CHECK(said.empty());                                                                      // nothing to wait for
+    env.device->holdAll = true;
+    env.cache->GetShaderForMaterial(Lit(), &lit);
+    env.cache->GetShaderForMaterial(Skinned(), &lit);
+    env.cache->GetShaderForMaterial(Lit(), &unlit);
+    env.cache->GetShadowCasterShader(Lit());
+    std::thread later([&] { std::this_thread::sleep_for(std::chrono::milliseconds(100)); env.device->holdAll = false; });
+    env.cache->Finish();
+    later.join();
+    CHECK(env.cache->Making() == 0 && !said.empty() && said[0].first == 0 && said[0].second == 4);
+    const uint64_t before = env.cache->Unanswered();
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &lit) && env.cache->GetShaderForMaterial(Skinned(), &lit) && env.cache->GetShaderForMaterial(Lit(), &unlit) && env.cache->Unanswered() == before);
+    LoadProgress::SetListener({});
+
+    // those that can wait are not waited for, unless somebody draws with one meanwhile
+    env.device->holdAll = true;
+    Material cutout("cutout", ShadingModel::Unlit), glowing("glowing", ShadingModel::Emissive);
+    cutout.SetAlphaTest(true);
+    env.cache->Ahead([&] { env.cache->GetShaderForMaterial(Lit(), &cutout); env.cache->GetShaderForMaterial(Lit(), &glowing); }, true);
+    CHECK(env.cache->Making() == 2);
+    env.cache->Finish();
+    CHECK(env.cache->Making() == 2);
+    env.cache->GetShaderForMaterial(Lit(), &glowing);
+    std::thread more([&] { std::this_thread::sleep_for(std::chrono::milliseconds(50)); env.device->holdAll = false; });
+    env.cache->Finish();
+    more.join();
+    CHECK(env.device->holdAll == false && env.cache->GetShaderForMaterial(Lit(), &glowing));
+    {
+        const ShaderCache::Waiting whole(*env.cache);                                          // asked for ahead: not even then
+        env.device->holdAll = true;
+        Material sky("sky", ShadingModel::Sky);
+        env.cache->Ahead([&] { CHECK(!env.cache->GetShaderForMaterial(Lit(), &sky)); });
+        env.device->holdAll = false;
+    }
+    CHECK(env.AllMade());
+
+    // whoever must have it now: one that is on its way, and one that is not
+    env.device->holdAll = true;
+    CHECK(!env.cache->GetShaderForMaterial(Basic(), &lit));
+    std::thread again([&] { std::this_thread::sleep_for(std::chrono::milliseconds(50)); env.device->holdAll = false; });
+    {
+        const ShaderCache::Waiting whole(*env.cache);
+        const uint64_t asked = env.cache->Unanswered();
+        CHECK(env.cache->GetShaderForMaterial(Basic(), &lit) && env.cache->GetShaderForMaterial(Basic(), &unlit) && env.cache->Unanswered() == asked && env.cache->Making() == 0);
+    }
+    again.join();
+    Material blended("blended", ShadingModel::Unlit);
+    blended.SetAlphaTest(true);
+    CHECK(!env.cache->GetShaderForMaterial(Basic(), &blended) && env.cache->Making() == 1);    // and then nobody waits again
+}
+
+static void TestTheUrgentFirst()
+{
+    ShaderQueue queue;
+    std::vector<std::shared_ptr<ShaderMaking>> jobs;
+    for (const bool canWait : { true, true, false, true, false }) { jobs.push_back(std::make_shared<ShaderMaking>()); jobs.back()->canWait = canWait; queue.Add(jobs.back()); }
+    CHECK(queue.Next() == jobs[2]);
+    jobs[3]->canWait = false;                                                                 // somebody draws with it now
+    CHECK(queue.Next() == jobs[3] && queue.Next() == jobs[4] && queue.Next() == jobs[0]);
+    queue.Clear();
+    CHECK(jobs[1]->done && !jobs[0]->done && !queue.Next());
+}
+
+static void TestTheCacheGoesMeanwhile()
+{
+    Env env;
+    env.Aside();
+    env.device->holdAll = true;
+    Material lit("lit", ShadingModel::Lit);
+    size_t asked = 0;
+    const VertexLayout layouts[] = { Lit(), Skinned(), Basic() };
+    for (const VertexLayout& layout : layouts)
+        for (uint32_t features = 0; features < 32; ++features) { env.cache->GetShaderForMaterial(layout, &lit, features * ShaderFeature::AmbientTarget); ++asked; }
+    const size_t making = env.cache->Making();
+    env.cache->ClearCache();                                                                  // forgets them, and may ask anew
+    CHECK(making == asked && env.cache->Making() == 0 && !env.cache->GetShaderForMaterial(Lit(), &lit) && env.cache->Making() == 1);
+    std::thread later([&] { std::this_thread::sleep_for(std::chrono::milliseconds(50)); env.device->holdAll = false; });
+    env.cache.reset();
+    later.join();
+    CHECK(env.device->compiles.size() < 2 * asked);                                           // those that had not begun are left
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -1019,6 +1282,13 @@ int main()
         { "cut-out caster: programs, defines, hot reload", TestCutoutShadowCasterPrograms },
         { "material graphs: variants, failures, shadows", TestMaterialGraphs },
         { "material graphs: made aside",                  TestGraphsAside },
+        { "made aside: nobody waits, one answer a frame", TestMadeAside },
+        { "made aside: the nearest one stands in",        TestTheNearestStandsIn },
+        { "made aside: what does not compile",            TestFailuresAside },
+        { "made aside: a changed file",                   TestReloadAside },
+        { "made aside: waiting for all, waiting for one", TestFinishAndWaiting },
+        { "made aside: what is urgent comes first",       TestTheUrgentFirst },
+        { "made aside: the cache goes meanwhile",         TestTheCacheGoesMeanwhile },
         { "pruning",                                      TestPruning },
         { "a cache hit allocates nothing",                TestAHitAllocatesNothing },
     };

@@ -48,6 +48,11 @@ namespace DXEngine
         return m_Constants != nullptr;
     }
 
+    void TonemapPass::Programs(const FrameContext& ctx, std::vector<const char*>& programs) const
+    {
+        programs.push_back("Tonemap.ps.hlsl");
+    }
+
     void TonemapPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;
@@ -59,6 +64,11 @@ namespace DXEngine
         // pipeline is looked up by the program's identity, so an edit of Tonemap.ps.hlsl shows without a restart.
         std::shared_ptr<ShaderProgram> program = ctx.services->shaders->GetPostProcessShader("Tonemap.ps.hlsl");
         std::shared_ptr<RHI::IPipeline> pipeline = ctx.services->resources->GetFullscreenPipeline(program);
+        if (!pipeline && ctx.services->shaders->IsMaking("Tonemap.ps.hlsl"))
+        {
+            cmd->ClearRenderTarget(output, 0.0f, 0.0f, 0.0f, 1.0f);           // (it is there in a moment)
+            return;
+        }
         if (!pipeline)
         {
             // Never leave the output unwritten: a view texture that nobody wrote is transparent, and the editor shows a blank

@@ -59,6 +59,11 @@ namespace DXEngine
         return l.texture.get();
     }
 
+    void ScreenPass::Programs(const FrameContext& ctx, std::vector<const char*>& programs) const
+    {
+        if (ctx.screen) programs.push_back(ShaderCache::kScreenPixelShader);
+    }
+
     void ScreenPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;

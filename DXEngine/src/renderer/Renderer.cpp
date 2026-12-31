@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "core/CpuProfiler.h"
+#include "core/LoadProgress.h"
 #include "core/Log.h"
 #include "Renderer.h"
 
@@ -11,6 +12,7 @@
 #include "Cache/ResourceCache.h"
 #include "MaterialSystem.h"
 #include "ShaderCache.h"
+#include "ShadersAhead.h"
 #include "Passes/ClearPass.h"
 #include "Passes/CoverPass.h"
 #include "Core/GpuProfiler.h"
@@ -53,6 +55,7 @@
 #include <cassert>
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <unordered_map>
 
 namespace DXEngine
@@ -248,6 +251,16 @@ namespace DXEngine
         return m_Impl ? m_Impl->services.device : std::shared_ptr<RHI::IGraphicsDevice>();
     }
 
+    void Renderer::NeverWaitForShaders()
+    {
+        if (!m_Impl) return;
+        ShaderCacheConfig config = m_Impl->services.shaders->GetConfig();
+        config.compileAside = true;
+        m_Impl->services.shaders->SetConfig(config);
+    }
+
+    bool Renderer::ShadersReady() const { return !m_Impl || m_Impl->services.shaders->Making() == 0; }
+
     std::shared_ptr<ShaderCache> Renderer::GetShaderCache() const
     {
         return m_Impl ? m_Impl->services.shaders : std::shared_ptr<ShaderCache>();
@@ -324,15 +337,21 @@ namespace DXEngine
 
         Impl& g = *m_Impl;
         FrameContext& f = g.frame;
+        ShaderCache& shaders = *g.services.shaders;
         const bool firstView = (g.viewsThisFrame == 0);
         ++g.viewsThisFrame;
         if (firstView)       // one delta per FRAME, not per view
         {
             g.frameDelta = std::max(0.0f, g.time - g.lastFrameTime);
             g.lastFrameTime = g.time;
-            if (g.services.shaders) g.services.shaders->Update();     // counts the frame; with hot reload on, notices changed shader files
-            if (g.services.shaders && g.services.shaders->TakeReplaced() && g.services.resources) g.services.resources->DropReplacedPrograms();      // (a material graph's)
+            shaders.Update();                             // puts in place what was made meanwhile; with hot reload on, notices changed shader files
+            if (shaders.TakeReplaced()) g.services.resources->DropReplacedPrograms();
         }
+        // The loading bar is up until this picture is there: it is made whole, however long its shaders take. From then on nobody waits for one.
+        const bool holding = LoadProgress::Holding();
+        std::optional<ShaderCache::Waiting> whole;
+        if (holding) whole.emplace(shaders);
+        const bool newScene = scene && view.m_LastScene != scene;
 
         f.BeginFrame(g.frameDelta, g.time, g.worldTime);
         f.camera = camera;
@@ -473,7 +492,16 @@ namespace DXEngine
             { DX_CPU_SCOPE("Shadow planning"); g.shadows.Update(f, g.extraction, ec); }                          // which lights cast, where their tiles are, which casters
             g.extraction.SetHidden(nullptr);
         }
+        // All the shaders of the scene, also those of what is not in view: side by side, not one after the other by the draws that need them.
+        if (shaders.GetConfig().compileAside && (holding || newScene) && !view.IsForLight())
+        {
+            DX_CPU_SCOPE("Shaders ahead");
+            shaders.Ahead([&] { ShadersAhead::AskForView(f, g.graph, g.extraction); });
+            if (holding) shaders.Finish();
+            shaders.Ahead([&] { ShadersAhead::AskForTheRest(f, g.extraction); }, true);
+        }
         if (firstView) { DX_CPU_SCOPE("Impostors"); g.impostors.Update(f); }                                       // pictures of what is far away, a few a frame
+        const uint64_t unanswered = shaders.Unanswered();
         { DX_CPU_SCOPE("Instance upload"); g.instances.Upload(f); }                                              // world matrices of every draw -> instance buffers
         { DX_CPU_SCOPE("Lights and clusters"); g.lights.Upload(f); }                                                 // scene lights + environment -> lightBuffer
         g.probes.Upload(f);                                                 // the Reflection probes in view -> f.ibl
@@ -488,6 +516,7 @@ namespace DXEngine
         g.cmd->End();
         { DX_CPU_SCOPE("Submit"); g.services.device->Submit(g.cmd.get()); }
 
+        f.stats.shadersAwaited = static_cast<uint32_t>(shaders.Unanswered() - unanswered);
         view.m_Stats = f.stats;
         f.scene.Clear();             // drop the scene pointer now, not at the start of the next frame
         f.highlights = nullptr;
@@ -525,7 +554,8 @@ namespace DXEngine
         g.pendingCamera.reset();
         g.inScene = false;
         Render(*m_Main, scene, camera);
-        if (scene) UpdateReflectionProbes(*scene, camera, false, nullptr);
+        // (not behind the loading bar: their pictures come a frame or two later, and nobody waits there for what only they need)
+        if (scene && !(LoadProgress::Holding() && g.services.shaders->GetConfig().compileAside)) UpdateReflectionProbes(*scene, camera, false, nullptr);
     }
 
     // ------------------------------------------------------------------ Reflection probes
@@ -577,7 +607,9 @@ namespace DXEngine
     bool Renderer::CaptureReflectionProbes(Scene& scene)
     {
         bool complete = false;
-        if (m_Impl) UpdateReflectionProbes(scene, nullptr, true, &complete);
+        if (!m_Impl) return false;
+        const ShaderCache::Waiting whole(*m_Impl->services.shaders);        // (they are wanted now)
+        UpdateReflectionProbes(scene, nullptr, true, &complete);
         return complete;
     }
 

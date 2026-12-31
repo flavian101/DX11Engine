@@ -80,6 +80,10 @@ namespace DXEngine
         // casters with different cut-out materials in different draws.
         bool DrawDepth(FrameContext& ctx, const ShadowCaster& caster, uint32_t lod, uint32_t firstInstance, uint32_t instanceCount);
 
+        // What a draw asks of its shader besides what the material and the mesh say (ShaderFeature). 'ambient': there is a second picture for the light
+        // from all around (SceneOutput::ambient). One place: what is made ahead (ShadersAhead) must be what is drawn with.
+        static uint32_t PassFeatures(const Material& material, bool ambient, bool solidPart, bool ripples, bool waves, bool impostor, bool givesWay);
+
     private:
         void LoadCamera(FrameContext& ctx, bool steady = false);          // m_View / m_Proj / m_CameraPos from the camera (identity when there is none)
         void UploadFrameConstants();                 // b0, from m_View / m_Proj

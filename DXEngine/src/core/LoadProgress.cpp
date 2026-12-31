@@ -70,6 +70,8 @@ namespace DXEngine
             Finished();
         }
 
+        bool Holding() { return Mine().frames > 0; }
+
         void StopWhen(const std::atomic<bool>* flag) { Mine().stop = flag; }
         const std::atomic<bool>* StopFlag() { return Mine().stop; }
         bool Stopping() { const std::atomic<bool>* flag = StopFlag(); return flag && flag->load(std::memory_order_relaxed); }

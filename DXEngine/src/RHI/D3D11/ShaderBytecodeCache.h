@@ -32,6 +32,23 @@ namespace DXEngine::RHI
         bool Write(const std::string& file, const void* bytecode, size_t size);
         void Forget(const std::string& file);
 
+        // While one of these lives, no other thread gets one for the same file: many shaders that are made side by side are the same text once
+        // the preprocessor is through (a vertex shader does not care how many textures there are), and one of them is enough. Whoever had to wait
+        // looks once more whether it is there now. "": nothing to wait for.
+        class Compiling
+        {
+        public:
+            explicit Compiling(const std::string& file);
+            ~Compiling();
+            Compiling(const Compiling&) = delete;
+            Compiling& operator=(const Compiling&) = delete;
+            bool Waited() const { return m_Waited; }
+
+        private:
+            std::string m_File;
+            bool m_Waited = false;
+        };
+
         struct Stats { uint32_t read = 0, compiled = 0; };
         Stats GetStats();
         void CountCompile();

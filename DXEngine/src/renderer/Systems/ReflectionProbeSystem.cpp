@@ -330,12 +330,19 @@ namespace DXEngine
 
     bool ReflectionProbeSystem::TakePicture(const Frame& frame)
     {
+        // A shader is still being made: something would be missing in the picture, for as long as it stays. The same one again in the next frame.
+        ShaderCache& shaders = *m_Services->shaders;
+        const uint64_t unanswered = shaders.Unanswered();
+        for (const char* filter : { "ProbeBlur.ps.hlsl", "ProbeLight.ps.hlsl" }) shaders.GetPostProcessShader(filter);
+        if (shaders.Unanswered() != unanswered) return false;
+
         Slot& slot = m_Slots[m_Work.slot];
         const auto camera = std::make_shared<Camera>();
         AimAt(*camera, m_Work.face, m_Work.at, frame.eye ? frame.eye->GetFarPlane() : 1000.0f);
         m_Drawing = true;
         RHI::ITexture* picture = frame.draw(camera, m_Work.hidden);
         m_Drawing = false;
+        if (shaders.Unanswered() != unanswered) return false;
         if (!picture || picture->GetWidth() != kPictureSize || picture->GetHeight() != kPictureSize)
         {
             slot.wanted = false;                         // (it has been said why; not every frame again)

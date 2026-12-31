@@ -84,6 +84,11 @@ namespace DXEngine
         return &oldest;
     }
 
+    void BloomPass::Programs(const FrameContext& ctx, std::vector<const char*>& programs) const
+    {
+        if (ctx.environment.bloom.enabled) programs.insert(programs.end(), { "BloomDownsample.ps.hlsl", "BloomUpsample.ps.hlsl" });
+    }
+
     void BloomPass::Execute(FrameContext& ctx)
     {
         ctx.bloom = nullptr;

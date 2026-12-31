@@ -59,6 +59,8 @@ namespace DXEngine
         };
 
         void Judge(Thing& thing);
+        // Are the shaders there that its pictures are taken with, and those that draw them afterwards? Asking has them made.
+        bool ShadersReady(const Thing& thing, bool ambient) const;
         bool MakeSheets(Thing& thing);
         bool MakeTargets();
         bool TakeView(FrameContext& ctx, Thing& thing, uint32_t view);

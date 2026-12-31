@@ -24,6 +24,7 @@ namespace DXEngine
         void Execute(FrameContext& ctx) override;
         void Shutdown() override { m_Targets.clear(); m_Constants.reset(); }
         std::string GetName() const override { return "CloudPass"; }
+        void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
 
     private:
         RHI::ITexture* TargetFor(FrameContext& ctx, uint32_t width, uint32_t height);

@@ -5,6 +5,7 @@
 #include "renderer/Systems/WavesGpu.h"
 #include "../Impostors/Impostor.h"
 #include <deque>
+#include <functional>
 #include "../Core/RenderTypes.h"
 #include "../Core/SeeThrough.h"
 #include <DirectXCollision.h>
@@ -115,6 +116,21 @@ namespace DXEngine
         static constexpr uint32_t kNoPlace = UINT32_MAX;
         void ExtractShadowCasters(Scene& scene, std::vector<ShadowCaster>& items, std::vector<DirectX::BoundingSphere>& bounds,
                                   const ExtractionCamera* camera = nullptr, const FoundInScene* among = nullptr, std::vector<uint32_t>* places = nullptr) const;
+
+        // One way in which something in the scene can be drawn: what decides its shaders.
+        struct Look
+        {
+            const Mesh& mesh;
+            const Material& material;
+            bool casts = false, moves = false;       // it may throw a shadow; it is an object, which may move
+            bool holes = false;                      // ... and leaves out the holes of the material's picture then (ShadowCaster::CutoutMaterial)
+            bool ripples = false, waves = false;     // as in a DrawItem
+            bool impostor = false, givesWay = false;
+            bool bake = false;                       // not drawn: its picture is taken (ImpostorSystem)
+        };
+        // Everything there is, wherever the camera looks, also what is not shown now: the same ones many times over, in no order. After an Extract of
+        // the scene (that hands the ground its pictures); SetImpostors must still be set.
+        void EachLook(Scene& scene, const std::function<void(const Look&)>& use) const;
 
         // What the camera sees, in the world: a frustum, or the box of an orthographic one.
         static ViewVolume BuildFrustum(const ExtractionCamera& camera);

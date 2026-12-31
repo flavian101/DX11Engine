@@ -71,8 +71,12 @@ namespace DXEngine::RHI
             if (SUCCEEDED(D3DPreprocess(desc.sourceCode.c_str(), desc.sourceCode.length(), desc.debugName.c_str(), nullptr,
                                         D3D_COMPILE_STANDARD_FILE_INCLUDE, text.GetAddressOf(), ignored.GetAddressOf())))
                 cached = ShaderBytecodeCache::FileFor(text->GetBufferPointer(), text->GetBufferSize(), desc.entryPoint, GetShaderProfile(desc.stage), flags);
+        }
+        const auto kept = [&]
+        {
             std::vector<uint8_t> bytes;
-            if (ShaderBytecodeCache::Read(cached, bytes) && SUCCEEDED(D3DCreateBlob(bytes.size(), m_Bytecode.ReleaseAndGetAddressOf())))
+            if (!ShaderBytecodeCache::Read(cached, bytes)) return false;
+            if (SUCCEEDED(D3DCreateBlob(bytes.size(), m_Bytecode.ReleaseAndGetAddressOf())))
             {
                 std::memcpy(m_Bytecode->GetBufferPointer(), bytes.data(), bytes.size());
                 if (SUCCEEDED(CreateObject(device, desc.stage)))
@@ -83,7 +87,11 @@ namespace DXEngine::RHI
                 ShaderBytecodeCache::Forget(cached);             // the device does not take it (a damaged file): compiled like a new one
                 m_Bytecode.Reset();
             }
-        }
+            return false;
+        };
+        if (kept()) return true;
+        const ShaderBytecodeCache::Compiling alone(cached);      // (another thread may be at the very same one)
+        if (alone.Waited() && kept()) return true;
 
         ShaderBytecodeCache::CountCompile();
         ComPtr<ID3DBlob> errorBlob;

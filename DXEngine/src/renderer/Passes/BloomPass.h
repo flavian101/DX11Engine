@@ -30,6 +30,7 @@ namespace DXEngine
         void Execute(FrameContext& ctx) override;
         void Shutdown() override { m_Chains.clear(); m_Constants.reset(); }
         std::string GetName() const override { return "BloomPass"; }
+        void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
 
         static constexpr uint32_t kMaxLevels = 7;       // 1080p: 540 .. 8 pixels high
         static constexpr uint32_t kMinLevelSize = 8;    // no level smaller than this on its shorter side

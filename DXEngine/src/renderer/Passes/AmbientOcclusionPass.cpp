@@ -86,6 +86,11 @@ namespace DXEngine
         return &oldest;
     }
 
+    void AmbientOcclusionPass::Programs(const FrameContext& ctx, std::vector<const char*>& programs) const
+    {
+        if (ctx.targets.ambient) programs.insert(programs.end(), { "AmbientOcclusionDepth.ps.hlsl", "AmbientOcclusion.ps.hlsl", "AmbientOcclusionBlur.ps.hlsl", "AmbientOcclusionApply.ps.hlsl" });
+    }
+
     void AmbientOcclusionPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;

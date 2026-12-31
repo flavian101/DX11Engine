@@ -19,6 +19,7 @@
 #include "renderer/Environment/EnvironmentBake.h"
 #include "renderer/Environment/EnvironmentMap.h"
 #include "renderer/Renderer.h"
+#include "renderer/ShaderCache.h"
 #include "renderer/Systems/ReflectionProbeSystem.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/Material.h"
@@ -41,6 +42,7 @@
 #include <fstream>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 #include <windows.h>
 
@@ -425,6 +427,43 @@ int main(int argc, char** argv)
     const XMFLOAT3 whole{ 2 * kX, 2 * kY, 2 * kZ };
     // where (x, z) of the world is in the picture, on the row in the middle: +x is to the left
     const auto px = [](float x, float z) { return mid - static_cast<int>(std::lround(x / (4.0f - z) / std::tan(0.4f) * mid)); };
+
+    // ---- while the shaders of the walls are still being made nothing is taken: such a picture would stay, with holes in it. (First: they are not there yet.)
+    {
+        Stage s(renderer);
+        Room(s, cube);
+        // Walls whose shader takes long: that of a lit surface, which glows. And one the view does not need as well: its own has the ambient occlusion.
+        for (const auto [id, renderer_] : s.scene.Registry().view<MeshRendererComponent>().each())
+        {
+            const XMFLOAT4 colour = renderer_.materials[0]->GetProperties().diffuseColor;
+            auto lit = Matte(0.0f);
+            lit->SetEmissiveColor(colour);
+            lit->SetEmissiveIntensity(1.0f);
+            renderer_.materials[0] = lit;
+        }
+        s.environment.ambientOcclusion.enabled = true;
+        s.Add(pane, Mirror(0.0f), { 0, 0, -2 });
+        Entity probe = s.Probe({ 0, 0, 0 }, whole);
+        const auto aside = [&](bool on) { ShaderCacheConfig c = renderer.GetShaderCache()->GetConfig(); c.compileAside = on; renderer.GetShaderCache()->SetConfig(c); };
+        aside(true);
+        int frames = 0, whileMaking = 0;
+        for (; frames < 6000 && renderer.GetReflectionProbeState(s.scene.GetUuid(probe)) != ReflectionProbeState::Ready; ++frames)
+        {
+            s.Ready();
+            renderer.BeginScene(s.camera);
+            renderer.Submit(s.scene);
+            renderer.EndScene();
+            renderer.Present();
+            whileMaking += renderer.GetShaderCache()->Making() > 0;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        aside(false);
+        s.environment.ambientOcclusion.enabled = false;
+        std::printf("a probe whose shaders are made aside: ready after %d frames, %d of them before the shaders were\n", frames, whileMaking);
+        CHECK(renderer.GetReflectionProbeState(s.scene.GetUuid(probe)) == ReflectionProbeState::Ready && whileMaking > 0);
+        const Light l = s.Draw();
+        CHECK(Near(l(px(0.4615f + 0.25f, -2), mid), kWall[5], 0.08f) && Near(l(px(-1.0f, -2), mid), kWall[6], 0.05f));
+    }
 
     // ---- which wall, and where on it. The mirror is at z = -2, the eye at z = 4: what it shows at x is on the wall behind the eye at x + x * 7 / 6,
     // so the edge at 1 shows at 0.4615. From the middle of the room and endlessly far away it would be at x / 6 * 5 = 1: 1.2.

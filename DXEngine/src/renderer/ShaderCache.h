@@ -4,19 +4,23 @@
 #include "resources/material/Material.h"
 #include "resources/shader/ShaderProgram.h"
 #include "resources/material/graph/MaterialGraph.h"
+#include "ShaderMaking.h"
 #include <atomic>
 #include <functional>
 #include <set>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <string>
 #include <utility>
+#include <array>
 #include <mutex>
 #include <vector>
 
 namespace DXEngine {
 
     class MaterialGraphAsset;
+    class JobSystem;
 
     // ========== SHADER FEATURE FLAGS ==========
     // What a shader variant is compiled WITH, besides the textures. (Which textures a material has is not a feature
@@ -102,11 +106,12 @@ namespace DXEngine {
         bool enableHotReload = false;
         bool enableDebugInfo = false;
         bool enableOptimization = true;
-        bool precompileCommonVariants = false; // nine variants without any texture, whether a scene uses them or not: a start does not wait for them
         size_t maxCachedVariants = 256;
         size_t hotReloadCheckFrames = 30;      // with hot reload on: look at the files' modification times every this many Update() calls
-        bool compileGraphsAside = false;       // the shaders of material graphs (ShaderCacheGraphs.cpp): on a worker, with what was there before drawn until they
-                                               // are ready. For an editor; a game makes them while it loads, like all others
+        // Shaders are made by workers of the cache's own, and nobody who draws waits for one: what is not ready is drawn with the nearest one that is, or
+        // left out, until Update() puts it in its place between two frames. For whatever shows frames as they come (the editor, a game). Off, asking
+        // for a shader is waiting for it: every picture is a whole one (tests, tools).
+        bool compileAside = false;
 
         // Fallback shaders
         std::string fallbackVertexShader = "Standard.vs.hlsl";
@@ -129,10 +134,11 @@ namespace DXEngine {
         size_t cacheMisses = 0;
         size_t compilationFailures = 0;
         size_t hotReloads = 0;
+        size_t waitedFor = 0;                   // programs that somebody waited for at the moment they were needed: one after the other, not made ahead
 
         void Reset() {
             totalVariants = cacheHits = cacheMisses = 0;
-            compilationFailures = hotReloads = 0;
+            compilationFailures = hotReloads = waitedFor = 0;
         }
 
         float GetHitRate() const {
@@ -144,6 +150,18 @@ namespace DXEngine {
     };
 
     
+    // ==================================================================
+    // ShaderCache: every shader program there is, by what it is for.
+    //
+    // Asking for one costs a lookup. The first time, it has to be made, and that takes from milliseconds (compiled before: ShaderBytecodeCache) to
+    // seconds. With ShaderCacheConfig::compileAside no frame waits for that:
+    //   * Before a scene is shown, the renderer asks for everything the scene can need, seen or not (Renderer, ShadersAhead.h), and waits for all
+    //     of it at once behind the loading bar (Finish), made side by side.
+    //   * What turns up later all the same (a material that was changed, a thing that starts to fade) is made while the frames go on.
+    // Whoever takes a picture that stays (a probe, a thumbnail) can see by Unanswered() whether something was missing in it.
+    //
+    // Within a frame a request always gets the same answer: the depth pre-pass and the colour pass must draw with the same program.
+    // ==================================================================
     class ShaderCache {
     public:
         explicit ShaderCache(std::shared_ptr<RHI::IGraphicsDevice> device);
@@ -152,11 +170,37 @@ namespace DXEngine {
         // Initialization
         bool Initialize(const ShaderCacheConfig& config = {});
         void Shutdown();
-        // Once per frame (the Renderer does it): counts frames, and with hot reload on, every hotReloadCheckFrames frames looks for
-        // shader files that changed (a variant's own files and everything they #include) and rebuilds the variants made from them.
+        // Once per frame (the Renderer does it), before anything is drawn: puts in place what the workers have made, counts frames, and with hot
+        // reload on, every hotReloadCheckFrames frames looks for shader files that changed (a variant's own files and everything they #include) and
+        // makes the programs that came from them again.
         void Update();
 
-        // Main Interface - Get shader for mesh/material combination
+        // ---- made aside (ShaderCacheConfig::compileAside)
+        // How many are being made.
+        size_t Making() const;
+        // Is this post-process program (GetPostProcessShader) being made? Then that there is none is no error.
+        bool IsMaking(const std::string& pixelShaderFile) const;
+        // Waits until none is, puts them in place and says how far it is ("preparing the shaders", LoadProgress). Not in the middle of a picture.
+        void Finish();
+        // What is asked for in 'ask' is made aside even while somebody waits (Waiting): it is asked for to be made side by side.
+        // 'canWait': of no picture that is shown: Finish does not wait for those.
+        void Ahead(const std::function<void()>& ask, bool canWait = false);
+        // Goes up with every request that got the nearest thing or nothing because its shader is still being made. The same before and after a
+        // picture: it is as it should be.
+        uint64_t Unanswered() const;
+        // While one of these lives, whoever asks waits, as without compileAside.
+        class Waiting {
+        public:
+            explicit Waiting(ShaderCache& cache) : m_Cache(cache) { ++m_Cache.m_Waiting; }
+            ~Waiting() { --m_Cache.m_Waiting; }
+            Waiting(const Waiting&) = delete;
+            Waiting& operator=(const Waiting&) = delete;
+        private:
+            ShaderCache& m_Cache;
+        };
+
+        // Main Interface - Get shader for mesh/material combination. Null: it is being made and nothing like it is there (leave the draw out), or
+        // neither it nor the fallback compiles.
         std::shared_ptr<ShaderProgram> GetShaderForMaterial(
             const VertexLayout& layout,
             const Material* material,
@@ -164,7 +208,7 @@ namespace DXEngine {
         );
 
         // Direct variant access
-        // 'layout' is what the key's layoutHash was made from: it is only read when the variant has to be compiled.
+        // 'layout' is what the key's layoutHash was made from.
         std::shared_ptr<ShaderProgram> GetShaderVariant(const ShaderVariantKey& key, const VertexLayout& layout);
         std::shared_ptr<ShaderProgram> GetFallbackShader(ShadingModel model);
 
@@ -175,7 +219,7 @@ namespace DXEngine {
         // then also has a pixel shader (ShadowCaster.ps.hlsl) that discards the holes of the material's picture, so a leaf card
         // casts the shadow of its leaf. Only the two slots that decide alpha split the variants (diffuse texture, opacity map),
         // and only when the mesh has UVs to read them with: a cut-out without pictures is one variant per layout kind.
-        // Returns nullptr when the shader cannot be compiled.
+        // Returns nullptr when the shader cannot be compiled, or is not ready.
         std::shared_ptr<ShaderProgram> GetShadowCasterShader(const VertexLayout& layout, const Material* cutout = nullptr);
 
         // Which of the kShadowCasterVariants programs this is. Pure (tested). Solid: 0 static, 1 skinned. Cut-out:
@@ -195,7 +239,7 @@ namespace DXEngine {
         // A fullscreen post-process program: Fullscreen.vs.hlsl (one triangle made from the vertex index, no vertex buffer) plus the
         // given pixel shader file (e.g. "Tonemap.ps.hlsl"). Built on the first request and kept; hot reload rebuilds it when either
         // file (or something it includes) changes, and a rebuild that fails keeps the program that was drawing.
-        // Returns nullptr when it cannot be compiled (the error is in GetErrors()).
+        // Returns nullptr when it cannot be compiled (the error is in GetErrors()), or is not ready (IsMaking).
         std::shared_ptr<ShaderProgram> GetPostProcessShader(const std::string& pixelShaderFile);
 
         // The program that draws particles: Particle.vs.hlsl (camera-facing quads made from SV_VertexID and SV_InstanceID, the particles
@@ -208,16 +252,6 @@ namespace DXEngine {
         // And for what a game has over its picture (ScreenPass): Screen.vs.hlsl.
         static constexpr const char* kScreenPixelShader = "Screen.ps.hlsl";
 
-        // Base shader loading (without variants)
-        bool LoadBaseShader(const std::string& name,
-            const std::string& vsPath,
-            const std::string& psPath);
-        std::shared_ptr<ShaderProgram> GetBaseShader(const std::string& name);
-
-        // Precompilation
-        void PrecompileCommonVariants();
-        void PrecompileVariantForMaterial(ShadingModel model);
-
         // Cache Management
         void ClearCache();
         void PruneUnusedVariants();
@@ -225,13 +259,13 @@ namespace DXEngine {
         // Hot Reload
         // Turning it on makes the cache watch the files of every variant it has built so far, and of every one it builds later.
         void EnableHotReload(bool enable);
-        // Rebuilds, right now, every variant (and shadow caster) that depends on this file. A rebuild that fails keeps the program
-        // that was drawing, so a typo in the middle of an edit does not make things disappear; the error is in GetErrors().
+        // Makes every program that depends on this file again (right now; with compileAside, by the workers). One that does not compile any more
+        // keeps the program that was drawing, so a typo in the middle of an edit does not make things disappear; the error is in GetErrors().
         void ReloadShader(const std::string& shaderPath);
         void ReloadAllShaders();
 
         // Compile errors
-        // Called for each failed compile, on the thread that asked for the shader, with the cache locked: do not call back into the cache.
+        // Called for each failed compile, on the thread that draws, with the cache locked: do not call back into the cache.
         void SetErrorHandler(std::function<void(const ShaderCompileError&)> handler);
         // The failures that have not been followed by a successful compile of the same shader. Empty = everything compiles.
         std::vector<ShaderCompileError> GetErrors() const;
@@ -240,10 +274,10 @@ namespace DXEngine {
         // ========== MATERIAL GRAPHS (ShaderCacheGraphs.cpp) ==========
         // What the compiler said about a graph (MaterialGraphAsset::Id), by node. Empty: its last version compiles, or was not made yet.
         std::vector<GraphProblem> GetGraphProblems(uint64_t graph) const;
-        // Is a shader of it being made? (compileGraphsAside)
+        // Is a shader of it being made?
         bool IsMakingGraph(uint64_t graph) const;
         // True once after Update() replaced programs: what was made for the old ones can go (ResourceCache::DropReplacedPrograms).
-        bool TakeReplaced() { return std::exchange(m_GraphsReplaced, false); }
+        bool TakeReplaced() { return std::exchange(m_Replaced, false); }
         // Changes when a program of a graph takes the place of what was drawn: pictures taken before (a thumbnail) are old then.
         uint64_t GraphGeneration() const { return m_GraphGeneration; }
 
@@ -263,40 +297,37 @@ namespace DXEngine {
         const ShaderCacheConfig& GetConfig() const { return m_Config; }
 
     private:
-        // Shader Entry for base shaders
-        struct ShaderEntry {
-            std::shared_ptr<ShaderProgram> program;
-            std::string vsPath;
-            std::string psPath;
-            uint64_t lastModified = 0;
-        };
-
-        // Variant Entry with usage tracking
-        struct VariantEntry {
-            std::shared_ptr<ShaderProgram> program;
-            size_t lastUsedFrame = 0;
-            std::string vsPath;
-            std::string psPath;
-            VertexLayout layout;                       // what the variant was compiled for: a hot reload compiles it again with it
+        // One program: what it is made of, and what there is of it. The same for all of them, whatever they are for.
+        enum class Kind : uint8_t { Variant, Fallback, Other };
+        struct Entry {
+            Kind kind = Kind::Other;
+            bool failed = false;                       // it does not compile. Asking again does not try again (that would be a compile per draw per frame
+                                                       // while a shader is broken): a file it depends on has to change, or ReloadAllShaders()
+            bool stale = false;                        // a file changed while it was being made: once more
+            ShaderRecipe recipe;                       // empty: nobody has asked for it
+            std::shared_ptr<ShaderProgram> program;    // what is drawn with. Null: it is being made, or it does not compile
+            std::shared_ptr<ShaderMaking> job;         // being made
             std::vector<std::string> dependencies;     // the shader files and everything they #include (normalized paths)
+            size_t lastUsedFrame = 0;
+            std::shared_ptr<ShaderProgram> nearest;    // a variant's, while it is being made: what stands in for it, looked for once ...
+            uint64_t nearestOf = UINT64_MAX;           // ... for each time something was put in place (m_Placed)
         };
+        // All with the lock held.
+        std::shared_ptr<ShaderProgram> ProgramOf(Entry& entry);        // makes it, or has it made, when there is none
+        void Begin(Entry& entry, bool again);
+        std::shared_ptr<ShaderMaking> Order(ShaderRecipe recipe, bool again);      // done already when it is waited for
+        void Place(Entry& entry);                                      // its job is done: takes over what came of it
+        bool Waits() const { return !m_Config.compileAside || (m_Waiting > 0 && !m_Ahead); }
+        void PlaceWhatIsDone();
+        void ForEachEntry(const std::function<void(Entry&)>& use);
+        void Reload(const std::function<bool(const std::vector<std::string>&)>& wanted, const std::string& what);
+        void ReloadCounted(std::optional<bool> made);
+        std::shared_ptr<ShaderProgram> Nearest(const ShaderVariantKey& key, Entry& entry);
+        std::shared_ptr<ShaderProgram> Variant(const ShaderVariantKey& key, const VertexLayout& layout, bool& broken);
 
-        // Core Compilation
-        // 'dependencies', when given, receives the files the program was made from: both shader files and everything they #include.
-        std::shared_ptr<ShaderProgram> CreateShaderVariant(
-            const ShaderVariantKey& key, const VertexLayout& layout, std::vector<std::string>* dependencies = nullptr);
-
-        std::shared_ptr<RHI::IShader> CompileShaderFromFile(
-            const std::string& path,
-            RHI::ShaderStage stage,
-            const std::string& defines = "",
-            std::vector<std::string>* dependencies = nullptr
-        );
-
-        std::shared_ptr<ShaderProgram> ShadowCasterProgram(size_t index);       // built when first asked for
-        std::shared_ptr<ShaderProgram> BuildShadowCaster(size_t index, std::vector<std::string>* dependencies);
-
-        std::shared_ptr<ShaderProgram> BuildPostProcess(const std::string& pixelShaderFile, std::vector<std::string>* dependencies);
+        ShaderRecipe VariantRecipe(const ShaderVariantKey& key, const VertexLayout& layout);
+        ShaderRecipe CasterRecipe(size_t index) const;
+        std::shared_ptr<ShaderProgram> ShadowCasterProgram(size_t index);
         static std::string VertexShaderOfPostProgram(const std::string& pixelShaderFile);   // Fullscreen.vs.hlsl, or Particle.vs.hlsl for the particle pixel shader
         // The variants with a graph have a table of their own, so that no other lookup knows of them. One entry per variant and graph; it draws
         // its last program that compiled while a newer one is made. Shadow casters and MotionPass's (what a cut-out leaves out) are in it, too.
@@ -307,41 +338,25 @@ namespace DXEngine {
             bool operator==(const GraphKey&) const = default;
         };
         struct GraphKeyHash { size_t operator()(const GraphKey& key) const { return ShaderVariantKeyHash{}(key.variant) ^ (static_cast<size_t>(key.graph) * 0x9E3779B97F4A7C15ull); } };
-        struct GraphJob
-        {
-            RHI::ShaderDesc desc;
-            uint32_t version = 0;                  // MaterialGraphAsset::CodeVersion
-            std::string message;
-            std::shared_ptr<RHI::IShader> shader;
-            std::atomic<bool> done{ false };
-        };
         struct GraphEntry
         {
             std::weak_ptr<const MaterialGraphAsset> graph;
             std::shared_ptr<ShaderProgram> program;        // null: none is ready
             std::shared_ptr<RHI::IShader> vertexShader;
-            std::shared_ptr<GraphJob> job;                 // being made
+            std::shared_ptr<ShaderMaking> job;             // being made
             uint32_t asked = 0;                            // the version that was tried last (0: none)
             std::vector<std::string> dependencies;
         };
         static constexpr uint32_t kGraphCaster = 1u << 31, kGraphCasterSkinned = 1, kGraphCasterUV = 2, kGraphCasterMotion = 4;
         std::shared_ptr<ShaderProgram> GraphVariant(const ShaderVariantKey& key, const VertexLayout& layout, const Material& material);
         std::shared_ptr<ShaderProgram> GraphCaster(const VertexLayout& layout, const Material& cutout, bool motion);
-        // The program of an entry, with the making of a newer one started. 'make': the vertex shader (once) and what stands before the pixel shader.
-        struct GraphParts { std::string pixelShader, defines, vertexShader; std::shared_ptr<RHI::IShader> readyVertexShader; };
-        std::shared_ptr<ShaderProgram> GraphProgram(const GraphKey& key, const std::shared_ptr<const MaterialGraphAsset>& graph, const std::string& code, const std::function<GraphParts()>& parts);
+        // The program of an entry, with the making of a newer one started. 'make': what it is made of, all but the graph's text.
+        std::shared_ptr<ShaderProgram> GraphProgram(const GraphKey& key, const std::shared_ptr<const MaterialGraphAsset>& graph, const std::string& code, const std::function<ShaderRecipe()>& make);
         void FinishGraphJob(const GraphKey& key, GraphEntry& entry);
-        void UpdateGraphs();
+        void ForgetGraphs();
         void RetryGraphs(const std::function<bool(const std::vector<std::string>&)>& wanted);
-        RHI::ShaderDesc DescribeShader(const std::string& path, RHI::ShaderStage stage, std::string source) const;
-
-        void CollectDependencies(const std::string& path, const std::string& source, std::vector<std::string>& out, int depth);
         void RecordCompileResult(const std::string& file, const std::string& defines, bool ok, const std::string& message);
-        void WatchFiles(const std::vector<std::string>& files);
-        // Tries the variants that did not compile again, the ones 'wanted' says depend on what changed; the ones that now compile join the cache.
-        void RetryFailedVariants(const std::function<bool(const std::vector<std::string>&)>& wanted, size_t& rebuilt, size_t& failed);
-        static std::string NormalizePath(const std::string& path);
-
+        void TakeOver(ShaderMaking& job, std::vector<std::string>& dependencies);     // what a finished job says and which files it is of
         // Shader Path Resolution
         std::pair<std::string, std::string> GetShaderPaths(ShadingModel model);   // from the ShadingModels table
         // The files of a variant: its model's, with TerrainPatch.vs.hlsl as the vertex shader for the GPU terrain's patch.
@@ -353,12 +368,8 @@ namespace DXEngine {
 
         // Hot Reload Support
         void CheckForFileChanges();
-        void UpdateFileTimestamp(const std::string& filePath);
-        bool HasFileChanged(const std::string& filePath);
-        uint64_t GetFileModificationTime(const std::string& path);
 
         // Utility
-        std::string LoadShaderSource(const std::string& path);
         void LogError(const std::string& message);
         void LogWarning(const std::string& message);
         void LogInfo(const std::string& message);
@@ -369,18 +380,21 @@ namespace DXEngine {
         ShaderCacheStats m_Stats;
 
         // Cache Storage
-        std::unordered_map<std::string, ShaderEntry> m_BaseShaders;
-        std::unordered_map<ShaderVariantKey, VariantEntry, ShaderVariantKeyHash> m_VariantCache;
-        std::unordered_map<ShadingModel, std::shared_ptr<ShaderProgram>> m_FallbackShaders;
-        std::shared_ptr<ShaderProgram> m_ShadowCasterPrograms[kShadowCasterPrograms];   // see ShadowCasterVariant (+ kTerrainPatchCaster)
-        std::vector<std::string> m_ShadowCasterDependencies[kShadowCasterPrograms];
-        struct PostEntry { std::shared_ptr<ShaderProgram> program; std::vector<std::string> dependencies; };
-        std::unordered_map<std::string, PostEntry> m_PostPrograms;   // by pixel shader file name
+        std::unordered_map<ShaderVariantKey, Entry, ShaderVariantKeyHash> m_VariantCache;
+        std::unordered_map<ShadingModel, Entry> m_FallbackShaders;
+        std::array<Entry, kShadowCasterPrograms> m_Casters;          // see ShadowCasterVariant (+ kTerrainPatchCaster)
+        std::unordered_map<std::string, Entry> m_PostPrograms;       // by pixel shader file name
 
-        // Variants that did not compile. Asking for one again does not compile it again (that would be a compile per draw per frame while a
-        // shader is broken): it is tried again when a file it depends on changes, or on ReloadAllShaders().
-        std::unordered_map<ShaderVariantKey, VariantEntry, ShaderVariantKeyHash> m_FailedVariants;
-        std::set<int> m_FailedFallbacks;                            // shading models whose fallback did not compile (same rule)
+        // Made aside
+        std::unique_ptr<JobSystem> m_Workers;                        // the cache's own: a shader must not queue behind a hundred textures
+        std::shared_ptr<ShaderQueue> m_Queue;              // what they have to do
+        size_t m_Making = 0;                                         // jobs that were begun aside and whose program is not in place
+        int m_Waiting = 0;
+        bool m_Ahead = false, m_CanWait = false;
+        size_t Awaited();                                  // being made, and not one that can wait
+        uint64_t m_Unanswered = 0;
+        uint64_t m_Placed = 0;                                       // goes up when a program is put in place
+        struct { std::string what; size_t left = 0, made = 0, failed = 0; } m_Reload;      // the last one, until all of it is made
 
         // Compile errors: one per (file, defines) that failed and has not compiled since
         struct ErrorRecord { ShaderCompileError error; };
@@ -389,8 +403,7 @@ namespace DXEngine {
 
         std::unordered_map<GraphKey, GraphEntry, GraphKeyHash> m_Graphs;
         std::unordered_map<uint64_t, std::vector<GraphProblem>> m_GraphProblems;       // by graph
-        size_t m_GraphJobs = 0;                                    // on their way
-        bool m_GraphsReplaced = false;
+        bool m_Replaced = false;
         uint64_t m_GraphGeneration = 0;
 
         // Hot Reload Tracking

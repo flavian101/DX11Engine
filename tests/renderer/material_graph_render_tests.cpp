@@ -332,7 +332,7 @@ int main(int argc, char** argv)
         // ---- made aside: the material without its graph first, then the same picture as when it is waited for
         const Picture waited = draw();
         ShaderCacheConfig config = shaders->GetConfig();
-        config.compileGraphsAside = true;
+        config.compileAside = true;
         shaders->SetConfig(config);
         const auto twin = std::make_shared<MaterialGraphAsset>(d.graph);
         eaten->SetGraph(twin);

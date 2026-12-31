@@ -14,6 +14,11 @@ namespace DXEngine
         return m_Constants != nullptr;
     }
 
+    void CoverPass::Programs(const FrameContext& ctx, std::vector<const char*>& programs) const
+    {
+        programs.push_back("Cover.ps.hlsl");
+    }
+
     void CoverPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;
