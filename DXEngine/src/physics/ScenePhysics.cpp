@@ -362,6 +362,7 @@ namespace DXEngine
                 body.shape = runtime.shape = RigidBodies::Together(p.parts, shapes.data() + p.number);
                 runtime.position = p.pose.position;
                 runtime.rotation = p.pose.rotation;
+                runtime.layer = p.layer;
                 body.falls = RigidBodies::HowItFalls(registry.get<RigidBodyComponent>(p.owner));
             }
             else

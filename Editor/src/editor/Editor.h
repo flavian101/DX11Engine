@@ -7,6 +7,7 @@
 #include "OfferBar.h"
 #include "PlayBackup.h"
 #include "ProjectPrograms.h"
+#include "PhysicsLayersWindow.h"
 #include "SoundVolumes.h"
 #include "game/GameLoop.h"
 #include "BuildGameWindow.h"
@@ -87,6 +88,8 @@ namespace DXEngine
         void SetGame(GameRuntime* game) { m_Game = game; }
         // Why the game's own code is not in it (GameSystems::RegisterWithGame); "" = it is, or there is none. The editor says so now and at every Play: what a
         // scene does without it is not what the game does.
+        // The project's physics layers, for the game when it starts (GameSystems::RegisterWithGame).
+        const PhysicsLayers& Layers() { return m_Layers.Of(ProjectRoot()); }
         void SetGameCodeError(const std::string& why);
         // Says so when the project has code that this editor does not have, or not as it is now (ProjectPrograms::Look). Once at the start; Play asks again.
         // Not 'aloud': only the sign beside the project's name.
@@ -240,6 +243,7 @@ namespace DXEngine
         bool           m_RedoRequested = false;
         PlayMode       m_Play;
         GameLoop       m_Loop;                      // a frame of the scene, the same as Game.exe's: played, or only looked at
+        PhysicsLayersWindow m_Layers;               // who meets whom in the game
         SoundVolumes   m_Volumes;                   // how loud the game's groups are
         BuildGameWindow m_BuildGame;
         CollisionCostWindow m_CollisionCosts;

@@ -15,7 +15,8 @@ namespace DXEngine
         const char* name = nullptr;                      // its label
         const char* hint = nullptr;                      // its tooltip
         const char* format = nullptr;                    // "at once", where a 0 means that
-        const char* none = nullptr;                      // an entity or a file: what it says without one
+        const char* none = nullptr;                      // an entity, a file or several layers: what it says without one
+        const char* usualLayer = nullptr;                // a layer: the one it is on without a choice, here
         std::optional<double> lowest, highest;           // no further than this (an inner cone is not wider than the outer one)
     };
 

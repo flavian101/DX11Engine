@@ -83,6 +83,7 @@ namespace DXEngine
                 text(game, "icon", info.game.icon);
                 text(game, "loadingPicture", info.game.loadingPicture);
                 if (Json::Value sound = SoundJson::Write(info.game.sound); info.game.sound != SoundMix{}) game.Set("sound", std::move(sound)); else game.Erase("sound");
+                if (info.game.layers != PhysicsLayers{}) game.Set("physics", info.game.layers.ToJson()); else game.Erase("physics");
                 o.Set("game", std::move(game));
             }
             return o.Dump(2) + "\n";
@@ -110,6 +111,7 @@ namespace DXEngine
             info.game.icon = game["icon"].AsString();
             info.game.loadingPicture = game["loadingPicture"].AsString();
             info.game.sound = SoundJson::ReadMix(game["sound"]);
+            info.game.layers = PhysicsLayers::FromJson(game["physics"]);
             out = std::move(info);
             return true;
         }

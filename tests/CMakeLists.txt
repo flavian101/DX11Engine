@@ -69,6 +69,7 @@ dx_add_test(physics/convex_pieces_tests)       # a model cut into tight pieces t
 dx_add_test(physics/collider_detail_tests)     # how closely a Collider follows its model: fewer triangles within a distance, more wraps, what a shape costs
 dx_add_test(physics/collision_benchmark)       # not a test: what being solid costs each model of a scene, and how closely each way follows it (collision_benchmark <scene> <project root>)
 dx_add_test(physics/scatter_physics_tests)      # what a Scatter places as something solid: trunks, hulls, only near somebody, kept while nothing changes
+dx_add_test(game/layers_in_game_tests)          # the project's physics layers in a game: asked at every start; Triggers, camera, sounds and particles go by them
 dx_add_test(game/trigger_tests)                 # who enters and leaves an area, and a door that opens for them
 dx_add_test(game/scene_changer_tests)           # Scene doors: walking into one, the fade, the other scene, the arrival, and back
 dx_add_test(ui/text_tests)                      # text without a device: a font file, its letters as distance fields, lines, words that go on in the next one
@@ -218,6 +219,7 @@ dx_add_test(editor/animation_events_view_tests EDITOR) # animation events and ro
 dx_add_test(editor/scene_assets_tests EDITOR)   # the files a scene uses: the list, the Content Browser on it, "Find file..." and Undo; --look writes pictures
 dx_add_test(editor/asset_file_tools_tests EDITOR) # files renamed, moved and deleted in the Content Browser with a scene open: names, Undo, the dialogs, dragging; --look
 dx_add_test(editor/material_tools_tests EDITOR) # material files in the editor: made, put on objects, edited in the Inspector, renamed, deleted; --look
+dx_add_test(editor/physics_layers_window_tests EDITOR)    # the project's physics layers: the window with the ticks, and the lists in the Inspector
 dx_add_test(editor/field_rows_tests EDITOR)     # the Inspector's rows of described components: one that only the test knows, and no section leaves out a new setting
 dx_add_test(editor/timeline_panel_tests EDITOR) # the Timeline with the mouse: scrub, record, keys moved, copied, deleted; Undo and saving see time 0; --look
 dx_add_test(editor/project_programs_tests EDITOR) # which editor and which Game.exe belong to a project with code of its own, and what is said when its code is not in them

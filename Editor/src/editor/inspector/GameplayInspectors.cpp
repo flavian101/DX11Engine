@@ -54,7 +54,7 @@ namespace DXEngine
                     rows.Row("facing");
                     rows.RowIf(c.facing != CharacterFacing::Camera, "turnSpeed");
                     rows.RowIf(c.facing != CharacterFacing::Camera, "runTurnSpeed", { .name = "... running" });
-                    for (const char* key : { "acceleration", "braking", "airControl", "jumpGrace", "lookSensitivity", "maxPitch", "height", "radius", "stepHeight", "maxSlope", "strength" }) rows.Row(key);
+                    for (const char* key : { "acceleration", "braking", "airControl", "jumpGrace", "lookSensitivity", "maxPitch", "height", "radius", "stepHeight", "maxSlope", "strength", "layer" }) rows.Row(key);
                     PropertyGrid::End();
                     rows.Rest();
                 }

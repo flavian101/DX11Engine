@@ -748,7 +748,7 @@ namespace DXEngine
         std::vector<Entity> objects;
         for (const Entity& e : ctx.selection.All())
             if (e.IsValid() && !EditorFlags::IsLocked(*ctx.scene, e)) objects.push_back(e);
-        const DropResult r = DropToRest(*ctx.scene, objects);
+        const DropResult r = DropToRest(*ctx.scene, objects, 15.0f, ctx.layers);
         const auto things = [](size_t n, const char* one, const char* many) { return std::to_string(n) + (n == 1 ? one : many); };
         if (r.moved) ctx.notice = things(r.moved, " thing", " things") + " came to rest";
         else if (!r.lost) ctx.notice = r.cannot || objects.empty() ? "Nothing here can fall: it takes an object with a mesh" : "It lies still already";

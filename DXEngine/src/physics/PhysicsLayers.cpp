@@ -67,6 +67,13 @@ namespace DXEngine
         return mask;
     }
 
+    LayerMask PhysicsLayers::Mask(const std::vector<std::string>& ids) const
+    {
+        LayerMask mask{ 0 };
+        for (const std::string& id : ids) if (const int layer = Find(id); layer >= 0) mask.bits |= 1u << layer;
+        return mask;
+    }
+
     bool PhysicsLayers::Put(const std::string& id, const std::string& name, int like)
     {
         if (Count() >= kMost || id.empty() || name.empty() || Find(id) >= 0 || like < 0 || like >= Count()) return false;

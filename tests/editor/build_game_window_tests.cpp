@@ -132,6 +132,11 @@ static void TestBuild()
     b.refused.clear();
     b.warnings.clear();
 
+    ProjectInfo info = b.window.Info();
+    info.game.layers.Add("Barrier");
+    CHECK(Project::Save(b.file, info).empty());
+    fs::last_write_time(b.file, fs::last_write_time(b.file) + std::chrono::seconds(2));
+    b.Draw();
     CHECK(b.window.Build() && b.window.IsBuilding() && !b.window.Build());      // one at a time
     CHECK(BusyWork::Now().size() == 1 && BusyWork::Now()[0].label == "Building the game");
     b.Wait();
@@ -139,7 +144,7 @@ static void TestBuild()
     CHECK(b.window.Last().scenes == 2 && fs::exists(b.out / "Ashen Isle.exe"));
     CHECK(b.warnings.size() == 3);                                            // the scene that is not there (its door, its name) and the arrival
     GameProject game;
-    CHECK(GameProject::FromJson(ReadFile(b.out / "game.json"), game).ok && game.title == "Ashen Isle" && game.startScene == "assets/scenes/crypt.dxscene" && game.width == 1280);
+    CHECK(GameProject::FromJson(ReadFile(b.out / "game.json"), game).ok && game.title == "Ashen Isle" && game.startScene == "assets/scenes/crypt.dxscene" && game.width == 1280 && game.layers == info.game.layers);
     b.Draw(3);
     b.Look("built");
     // again: nothing to do

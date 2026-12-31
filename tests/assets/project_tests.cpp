@@ -65,6 +65,7 @@ static void TestTheFile()
     CHECK(back.game == ProjectInfo::Game{} && Project::ToJson(info).find("game") == std::string::npos);
     info.game = { "The Isle", 1920, 1080, true, "assets/i.png", "assets/l.png" };
     info.game.sound.groups[3] = 0.3f;
+    info.game.layers.SetMeets(info.game.layers.Add("Barrier"), PhysicsLayers::kThings, false);
     CHECK(Project::FromJson(Project::ToJson(info), back) && back.game == info.game && back.game.sound.groups[3] == 0.3f);
     // written over a file from a newer editor: what is not known here stays
     const std::string newer = R"({ "format": "dxengine.project", "version": 1, "name": "x", "future": [1, 2], "game": { "saves": 3, "icon": "old.png" } })";
@@ -73,6 +74,9 @@ static void TestTheFile()
     CHECK(over.find("\"future\"") != std::string::npos && over.find("\"saves\"") != std::string::npos && over.find("old.png") == std::string::npos);
     CHECK(Project::FromJson(over, back) && back.game == info.game && back.name == "Island");
     CHECK(Project::FromJson("{ \"format\": \"dxengine.project\", \"version\": 1, \"future\": [1, 2] }", back));   // unknown keys are fine
+    // layers as they are at first are not written, also over a file that had others
+    info.game.layers = PhysicsLayers();
+    CHECK(over.find("\"physics\"") != std::string::npos && Project::ToJson(info, over).find("\"physics\"") == std::string::npos && back.game.layers == PhysicsLayers());
 }
 
 static void TestEngineNames()

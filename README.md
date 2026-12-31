@@ -122,6 +122,8 @@ forgets them all).
 * **Sound:** drop a `.wav`, `.mp3`, `.flac` or `.ogg` file into the viewport and it is heard from there; the circles show how far. Or `+` > **Sound**: music, ambience, a sound when somebody walks in, footsteps (an Animation
   Event asks for them), the echo of a place. Double click a file in the Content Browser to listen to it. A scene is heard in **Play** and in the game; the loudspeaker beside Play mutes the editor. **View > Sound volumes** says how
   loud effects, ambience, voices, music and menus are in the game.
+* **Who collides with whom:** **View > Physics layers** has a tick for every two layers. Add one there ("Barrier"), take its tick with *Things* away, and choose it as *Layer* in the Inspector of
+  a wall's Collider: the player is stopped, a barrel rolls through. A Trigger's *Only* makes it notice some layers alone. It counts from the next Play.
 * **Animations on keys:** select a character and open **View > Animation**. **Set up from its animations** makes standing, walking, running and jumping. For an attack, a wave, a block: **Play one on a key** (at the
   right when nothing is chosen, or a right click on the sheet), *once, when it is pressed* or *as long as it is held*, and choose the animation. That gives it a key, a value that waits for the key, a state and the ways
   there and back, all of which can be changed: the key in the opened value at the left. Press **Play** and try it.

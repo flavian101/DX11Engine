@@ -671,8 +671,8 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
   when somebody comes near (`trigger_tests`). Phase 5 is done: Rigid bodies fall, are pushed and carried, and the editor's Drop to rest lets a pile of stones
   settle (`falling_tests`, `rigid_body_tests`, `drop_to_rest_tests`). A model that falls is up to 16 tight pieces, not one (`convex_pieces_tests`).
   Measured in Release with `edit_benchmark` (1025 x 1025 terrain, 379 000 scattered things, 500 falling boxes): physics 5.8 ms a frame while they settle,
-  1.6 ms at rest. Who meets whom is a table of layers (`physics/PhysicsLayers`, `physics_layers_tests`), which bodies, characters, rays and sweeps go by; the project cannot
-  change it yet. Switching scenes, on Triggers, is done ("Scene doors" below). Audio is done, too ("Sound" below).
+  1.6 ms at rest. Who meets whom is a table of layers (`physics/PhysicsLayers`), which bodies, characters, rays, Triggers, the camera and sounds go by. The project
+  changes it in View > Physics layers, and Build Game takes it along (`physics_layers_tests`, `layers_in_game_tests`, `physics_layers_window_tests`). Switching scenes, on Triggers, is done ("Scene doors" below). Audio is done, too ("Sound" below).
   What a small story game still misses, with how other engines do it and an order to build in: [ENGINE_GAPS.md](ENGINE_GAPS.md).
 
 **P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)

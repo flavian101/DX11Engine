@@ -5,6 +5,7 @@
 #include "ColliderHandles.h"
 #include "ScreenRects.h"
 #include "game/SoundHost.h"
+#include "physics/PhysicsLayers.h"
 #include "MeasureTool.h"
 #include "KeyframePreview.h"
 #include "PrefabTools.h"
@@ -67,6 +68,8 @@ namespace DXEngine
         bool            soundMuted = false;  // the editor makes no sound (the loudspeaker in the toolbar), and how loud it is; not the game's own volumes
         float           soundVolume = 1.0f;
         bool            showSoundVolumes = false;       // the window with those (SoundVolumes)
+        PhysicsLayers   layers;                  // the project's physics layers, as they are now (PhysicsLayersWindow)
+        bool            showPhysicsLayers = false;      // the window where they are changed
         bool            solidWhenPlaced = false; // what is put into the scene gets a Collider (Tools > Colliders; ColliderTools)
         std::unique_ptr<IGizmo> gizmo = std::make_unique<NullGizmo>();
 

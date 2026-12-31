@@ -294,6 +294,13 @@ minute. Dropping 60 stones on a hill takes about 0.15 s. The play case of `edit_
 - **What a character does not meet is not there for it at all**: no wall, no ceiling over a step, no footing, no floor far below.
 - **To Jolt each layer is two**, for what never moved and what does, so two things that stand are never looked at.
 - **The table of a running game does not change** (`ScenePhysics::Use` counts from the next start).
+- **It belongs to the project**: the `.dxproject` has it under `game.physics` once something was changed, Build Game writes it into `game.json`, and a game asks for it at each
+  start (`GameSystems::RegisterWithGame`).
+- **View > Physics layers** (`PhysicsLayersWindow`): a tick for every two layers; new ones are added, renamed and removed there. In the Inspector a Collider, a character and a
+  Scatter's solid item have the list *Layer*, a Trigger has *Only* (`inspector/LayerField`). A component of a game's own gets them with `.Layer` and `.Layers` in its description.
+- **Everybody goes by the table**: a spring arm and what muffles a sound ask as *Camera*, particles that bounce as *Things*, and Drop to rest lets things fall as they will in the game.
+- **A Trigger with *Only*** notices who is on one of those layers, among the characters and the things that fall it is set to notice.
+- **Not yet:** characters do not stop each other, nor the camera, whatever the table says; the window shows those ticks but does not let one change them.
 
 ## Building Jolt
 
@@ -331,7 +338,8 @@ Build Game puts Jolt's license text beside the game.
 
 `physics_world_tests` (no window or graphics card): falling, resting, rays, shapes at odd sizes, terrain against our own heights, holes exactly one
 square wide. `trigger_tests`: entering and leaving, quick characters, and a door that opens, waits and shuts.
-`physics_layers_tests`: the table, its file, and every pair of kinds of things with the tick and without. `falling_tests`: any frame rate, stacks, rolling, lifts, pushing. `rigid_body_tests`: the same in a scene. `drop_to_rest_tests`. `character_physics_tests`: walls, slopes, steps of 0.3 and 0.6 m, ceilings, lifts. `scene_serializer_tests` and `linked_copies_tests`
+`physics_layers_tests`: the table, its file, and every pair of kinds of things with the tick and without. `layers_in_game_tests`: who goes by it in a game.
+`physics_layers_window_tests`: the window and the lists in the Inspector. `falling_tests`: any frame rate, stacks, rolling, lifts, pushing. `rigid_body_tests`: the same in a scene. `drop_to_rest_tests`. `character_physics_tests`: walls, slopes, steps of 0.3 and 0.6 m, ceilings, lifts. `scene_serializer_tests` and `linked_copies_tests`
 for the new components. `editor_ui_tests` for the Inspector and the menus. `sample_project_tests`: the forest's trees are solid.
 
 ## Left out on purpose

@@ -21,6 +21,7 @@
 // A key in the scene file ("myGame.lamp") is the game's for good. One that begins with the game's name is never taken by a component the engine gets later.
 // ============================================================================
 #include "input/PlayerInput.h"
+#include "game/GameSystems.h"
 #include "game/SceneChanger.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/GameRuntime.h"
@@ -72,8 +73,9 @@ namespace DXEngine
     namespace GameSystems
     {
         // RegisterBuiltIn, and the game's own systems at their places among the engine's. "" or why the game's own code could not be taken in (the engine's
-        // systems are there all the same). Once in a program: it registers the game's components. 'entry' may be null.
-        std::string RegisterWithGame(GameRuntime& runtime, PlayerInputSource input, GameCode::Entry entry, GameCode::SceneAsker goTo = {});
+        // systems are there all the same). Once in a program: it registers the game's components. 'entry' may be null. 'layers': who meets whom, as the project has
+        // it; asked each time a game starts, so what is changed counts from the next one. Empty: as at first.
+        std::string RegisterWithGame(GameRuntime& runtime, PlayerInputSource input, GameCode::Entry entry, GameCode::SceneAsker goTo = {}, LayersSource layers = {});
     }
 }
 

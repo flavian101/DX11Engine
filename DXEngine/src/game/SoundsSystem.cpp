@@ -39,7 +39,7 @@ namespace DXEngine
                         PhysicsHit hit;
                         // (what it sits on or in is not in its way: the last half metre)
                         rt.blocked = distance > 0.5f && distance < s.farthest * 1.05f
-                            && m_Physics->Raycast(ear->at, { way.x / distance, way.y / distance, way.z / distance }, distance - 0.5f, hit);
+                            && m_Physics->Raycast(ear->at, { way.x / distance, way.y / distance, way.z / distance }, distance - 0.5f, hit, m_Physics->Layers().MetBy(PhysicsLayers::kCamera));
                     }
                     rt.behind += ((rt.blocked ? 1.0f : 0.0f) - rt.behind) * (1.0f - std::exp(-std::max(seconds, 0.0f) * 8.0f));
                 }

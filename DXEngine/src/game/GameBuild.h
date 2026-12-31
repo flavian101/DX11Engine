@@ -56,6 +56,7 @@ namespace DXEngine
             std::filesystem::path icon;             // an .ico or a picture (ProgramIcon); empty = the engine's
             std::string loadingPicture;             // as the project stores it; empty = none (GameProject)
             SoundMix sound;                        // how loud the groups are to each other
+            PhysicsLayers layers;                  // who meets whom
             int width = GameProject::kDefaultWidth, height = GameProject::kDefaultHeight;
             bool fullScreen = false;
             AntiAliasingSettings antiAliasing;      // what the game is drawn with (game.json)

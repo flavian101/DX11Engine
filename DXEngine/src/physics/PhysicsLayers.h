@@ -11,7 +11,7 @@
 // World        Colliders, the ground, scattered things
 // Things       Rigid bodies
 // Characters   Character controllers. At first they pass each other
-// Camera       nothing is on it: a spring arm asks as this one what stops it. At first characters do not
+// Camera       nothing is on it: a spring arm asks as this one what stops it, and so does a sound what is between it and who listens. At first characters do not
 //
 // A layer is known by its id, which stands in scene files and never changes; its name is for people. An object that chose none ("") is on the one that fits
 // what it is, and so is one whose layer the project does not have (any more).
@@ -59,6 +59,7 @@ namespace DXEngine
         void SetMeets(int a, int b, bool meets);
         LayerMask MetBy(int layer) const { return { m_Meets[static_cast<size_t>(layer)] }; }
         LayerMask Mask(std::initializer_list<const char*> ids) const;    // those of them that there are
+        LayerMask Mask(const std::vector<std::string>& ids) const;
 
         // A new one that meets whatever 'like' meets. -1: there are kMost already, or the name is empty.
         int  Add(const std::string& name, int like = kWorld);

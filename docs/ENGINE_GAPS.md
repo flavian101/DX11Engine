@@ -395,10 +395,10 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Triggers: whom exactly, leaving, how long, how many (importance 2, small)
 
-- **What is there:** TriggerComponent has only 'characters' and 'things' (sc/physics/TriggerComponent.h:43-44); Movers and Keyframes see just 'somebody is in it'; a Signal of Animation states also fires when somebody comes in (sc/game/AnimationSources.cpp:106). The runtime list of who left is for C++ only.
-- **Today:** Separate places; 'things' only with crates nobody else brings; Mover pingPong + stay for leaving.
+- **What is there:** TriggerComponent has 'characters', 'things' and 'only', some of the project's physics layers (sc/physics/TriggerComponent.h); Movers and Keyframes see just 'somebody is in it'; a Signal of Animation states also fires when somebody comes in (sc/game/AnimationSources.cpp:106). The runtime list of who left is for C++ only.
+- **Today:** A layer for whom it is about; separate places; Mover pingPong + stay for leaving.
 - **Others:** Unity: OnTriggerEnter/Exit/Stay with tags and layers. Godot: Area3D signals. Unreal: Trigger Volumes begin/end overlap.
-- **Proposal:** TriggerComponent: only (list of entities or a name begins with), afterSeconds, atLeast (number of them). Entered/left/emptied become conditions of 'When'.
+- **Proposal:** TriggerComponent: afterSeconds, atLeast (number of them). Entered/left/emptied become conditions of 'When'.
 - **Read:** https://docs.unity3d.com/ScriptReference/MonoBehaviour.OnTriggerEnter.html, https://docs.godotengine.org/en/stable/classes/class_area3d.html, https://dev.epicgames.com/documentation/en-us/unreal-engine/trigger-volume-actors-in-unreal-engine
 
 ### Rigid bodies on an event: wait, wake, get a push; and Keyframes on them (importance 2, small)

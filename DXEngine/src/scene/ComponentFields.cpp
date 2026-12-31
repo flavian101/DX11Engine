@@ -34,6 +34,12 @@ namespace DXEngine
             case FieldKind::Text:
             case FieldKind::File:
             case FieldKind::Layer:  return As<std::string>(at);
+            case FieldKind::Layers:
+            {
+                Value list = Value::MakeArray();
+                for (const std::string& id : As<std::vector<std::string>>(at)) list.Push(id);
+                return list;
+            }
             case FieldKind::Entity: return As<Uuid>(at).ToString();
             case FieldKind::Choice:
                 for (const FieldChoice& c : f.choices) if (c.value == static_cast<int>(f.Get(component))) return c.key;
@@ -92,6 +98,17 @@ namespace DXEngine
                 if (from.IsString()) As<std::string>(at) = from.AsString();
                 else wrong("is not a text, left out");
                 break;
+            case FieldKind::Layers:
+            {
+                std::vector<std::string>& list = As<std::vector<std::string>>(at);
+                list.clear();
+                bool good = from.IsArray();
+                for (size_t i = 0; i < from.Size(); ++i)
+                    if (from.At(i).IsString()) list.push_back(from.At(i).AsString());
+                    else good = false;
+                if (!good) wrong("is not a list of texts, what is none is left out");
+                break;
+            }
             case FieldKind::Entity:
                 if (!Uuid::Parse(from.AsString(), As<Uuid>(at))) wrong("is not an id, it has none");
                 break;
@@ -150,6 +167,7 @@ namespace DXEngine
         case FieldKind::Text:
         case FieldKind::File:
         case FieldKind::Layer:  return As<std::string>(In(a)) == As<std::string>(In(b));
+        case FieldKind::Layers: return As<std::vector<std::string>>(In(a)) == As<std::vector<std::string>>(In(b));
         case FieldKind::Entity: return As<Uuid>(In(a)) == As<Uuid>(In(b));
         case FieldKind::Own:    return false;
         default:                return Get(a) == Get(b);
@@ -167,6 +185,7 @@ namespace DXEngine
         case FieldKind::Text:
         case FieldKind::File:
         case FieldKind::Layer:  As<std::string>(In(to)) = As<std::string>(In(from)); break;
+        case FieldKind::Layers: As<std::vector<std::string>>(In(to)) = As<std::vector<std::string>>(In(from)); break;
         case FieldKind::Entity: As<Uuid>(In(to)) = As<Uuid>(In(from)); break;
         case FieldKind::Whole:
         case FieldKind::Choice: std::memcpy(In(to), In(from), bytes); break;

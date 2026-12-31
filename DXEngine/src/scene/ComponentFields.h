@@ -38,6 +38,7 @@ namespace DXEngine
         File,          // a text that names a file of the project
         Entity,        // the id of another entity
         Layer,         // a text: the id of one of the project's physics layers (physics/PhysicsLayers.h); "" = the one that fits
+        Layers,        // several of them (std::vector<std::string>); none = whatever its section says
         Own            // written and read by functions of its own
     };
     enum class FieldFile : uint8_t { Any, Scene, Picture, Font, Sound };
@@ -62,6 +63,7 @@ namespace DXEngine
         std::vector<FieldChoice> choices;
         FieldFile file = FieldFile::Any;
         LinkTo to = LinkTo::Anything;                    // Entity: what it has to be
+        std::string usualLayer;                          // Layer: the one it is on when it says nothing
         bool orItsOwn = false;                           // Entity: none means the one the component is on
         std::function<bool(const void* component)> inUse;                                              // Entity: null: always (EntityLink::inUse)
 
@@ -154,7 +156,13 @@ namespace DXEngine
             return *this;
         }
         FieldList& Text(const char* key, std::string S::* member, const char* name) { return Add(key, member, name, FieldKind::Text); }
-        FieldList& Layer(const char* key, std::string S::* member, const char* name) { return Add(key, member, name, FieldKind::Layer); }
+        FieldList& Layer(const char* key, std::string S::* member, const char* name, const char* usual = "world")
+        {
+            Add(key, member, name, FieldKind::Layer);
+            Last().usualLayer = usual;
+            return *this;
+        }
+        FieldList& Layers(const char* key, std::vector<std::string> S::* member, const char* name) { return Add(key, member, name, FieldKind::Layers); }
         FieldList& File(const char* key, std::string S::* member, const char* name, FieldFile file)
         {
             Add(key, member, name, FieldKind::File);
@@ -191,7 +199,7 @@ namespace DXEngine
         FieldList& Keyed(const char* id, const char* name, const char* hint = "")
         {
             const FieldKind kind = Last().kind;
-            if (kind == FieldKind::Choice || kind == FieldKind::Text || kind == FieldKind::File || kind == FieldKind::Layer || kind == FieldKind::Entity || kind == FieldKind::Own)
+            if (kind == FieldKind::Choice || kind == FieldKind::Text || kind == FieldKind::File || kind == FieldKind::Layer || kind == FieldKind::Layers || kind == FieldKind::Entity || kind == FieldKind::Own)
                 throw std::logic_error("ComponentFields: '" + Last().key + "' of '" + m_Of->name + "' is nothing that keyframes can move");
             Last().keyedAs = id; Last().keyedName = name; Last().keyedHint = hint;
             return *this;

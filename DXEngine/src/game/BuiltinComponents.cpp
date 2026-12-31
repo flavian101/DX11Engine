@@ -580,7 +580,7 @@ namespace DXEngine
                 .Number("stepHeight", &C::stepHeight, "Step height", 0.0, 10.0).Step(0.01).Unit("%.2f m").Hint("A step no higher is walked up")
                 .Number("maxSlope", &C::maxSlope, "Steepest slope", 0.0, 89.0).Usual(0.0, 89.0).Unit("%.0f deg")
                 .Number("strength", &C::strength, "Strength", 0.0, 1000000.0).Step(5.0).Unit("%.0f N").Hint("How hard it pushes what has a Rigid Body: 500 moves a crate of about 100 kg")
-                .Layer("layer", &C::layer, "Layer").IfChanged().Hint("What stops it. The project says which layers meet.")
+                .Layer("layer", &C::layer, "Layer", "characters").IfChanged().Hint("What stops it. The project says which layers meet.")
                 .Choice("driver", &C::driver, "Driven by", { { CharacterDriver::Player, "player", "The player" }, { CharacterDriver::Nobody, "nobody", "Nobody" } }).IfChanged()
                 .Choice("facing", &C::facing, "Looks", { { CharacterFacing::Camera, "camera", "With the camera" }, { CharacterFacing::Movement, "movement", "Where it goes" },
                     { CharacterFacing::Steered, "steered", "Where it goes, in a bend" } }).IfChanged()
@@ -684,7 +684,8 @@ namespace DXEngine
                 .Number("radius", &T::radius, "Radius", 0.0, 10000.0).Step(0.01).Unit("%.2f m")
                 .Number("height", &T::height, "Height", 0.0, 10000.0).Step(0.02).Unit("%.2f m").Hint("From end to end")
                 .YesNo("characters", &T::characters, "Characters").WrittenIf(others).Hint("Notices who walks in and out")
-                .YesNo("things", &T::things, "Things that fall").WrittenIf(others).Hint("Notices what has a Rigid Body: a plate that a crate holds down");
+                .YesNo("things", &T::things, "Things that fall").WrittenIf(others).Hint("Notices what has a Rigid Body: a plate that a crate holds down")
+                .Layers("only", &T::only, "Only").IfChanged().Hint("Of those, only who is on one of these physics layers: the player, but not the animals");
         }
 
         void DescribeSceneDoor(ComponentRegistry& registry)

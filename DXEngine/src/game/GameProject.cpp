@@ -31,6 +31,7 @@ namespace DXEngine
         o.Set("width", width).Set("height", height).Set("fullScreen", fullScreen);
         if (!loadingPicture.empty()) o.Set("loadingPicture", loadingPicture);
         if (sound != SoundMix{}) o.Set("sound", SoundJson::Write(sound));
+        if (layers != PhysicsLayers{}) o.Set("physics", layers.ToJson());
         o.Set("antiAliasing", AntiAliasingId(antiAliasing.method)).Set("sharpness", std::round(antiAliasing.sharpness * 1000.0) / 1000.0);
         o.Set("renderScale", std::round(antiAliasing.renderScale * 1000.0) / 1000.0);
         o.Set("waterMirrorSteps", waterMirrorSteps);
@@ -57,6 +58,7 @@ namespace DXEngine
         project.fullScreen = j["fullScreen"].AsBool(false);
         project.loadingPicture = j["loadingPicture"].AsString();
         project.sound = SoundJson::ReadMix(j["sound"]);
+        project.layers = PhysicsLayers::FromJson(j["physics"]);
         if (j.Has("antiAliasing"))
         {
             const std::string id = j["antiAliasing"].AsString();

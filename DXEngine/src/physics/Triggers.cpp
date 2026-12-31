@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "Triggers.h"
+#include "core/Log.h"
 #include "physics/ColliderShapes.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
@@ -26,6 +27,7 @@ namespace DXEngine
             PhysicsShapePtr shape;               // a character's is made when a Trigger is near
             XMFLOAT4 rotation{ 0, 0, 0, 1 };
             float height = 0.0f;                 // 0: a thing
+            int layer = PhysicsLayers::kThings;
         };
 
         bool Holds(const std::vector<entt::entity>& list, entt::entity id) { return std::find(list.begin(), list.end(), id) != list.end(); }
@@ -41,10 +43,11 @@ namespace DXEngine
     void TriggerWatch::Reset(Scene& scene)
     {
         m_Feet.clear();
+        m_Unknown.clear();
         ForgetRuntime<TriggerComponent>(scene.Registry());
     }
 
-    void TriggerWatch::Update(Scene& scene)
+    void TriggerWatch::Update(Scene& scene, const PhysicsLayers& layers)
     {
         entt::registry& registry = scene.Registry();
         if (registry.view<TriggerComponent>().empty()) { m_Feet.clear(); return; }
@@ -55,6 +58,7 @@ namespace DXEngine
             Walker w{ id, {}, {}, std::max(c.radius, 0.01f), 0.0f, nullptr };
             w.height = std::max(c.height, 0.02f);
             w.reach = w.height + w.radius;
+            w.layer = layers.Of(c.layer, PhysicsLayers::kCharacters);
             XMStoreFloat3(&w.feet, TransformSystem::WorldNow(scene, scene.Wrap(id)).r[3]);
             w.feet.y += RuntimeOf<CharacterControllerComponent>(registry, id).stepLag;
             walkers.push_back(std::move(w));
@@ -66,7 +70,7 @@ namespace DXEngine
                 if (const RigidBodyRuntime& rt = RuntimeOf<RigidBodyComponent>(registry, id); rt.shape && !registry.all_of<CharacterControllerComponent>(id))
                 {
                     const float reach = PhysicsShapes::Reach(*rt.shape);
-                    walkers.push_back({ id, rt.position, {}, std::max(reach * 0.5f, 0.01f), reach, rt.shape, rt.rotation });
+                    walkers.push_back({ id, rt.position, {}, std::max(reach * 0.5f, 0.01f), reach, rt.shape, rt.rotation, 0.0f, rt.layer });
                 }
         for (Walker& w : walkers)
         {
@@ -95,11 +99,20 @@ namespace DXEngine
             const XMVECTOR middle = XMVector3TransformCoord(XMLoadFloat3(&collider.offset), w);
             const Entity here = scene.Wrap(id);
 
+            // (a layer that is not there has nobody on it)
+            const LayerMask wanted = trigger.only.empty() ? LayerMask() : layers.Mask(trigger.only);
+            for (const std::string& name : trigger.only)
+                if (layers.Find(name) < 0 && m_Unknown.insert(name).second)
+                {
+                    const NameComponent* called = registry.try_get<NameComponent>(id);
+                    Log::Warning("Physics", "The Trigger '" + (called ? called->name : std::string("something")) + "' waits for the layer '" + name + "', which this project does not have: nobody is on it");
+                }
+
             PhysicsShapePtr shape;
             ColliderShapes::Pose pose;
             for (Walker& walker : walkers)
             {
-                if (!(walker.height > 0.0f ? trigger.characters : trigger.things)) continue;
+                if (!(walker.height > 0.0f ? trigger.characters : trigger.things) || !wanted.Has(walker.layer)) continue;
                 const XMVECTOR feet = XMLoadFloat3(&walker.feet), before = XMLoadFloat3(&walker.before);
                 const float moved = XMVectorGetX(XMVector3Length(feet - before));
                 bool now = false, passed = false;

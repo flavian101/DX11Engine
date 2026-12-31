@@ -59,7 +59,7 @@ namespace DXEngine
                     const DirectX::XMFLOAT3 way{ to.x - from.x, to.y - from.y, to.z - from.z };
                     const float length = std::sqrt(way.x * way.x + way.y * way.y + way.z * way.z);
                     PhysicsHit h;
-                    if (!(length > 0.0f) || !world->Raycast({ from.x, from.y, from.z }, { way.x / length, way.y / length, way.z / length }, length, h)) return false;
+                    if (!(length > 0.0f) || !world->Raycast({ from.x, from.y, from.z }, { way.x / length, way.y / length, way.z / length }, length, h, world->Layers().MetBy(PhysicsLayers::kThings))) return false;
                     hit.point = { h.point.x, h.point.y, h.point.z };
                     hit.normal = { h.normal.x, h.normal.y, h.normal.z };
                     return true;

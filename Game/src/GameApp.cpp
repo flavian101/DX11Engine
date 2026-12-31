@@ -71,7 +71,8 @@ public:
 
         // (the input is read once a frame: the systems and the fly camera share it)
         const std::string failed = GameSystems::RegisterWithGame(m_Game, [this] { return m_Loop.Input(); }, &RegisterGameCode,
-                                                                 [this](const SceneChanger::Request& to) { m_Loop.GoTo(to); });
+                                                                 [this](const SceneChanger::Request& to) { m_Loop.GoTo(to); },
+                                                                 [this] { return m_Found.game ? m_Found.game->project.layers : PhysicsLayers(); });
 
         m_Host.window = &Application::Get().GetWindow();
         m_Host.renderer = &Renderer::Get();

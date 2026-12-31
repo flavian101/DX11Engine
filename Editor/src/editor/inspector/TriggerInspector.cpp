@@ -40,6 +40,7 @@ namespace DXEngine
                 rows.RowIf(t.shape == ColliderShape::Capsule, "height");
                 rows.Row("characters");
                 rows.Row("things");
+                rows.Row("only", { .none = "All of them" });
                 PropertyGrid::End();
                 rows.Rest();
                 if (!ctx.scene) return;

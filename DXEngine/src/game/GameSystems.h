@@ -1,7 +1,9 @@
 #pragma once
 #include "input/PlayerInput.h"
+#include "physics/PhysicsLayers.h"
 #include "scene/GameRuntime.h"
 #include <DirectXMath.h>
+#include <functional>
 #include <memory>
 
 namespace DXEngine
@@ -41,6 +43,8 @@ namespace DXEngine
     // ==================================================================
     namespace GameSystems
     {
+        using LayersSource = std::function<PhysicsLayers()>;             // the project's table (physics/PhysicsLayers.h)
+
         // Adds the built-in systems to 'runtime' (which must not be running). 'input' is asked once per frame; empty = no player.
         void RegisterBuiltIn(GameRuntime& runtime, PlayerInputSource input = {});
 
@@ -49,7 +53,7 @@ namespace DXEngine
         std::unique_ptr<IGameSystem> MakeKeyframesSystem();
         std::unique_ptr<IGameSystem> MakeAnimationEventsSystem();
         std::unique_ptr<IGameSystem> MakeRootMotionSystem();
-        std::unique_ptr<IGameSystem> MakePhysicsSystem(std::shared_ptr<ScenePhysics> physics);
+        std::unique_ptr<IGameSystem> MakePhysicsSystem(std::shared_ptr<ScenePhysics> physics, LayersSource layers = {});
         std::unique_ptr<IGameSystem> MakeCharacterControllerSystem(PlayerInputSource input, std::shared_ptr<ScenePhysics> physics);
 
         // One step of a character (what the system does to each of them), for tests and for a host that moves one itself. 'physics' was
@@ -68,12 +72,12 @@ namespace DXEngine
         // first with a CameraComponent (first person). Invalid when there is neither.
         Entity LookPivot(Scene& scene, Entity character);
 
-        std::unique_ptr<IGameSystem> MakeTriggerSystem();
+        std::unique_ptr<IGameSystem> MakeTriggerSystem(std::shared_ptr<const ScenePhysics> physics = {});       // (whose layers a Trigger's 'only' names)
         std::unique_ptr<IGameSystem> MakeParticlesSystem(std::shared_ptr<ScenePhysics> physics);
         std::unique_ptr<IGameSystem> MakeSoundsSystem(std::shared_ptr<ScenePhysics> physics);
         std::unique_ptr<IGameSystem> MakeSpringArmSystem(std::shared_ptr<ScenePhysics> physics);
 
-        // One step of a spring arm: its camera child is put behind it, pulled in by what is solid ('collide'), trailing ('lagSpeed').
+        // One step of a spring arm: its camera child is put behind it, pulled in by what is solid ('collide') and meets the layer Camera, trailing ('lagSpeed').
         void StepSpringArm(Scene& scene, const ScenePhysics& physics, Entity arm, float deltaSeconds);
     }
 }

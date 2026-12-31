@@ -62,6 +62,12 @@ namespace DXEngine
                         c.tolerance = std::clamp(cm, 0.0f, 10.0f) * 0.01f;
                 rows.Row("friction");
                 rows.Row("bounce");
+                // (all the Colliders of a Rigid Body are one body, which is on the layer of the first one)
+                const Entity body = ctx.scene ? RigidBodies::Over(*ctx.scene, e) : Entity();
+                std::vector<Entity> parts = body.IsValid() ? RigidBodies::PartsOf(*ctx.scene, body) : std::vector<Entity>();
+                const bool first = parts.empty() || parts.front() == e;
+                rows.RowIf(first, "layer", { .usualLayer = body.IsValid() ? "things" : "world" });
+                if (!first) PropertyGrid::Text("Layer", "as '%s', the first Collider of its Rigid Body", parts.front().Get<NameComponent>().name.c_str());
                 PropertyGrid::End();
                 rows.Rest();
 

@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/inspector/LayerField.h"
 #include "editor/inspector/MaterialEditor.h"
 #include "editor/AssetPicker.h"
 #include "editor/ColliderTools.h"
@@ -647,6 +648,7 @@ namespace DXEngine
                 int solid = static_cast<int>(item.solid);
                 const char* const kinds[] = { "No", "Its trunk", "Its hull", "Exactly as it looks" };
                 if (PropertyGrid::Combo("Solid", solid, kinds, 4)) { item.solid = static_cast<ScatterItem::Solid>(solid); ctx.MarkEdited(); }
+                if (item.solid != ScatterItem::Solid::No) LayerField::One(ctx, "Layer", item.layer, "world", "Who meets it. The project says which layers meet.");
                 if (item.solid != ScatterItem::Solid::Trunk) return;
                 // the model's own size until another is given
                 const FoliageModel* model = item.ModelOf(0, self.Runtime<ScatterComponent>().shapes.get());

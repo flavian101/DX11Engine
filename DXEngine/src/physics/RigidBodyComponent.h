@@ -1,4 +1,5 @@
 #pragma once
+#include "physics/PhysicsLayers.h"
 #include "physics/PhysicsShape.h"
 #include <DirectXMath.h>
 
@@ -17,6 +18,7 @@ namespace DXEngine
         PhysicsShapePtr shape;
         DirectX::XMFLOAT3 position{ 0.0f, 0.0f, 0.0f };
         DirectX::XMFLOAT4 rotation{ 0.0f, 0.0f, 0.0f, 1.0f };
+        int layer = PhysicsLayers::kThings;                  // the one it is on, in the table of the game that runs
 
         void Clear()
         {
@@ -24,6 +26,7 @@ namespace DXEngine
             rotation = { 0.0f, 0.0f, 0.0f, 1.0f };
             resting = false;
             shape = nullptr;
+            layer = PhysicsLayers::kThings;
         }
     };
 

@@ -7,9 +7,12 @@
 // It needs no physics world: the capsule of each character is held against the shape of each Trigger near it. What falls is there only with one
 // (RigidBodyRuntime::shape).
 // ============================================================================
+#include "physics/PhysicsLayers.h"
 #include "scene/Scene.h"
 #include "core/Uuid.h"
 #include <DirectXMath.h>
+#include <set>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -23,11 +26,12 @@ namespace DXEngine
     public:
         // Nobody is anywhere: the game starts (or ended).
         void Reset(Scene& scene);
-        // The positions are taken as they are now, transforms need not be current.
-        void Update(Scene& scene);
+        // The positions are taken as they are now, transforms need not be current. 'layers': the table a Trigger's 'only' names some of.
+        void Update(Scene& scene, const PhysicsLayers& layers = {});
 
     private:
         std::unordered_map<entt::entity, DirectX::XMFLOAT3> m_Feet;      // where each character was a frame ago: a quick one does not jump over a thin Trigger
+        std::set<std::string> m_Unknown;                                 // layers that a Trigger names and the project does not have: said once
     };
 
     namespace Triggers

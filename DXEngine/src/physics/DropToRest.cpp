@@ -52,6 +52,7 @@ namespace DXEngine
             std::vector<RigidBodies::Part> parts;
             size_t firstPlan = 0;
             float friction = 0.7f, bounce = 0.0f;
+            int layer = PhysicsLayers::kThings;
             PhysicsWorld::Falls falls;
             float height = 0.0f;
             PhysicsWorld::Body body = PhysicsWorld::kNone;
@@ -61,7 +62,7 @@ namespace DXEngine
         class Dropper
         {
         public:
-            Dropper(Scene& scene, const std::vector<Entity>& objects) : m_Scene(scene)
+            Dropper(Scene& scene, const std::vector<Entity>& objects, const PhysicsLayers& layers) : m_Scene(scene), m_Layers(layers), m_World(layers)
             {
                 TransformSystem::Update(scene);
                 std::unordered_set<entt::entity> chosen;
@@ -148,6 +149,7 @@ namespace DXEngine
                 {
                     d.friction = colliders.front().Get<ColliderComponent>().friction;
                     d.bounce = colliders.front().Get<ColliderComponent>().bounce;
+                    d.layer = m_Layers.Of(colliders.front().Get<ColliderComponent>().layer, PhysicsLayers::kThings);
                     d.parts = RigidBodies::PlanFor(m_Scene, e, colliders, d.pose);
                     for (RigidBodies::Part& part : d.parts) wrapped(part);
                 }
@@ -263,11 +265,12 @@ namespace DXEngine
                 const std::vector<PhysicsShapePtr> shapes = ShapeCache::Get().Make(m_Plans);
                 std::vector<PhysicsWorld::BodyDesc> bodies;
                 for (size_t i = 0; i < shapes.size(); ++i)
-                    bodies.push_back({ .shape = shapes[i], .position = m_Still[i].position, .rotation = m_Still[i].rotation, .friction = m_Plans[i].collider.friction });
+                    bodies.push_back({ .shape = shapes[i], .position = m_Still[i].position, .rotation = m_Still[i].rotation, .friction = m_Plans[i].collider.friction,
+                                       .layer = m_Layers.Of(m_Plans[i].collider.layer, PhysicsLayers::kWorld) });
                 m_World.AddMany(bodies);
                 std::vector<XMFLOAT3> around;
                 for (const Dropped& d : m_Things) around.push_back(d.pose.position);
-                m_Scattered.Update(m_Scene, m_World, around);
+                m_Scattered.Update(m_Scene, m_World, around, [this](const std::string& id, entt::entity) { return m_Layers.Of(id, PhysicsLayers::kWorld); });
             }
 
             void AddThings()
@@ -280,7 +283,7 @@ namespace DXEngine
                 }
                 const std::vector<PhysicsShapePtr> shapes = ShapeCache::Get().Make(plans);
                 for (Dropped& d : m_Things)
-                    d.body = m_World.Add({ RigidBodies::Together(d.parts, shapes.data() + d.firstPlan), d.pose.position, d.pose.rotation, d.friction, d.bounce, 0, d.falls });
+                    d.body = m_World.Add({ RigidBodies::Together(d.parts, shapes.data() + d.firstPlan), d.pose.position, d.pose.rotation, d.friction, d.bounce, 0, d.falls, d.layer });
                 std::erase_if(m_Things, [&](const Dropped& d) { if (d.body == PhysicsWorld::kNone) ++m_Cannot; return d.body == PhysicsWorld::kNone; });
                 m_World.OptimizeAfterAdding();
             }
@@ -306,6 +309,7 @@ namespace DXEngine
             }
 
             Scene& m_Scene;
+            const PhysicsLayers m_Layers;
             PhysicsWorld m_World;
             ScatterPhysics m_Scattered;
             std::vector<Dropped> m_Things;
@@ -317,5 +321,5 @@ namespace DXEngine
         };
     }
 
-    DropResult DropToRest(Scene& scene, const std::vector<Entity>& objects, float seconds) { return Dropper(scene, objects).Run(seconds); }
+    DropResult DropToRest(Scene& scene, const std::vector<Entity>& objects, float seconds, const PhysicsLayers& layers) { return Dropper(scene, objects, layers).Run(seconds); }
 }

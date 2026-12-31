@@ -739,15 +739,17 @@ static void TestGameProject()
     p.waterMirrorSteps = 8;
     p.width = 1600; p.height = 900; p.fullScreen = true; p.loadingPicture = "assets/a.png";
     p.sound.all = 0.8f; p.sound.groups[2] = 0.25f;
+    CHECK(p.ToJson().find("physics") == std::string::npos);
+    p.layers.SetMeets(p.layers.Add("Barrier"), PhysicsLayers::kThings, false);
     GameProject back;
     const GameProject::ParseResult r = GameProject::FromJson(p.ToJson(), back);
     CHECK(r.ok && r.warnings.empty() && back.title == p.title && back.startScene == p.startScene);
     CHECK(back.StartScenePath("C:/games/island").generic_string() == "C:/games/island/scenes/island.dxscene");
 
     CHECK(back.antiAliasing == p.antiAliasing && back.waterMirrorSteps == 8);
-    CHECK(back.width == 1600 && back.height == 900 && back.fullScreen && back.loadingPicture == "assets/a.png" && back.sound == p.sound);
+    CHECK(back.width == 1600 && back.height == 900 && back.fullScreen && back.loadingPicture == "assets/a.png" && back.sound == p.sound && back.layers == p.layers);
     GameProject odder;                                      // a window as it was before it could be chosen; one that makes no sense
-    CHECK(GameProject::FromJson("{ \"startScene\": \"a\" }", odder).ok && odder.width == 1280 && odder.height == 720 && !odder.fullScreen && odder.loadingPicture.empty() && odder.sound == SoundMix());
+    CHECK(GameProject::FromJson("{ \"startScene\": \"a\" }", odder).ok && odder.width == 1280 && odder.height == 720 && !odder.fullScreen && odder.loadingPicture.empty() && odder.sound == SoundMix() && odder.layers == PhysicsLayers());
     CHECK(GameProject::FromJson("{ \"startScene\": \"a\", \"width\": 3, \"height\": 1e9 }", odder).ok && odder.width == GameProject::kLeastWidth && odder.height == GameProject::kMostSize);
     GameProject older;                                       // a game built before there was a choice; a name nobody knows; too sharp
     CHECK(GameProject::FromJson("{ \"startScene\": \"a\" }", older).warnings.empty() && older.antiAliasing == AntiAliasingSettings() && older.waterMirrorSteps == 0);

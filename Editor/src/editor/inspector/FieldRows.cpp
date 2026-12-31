@@ -2,6 +2,7 @@
 #include "FieldRows.h"
 #include "EntityField.h"
 #include "InputFields.h"
+#include "LayerField.h"
 #include "editor/AssetPicker.h"
 #include "editor/EditorContext.h"
 #include "editor/PropertyGrid.h"
@@ -162,7 +163,8 @@ namespace DXEngine
             ImGui::PopID();
             return changed;
         }
-        case FieldKind::Layer: return false;           // (there is nothing to choose from yet: the project has no table)
+        case FieldKind::Layer:  return LayerField::One(m_Ctx, label, *static_cast<std::string*>(at), as.usualLayer ? as.usualLayer : f.usualLayer, hint);
+        case FieldKind::Layers: return LayerField::Several(m_Ctx, label, *static_cast<std::vector<std::string>*>(at), as.none ? as.none : "All", hint);
         case FieldKind::File:
         {
             ImGui::PushID(label);

@@ -1,6 +1,7 @@
 #pragma once
 #include "scene/ColliderComponent.h"
 #include <entt/entt.hpp>
+#include <string>
 #include <vector>
 
 namespace DXEngine
@@ -36,6 +37,7 @@ namespace DXEngine
 
         bool characters = true;                          // whom it notices
         bool things = false;                             // what falls and is pushed: a plate that a crate holds down
+        std::vector<std::string> only;                   // of those, only who is on one of these layers (their ids, physics/PhysicsLayers.h); none: all
 
         // Its shape as a Collider's, for everything that draws, drags or makes one.
         ColliderComponent AsCollider() const

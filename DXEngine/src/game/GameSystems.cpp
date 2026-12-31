@@ -131,24 +131,35 @@ namespace DXEngine
             class PhysicsSystem final : public IGameSystem
             {
             public:
-                explicit PhysicsSystem(std::shared_ptr<ScenePhysics> physics) : m_Physics(std::move(physics)) {}
+                PhysicsSystem(std::shared_ptr<ScenePhysics> physics, LayersSource layers) : m_Physics(std::move(physics)), m_Layers(std::move(layers)) {}
                 // Only for a scene that has something to use it (now, or later in the game)
-                void OnStart(Scene& scene) override { if (ScenePhysics::Needed(scene)) m_Physics->Begin(scene); }
+                void OnStart(Scene& scene) override
+                {
+                    if (m_Layers) m_Physics->Use(m_Layers());
+                    if (ScenePhysics::Needed(scene)) m_Physics->Begin(scene);
+                }
                 void OnUpdate(Scene& scene, float dt) override { if (m_Physics->Running() || ScenePhysics::Needed(scene)) m_Physics->Update(scene, dt); }
                 void OnStop(Scene&) override { m_Physics->End(); }
 
             private:
                 std::shared_ptr<ScenePhysics> m_Physics;
+                LayersSource m_Layers;
             };
 
             class TriggerSystem final : public IGameSystem
             {
             public:
+                explicit TriggerSystem(std::shared_ptr<const ScenePhysics> physics) : m_Physics(std::move(physics)) {}
                 void OnStart(Scene& scene) override { m_Watch.Reset(scene); }
-                void OnUpdate(Scene& scene, float) override { m_Watch.Update(scene); }
+                void OnUpdate(Scene& scene, float) override
+                {
+                    static const PhysicsLayers usual;
+                    m_Watch.Update(scene, m_Physics ? m_Physics->Layers() : usual);
+                }
                 void OnStop(Scene& scene) override { m_Watch.Reset(scene); }
 
             private:
+                std::shared_ptr<const ScenePhysics> m_Physics;
                 TriggerWatch m_Watch;
             };
 
@@ -231,10 +242,11 @@ namespace DXEngine
                     // a ball as large as the margin, so the camera keeps its distance from what it passes as well
                     PhysicsHit hit;
                     const float margin = (std::max)(a->probeMargin, 0.0f);
-                    if (physics.SweepSphere(rt.origin, margin, direction, reach, hit))
+                    const LayerMask stops = physics.Layers().MetBy(PhysicsLayers::kCamera);
+                    if (physics.SweepSphere(rt.origin, margin, direction, reach, hit, stops))
                     {
                         if (hit.distance > 1e-3f) allowed = hit.distance;
-                        else if (physics.Raycast(rt.origin, direction, reach + margin, hit)) allowed = std::clamp(hit.distance - margin, 0.0f, reach);   // the arm itself is that close
+                        else if (physics.Raycast(rt.origin, direction, reach + margin, hit, stops)) allowed = std::clamp(hit.distance - margin, 0.0f, reach);   // the arm itself is that close
                     }
                 }
             }
@@ -244,8 +256,8 @@ namespace DXEngine
             SpringArm::PlaceAt(scene, arm, camera, rt.origin, *a, rt.length);
         }
 
-        std::unique_ptr<IGameSystem> MakePhysicsSystem(std::shared_ptr<ScenePhysics> physics) { return std::make_unique<PhysicsSystem>(std::move(physics)); }
-        std::unique_ptr<IGameSystem> MakeTriggerSystem() { return std::make_unique<TriggerSystem>(); }
+        std::unique_ptr<IGameSystem> MakePhysicsSystem(std::shared_ptr<ScenePhysics> physics, LayersSource layers) { return std::make_unique<PhysicsSystem>(std::move(physics), std::move(layers)); }
+        std::unique_ptr<IGameSystem> MakeTriggerSystem(std::shared_ptr<const ScenePhysics> physics) { return std::make_unique<TriggerSystem>(std::move(physics)); }
         std::unique_ptr<IGameSystem> MakeSpringArmSystem(std::shared_ptr<ScenePhysics> physics) { return std::make_unique<SpringArmSystem>(std::move(physics)); }
 
         void StepCharacter(Scene& scene, ScenePhysics& physics, Entity character, const PlayerInput& in, float dt)
@@ -431,7 +443,7 @@ namespace DXEngine
             RegisterWithGame(runtime, std::move(input), nullptr);
         }
 
-        std::string RegisterWithGame(GameRuntime& runtime, PlayerInputSource input, GameCode::Entry entry, GameCode::SceneAsker goTo)
+        std::string RegisterWithGame(GameRuntime& runtime, PlayerInputSource input, GameCode::Entry entry, GameCode::SceneAsker goTo, LayersSource layers)
         {
             const auto physics = std::make_shared<ScenePhysics>();
             const auto player = std::make_shared<PlayerInput>();
@@ -447,10 +459,10 @@ namespace DXEngine
             runtime.Add(MakeKeyframesSystem());
             runtime.Add(MakeAnimationEventsSystem());       // what the animations of the frame before did, and where they went:
             runtime.Add(MakeRootMotionSystem());            // before the physics, which holds a character back that is carried into a wall
-            runtime.Add(MakePhysicsSystem(physics));        // after what moves lifts and doors, before who stands on them
+            runtime.Add(MakePhysicsSystem(physics, std::move(layers)));     // after what moves lifts and doors, before who stands on them
             runtime.Add(MakeCharacterControllerSystem(now, physics));
             runtime.Add(MakeSpringArmSystem(physics));             // after the character: the arm follows where it went this frame
-            runtime.Add(MakeTriggerSystem());
+            runtime.Add(MakeTriggerSystem(physics));
             own.MoveInto(runtime, GameCode::AfterTriggers);        // they see who entered in this frame, and what follows sees what they did
             runtime.Add(MakeSceneDoorSystem());                    // who went into one this frame: the host's SceneChanger takes them there
             runtime.Add(MakeParticlesSystem(physics));             // who is where is known: what waits for them begins
