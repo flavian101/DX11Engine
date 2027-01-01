@@ -16,7 +16,9 @@
 #include "scene/Components.h"
 #include "scene/LinkedCopies.h"
 #include "scene/Scene.h"
+#include "scene/SceneMaterials.h"
 #include "scene/SceneParts.h"
+#include "scene/SceneSnapshot.h"
 #include "scene/TransformSystem.h"
 #include "scene/keyframes/KeyframesComponent.h"
 #include "scene/path/PathComponent.h"
@@ -439,6 +441,83 @@ static void RegisterLiar()
     { if (j.Has("liar")) e.Add<LiarComponent>(LiarComponent{ g_lies > 0 ? (--g_lies, -1.0f) : j["liar"].AsFloat() }); };
 }
 
+// The scene is made anew as a whole by somebody else, as Stop does after a play session: it has other materials that say the same.
+static void TestMadeAnewByOthersIsNoChange()
+{
+    World w;
+    const auto a = Paint("a", 0.3f), b = Paint("b", 0.6f), twin = Paint("a", 0.3f);
+    w.Box("One", a); w.Box("Two", b); w.Box("Three", a); w.Box("Four", twin);       // (the twin says what 'a' says, and is another one)
+    Entity five = w.Box("Five", b);
+    five.Get<MeshRendererComponent>().materials = { b, twin, a };
+    w.Start();
+    w.Named("One").Get<TransformComponent>().position.x = 9.0f;
+    CHECK(w.Record());
+    a->SetRoughness(0.35f);
+    CHECK(w.Record());
+    w.Undo();
+    const std::string was = w.Text();
+    const size_t steps = w.h.Steps();
+
+    for (const bool held : { false, true })                                      // (somebody may still hold the old ones: a window that shows one)
+    {
+        const std::shared_ptr<Material> old = held ? w.Named("One").Get<MeshRendererComponent>().materials[0] : nullptr;
+        SceneSnapshot play;
+        CHECK(play.Take(w.scene, w.bridge).ok);
+        w.Named("Two").Get<MeshRendererComponent>().materials[0]->SetRoughness(0.1f);     // what the game did
+        CHECK(play.Restore(w.scene, w.bridge).ok);
+        CHECK(w.Named("One").Get<MeshRendererComponent>().materials[0] != old);
+        CHECK(!w.h.Record(w.scene, w.bridge).changed && w.h.Steps() == steps && w.h.CanRedo());
+    }
+    // one that says something else is another material: undo takes it off again, and leaves it as it is
+    {
+        World o;
+        Entity one = o.Box("One", Paint("old", 0.3f));
+        o.Start();
+        const auto other = Paint("old", 0.7f);
+        one.Get<MeshRendererComponent>().materials[0] = other;                   // (the old one is gone with that)
+        CHECK(o.Record());
+        o.Undo();
+        CHECK(one.Get<MeshRendererComponent>().materials[0] != other && one.Get<MeshRendererComponent>().materials[0]->GetProperties().roughness == 0.3f);
+        CHECK(other->GetProperties().roughness == 0.7f);
+    }
+    // two that shared one, and one of them gets a copy of it: that one is changed, and the other is not
+    {
+        World o;
+        const auto both = Paint("both", 0.3f);
+        Entity one = o.Box("One", both), two = o.Box("Two", both);
+        o.Start();
+        one.Get<MeshRendererComponent>().materials[0] = Paint("both", 0.3f);
+        CHECK(o.Record());
+        o.Undo();
+        CHECK(one.Get<MeshRendererComponent>().materials[0] == both && two.Get<MeshRendererComponent>().materials[0] == both);
+    }
+    // each of them gets one: the first is taken for the one they had, the second is another
+    {
+        World o;
+        const auto first = Paint("both", 0.3f), second = Paint("both", 0.3f);
+        {
+            const auto both = Paint("both", 0.3f);
+            o.Box("One", both); o.Box("Two", both);
+        }
+        o.Start();
+        // (in the order the scene gives them)
+        std::vector<Entity> order;
+        SceneMaterials::ForEach(o.scene, [&](Entity e, const std::shared_ptr<Material>&) { order.push_back(e); });
+        order[0].Get<MeshRendererComponent>().materials[0] = first;
+        order[1].Get<MeshRendererComponent>().materials[0] = second;
+        CHECK(o.Record());
+        CHECK(o.Undo().touched == 1);
+        CHECK(order[0].Get<MeshRendererComponent>().materials[0] == first && order[1].Get<MeshRendererComponent>().materials[0] == first);
+    }
+    // and the steps go on from there: only what a step is about is touched
+    const UndoHistory::Outcome redo = w.Redo();
+    CHECK(redo.touched == 0 && w.Named("Three").Get<MeshRendererComponent>().materials[0]->GetProperties().roughness == 0.35f);
+    CHECK(w.Named("Four").Get<MeshRendererComponent>().materials[0]->GetProperties().roughness == 0.3f);
+    w.Undo();
+    CHECK(w.Text() == was);
+    CHECK(w.Undo().touched == 1);
+}
+
 struct NobodyKnowsComponent { int value = 0; };
 
 static void TestWhatCannotBeWrittenIsSeen()
@@ -596,7 +675,7 @@ struct Editing
 
 static void TestWhateverWasDone()
 {
-    size_t steps = 0, jumps = 0, entities = 0;
+    size_t steps = 0, jumps = 0, entities = 0, asSaved = 0;
     for (unsigned seed = 1; seed <= 25; ++seed)
     {
         World w;
@@ -605,6 +684,10 @@ static void TestWhateverWasDone()
         editing.Tidy();
         w.Start();
         std::vector<std::string> states{ w.Text() };
+        // one of them was saved: whether the scene is as it was then is answered by the pieces as it is by the whole text
+        SceneParts saved = *w.h.StateNow();
+        std::string savedText = states[0];
+        const auto toldRight = [&] { return w.h.StateNow()->Same(saved) == (states[w.h.Position()] == savedText); };
         const int before = g_failed;
         for (int round = 0; round < 120 && g_failed == before; ++round)
         {
@@ -621,6 +704,8 @@ static void TestWhateverWasDone()
                 if (!r.changed) { CHECK(text == states[at]); continue; }
                 states.resize(at + 1);
                 states.push_back(text);
+                CHECK(toldRight());
+                if (editing.Of(6) == 0) { saved = *w.h.StateNow(); savedText = text; }
                 ++steps;
                 continue;
             }
@@ -632,6 +717,8 @@ static void TestWhateverWasDone()
                 ++jumps;
                 const std::string is = w.Text();
                 CHECK(is == states[w.h.Position()]);
+                CHECK(toldRight());
+                asSaved += is == savedText;
                 if (const std::string& was = states[w.h.Position()]; is != was && g_failed < before + 3)
                 {
                     size_t at = 0; while (at < is.size() && at < was.size() && is[at] == was[at]) ++at;
@@ -643,8 +730,8 @@ static void TestWhateverWasDone()
         entities += editing.All().size();
         if (g_failed != before) { std::printf("    (seed %u)\n", seed); return; }
     }
-    std::printf("    %zu steps recorded, %zu undone or done again, %zu entities at the end\n", steps, jumps, entities);
-    CHECK(steps > 500 && jumps > 1000);
+    std::printf("    %zu steps recorded, %zu undone or done again (%zu times to what was saved), %zu entities at the end\n", steps, jumps, asSaved, entities);
+    CHECK(steps > 500 && jumps > 1000 && asSaved > 50);
 }
 
 int main()
@@ -660,6 +747,7 @@ int main()
         { "every setting is noticed",                         TestEverySettingIsNoticed },
         { "what was not recorded is taken back too",          TestWhatWasNotRecordedIsTakenBackToo },
         { "what is missing is tried again",                   TestWhatIsMissingIsTriedAgain },
+        { "made anew by others is no change",                 TestMadeAnewByOthersIsNoChange },
         { "what cannot be written is seen",                   TestWhatCannotBeWrittenIsSeen },
         { "the whole scene is the last resort",               TestTheWholeSceneIsTheLastResort },
         { "the text of a state, and other names",             TestTextAndNames },

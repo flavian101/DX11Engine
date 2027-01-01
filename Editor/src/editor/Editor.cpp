@@ -90,6 +90,7 @@ namespace DXEngine
             m_SceneBrowser.AskSave(suggested, std::move(done));
         };
         hooks.makeBridge = [this] { return MakeBridge(); };
+        hooks.taker = m_History.Taker();
         hooks.log = [this](const std::string& line, bool warning) { LogLine("scene: " + line, warning); };
         hooks.pathChanged = [this](const std::string& path)
         {
@@ -135,7 +136,7 @@ namespace DXEngine
 
         SceneBrowser::Hooks scenes;
         scenes.currentPath = [this] { return m_SceneFile->Path(); };
-        scenes.currentModified = [this] { return m_SceneFile->IsModified(m_Ctx, m_History.Version()); };   // written out once per edit, not per frame
+        scenes.currentModified = [this] { return m_SceneFile->IsModified(m_Ctx, m_History.Version(), m_History.StateNow()); };
         scenes.open = [this](const std::string& path) { m_SceneFile->OpenPath(m_Ctx, path); };
         scenes.newScene = [this] { m_SceneFile->New(m_Ctx); };
         scenes.save = [this] { m_SceneFile->Save(m_Ctx); };
@@ -690,7 +691,7 @@ namespace DXEngine
         for (Entity e : m_Hierarchy.Model().ExpandedEntities(*m_Ctx.scene)) keep.push_back(e);
 
         // The game's own code runs in this program: a bad pointer in it ends the editor. What is not saved goes to the disk first.
-        if (m_SceneFile->IsModified(m_Ctx, m_History.Version()))
+        if (m_SceneFile->IsModified(m_Ctx, m_History.Version(), m_History.StateNow()))
         {
             const std::string scene = m_SceneFile->Path().empty() ? std::string() : AssetNames::ToStoredPath(m_SceneFile->Path(), ProjectRoot());
             std::string why;

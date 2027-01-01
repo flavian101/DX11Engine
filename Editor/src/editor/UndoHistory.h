@@ -3,6 +3,7 @@
 #include "scene/SceneParts.h"
 #include "scene/SceneSnapshot.h"
 #include "assets/RenamedFiles.h"
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -89,6 +90,9 @@ namespace DXEngine
         // Which state the scene is in: undo comes back to the same number, so "is it as it was then?" can be asked. (Without a history: another
         // number with every edit.)
         uint64_t State() const { return IsActive() ? m_States[m_Index].number : ~m_Version; }
+        // The scene at the current step; null without a history. To be compared with states that were taken by the same Taker.
+        const SceneParts* StateNow() const { return IsActive() ? &m_States[m_Index].scene : nullptr; }
+        const std::shared_ptr<SceneTaker>& Taker() const { return m_Taker; }
         // The scene's text at the current step, put together when it is asked for; null without a history. (Valid until the next change to it.)
         const std::string* Text() const;
         void Clear() { m_States.clear(); m_Index = 0; m_Text.clear(); ++m_Version; }
@@ -104,8 +108,7 @@ namespace DXEngine
             uint64_t number = 0;                             // State()
         };
 
-        ScenePieces m_Pieces;
-        MaterialNumbers m_Materials;
+        std::shared_ptr<SceneTaker> m_Taker = std::make_shared<SceneTaker>();      // (stays through Clear: others may have states of it)
         std::vector<Kept> m_States;
         uint64_t m_LastNumber = 0;
         size_t m_Index = 0;

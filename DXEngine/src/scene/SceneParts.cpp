@@ -40,10 +40,16 @@ namespace DXEngine
     // ==================================================================== materials
     int MaterialNumbers::Of(const std::shared_ptr<Material>& material)
     {
-        // (a material that is gone may have lain where this one does)
-        if (const auto it = m_Of.find(material.get()); it != m_Of.end() && Find(it->second) == material) return it->second;
+        if (Knows(material)) return m_Of.at(material.get());
         Is(m_Next, material);
         return m_Next - 1;
+    }
+
+    bool MaterialNumbers::Knows(const std::shared_ptr<Material>& material) const
+    {
+        // (a material that is gone may have lain where this one does)
+        const auto it = m_Of.find(material.get());
+        return it != m_Of.end() && Find(it->second) == material;
     }
 
     void MaterialNumbers::Is(int number, const std::shared_ptr<Material>& material)
@@ -138,6 +144,60 @@ namespace DXEngine
             return true;
         }
 
+        // The materials an entity's piece names by number, in their order: { "material": 12 }. (In a text of its own a quote is written as \", so none is taken for one.)
+        std::vector<int> NumbersIn(const std::string& text)
+        {
+            static const std::string key = "\"material\":";
+            std::vector<int> numbers;
+            for (size_t at = text.find(key); at != std::string::npos; at = text.find(key, at))
+            {
+                at += key.size();
+                if (at >= text.size() || text[at] < '0' || text[at] > '9') continue;
+                int n = 0;
+                for (; at < text.size() && text[at] >= '0' && text[at] <= '9'; ++at) n = n * 10 + (text[at] - '0');
+                numbers.push_back(n);
+            }
+            return numbers;
+        }
+
+        // Materials that have no number yet, on entities that had another one which the scene has no more: one that says the same is that one,
+        // made anew. Whether the other is still held by somebody does not matter.
+        void Recognise(Scene& scene, IAssetBridge& bridge, MaterialNumbers& numbers, const SceneParts& before)
+        {
+            std::vector<std::pair<Entity, std::shared_ptr<Material>>> unknown;
+            SceneMaterials::ForEach(scene, [&](Entity e, const std::shared_ptr<Material>& m) { if (!numbers.Knows(m)) unknown.push_back({ e, m }); });
+            if (unknown.empty()) return;
+            std::unordered_set<const Material*> used;
+            SceneMaterials::ForEach(scene, [&](Entity, const std::shared_ptr<Material>& m) { used.insert(m.get()); });
+            std::unordered_set<int> gone;
+            for (const auto& [number, piece] : before.materials) if (const auto was = numbers.Find(number); !was || !used.contains(was.get())) gone.insert(number);
+            if (gone.empty()) return;
+
+            std::vector<std::string> unwritten;
+            ComponentSaveContext ctx(bridge, unwritten);                     // (by itself: it gives nobody a number)
+            ctx.snapshot = true;
+            for (const auto id : scene.Registry().view<TerrainComponent>()) SceneSerializer::EntryToJson(scene, scene.Wrap(id), ctx);      // (ctx.fromLayers)
+            Earlier earlier(&before.entities);
+            std::unordered_map<const Material*, std::string> texts;
+            for (const auto& [entity, material] : unknown)
+            {
+                if (gone.empty()) return;
+                if (numbers.Knows(material)) continue;                       // (on an entity before this one)
+                const ScenePiecePtr was = earlier.Find(scene.GetUuid(entity));
+                if (!was) continue;
+                for (const int number : NumbersIn(was->text))
+                {
+                    if (!gone.contains(number)) continue;
+                    std::string& text = texts[material.get()];
+                    if (text.empty()) text = SceneSerializer::MaterialValueToJson(*material, ctx).Dump(0);
+                    if (text != FindNumber(before.materials, number)->text) continue;
+                    numbers.Is(number, material);
+                    gone.erase(number);
+                    break;
+                }
+            }
+        }
+
         bool SamePiece(const ScenePiecePtr& a, const ScenePiecePtr& b) { return a == b || (a && b && a->id == b->id && a->parent == b->parent && a->text == b->text); }
     }
 
@@ -145,6 +205,7 @@ namespace DXEngine
     {
         SceneParts parts;
         numbers.Forget();
+        if (before) Recognise(scene, bridge, numbers, *before);
         ComponentSaveContext ctx(bridge, warnings);
         ctx.snapshot = true;
         ctx.numbers = &numbers;

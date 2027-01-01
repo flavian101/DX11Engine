@@ -13,7 +13,8 @@
 //
 // A material without a name of its own is written once, and entities name it by a number. In a file that number is its place in a list, so one
 // material less changes every entity that comes after it. Here it is the material's for as long as the states are kept (MaterialNumbers), so an
-// entity's piece changes only when the entity does.
+// entity's piece changes only when the entity does. A scene that somebody made anew as a whole (Stop, after a play session) has other materials that
+// say the same: each takes over the number of the one it stands for.
 // ============================================================================
 #include "core/Uuid.h"
 #include <cstddef>
@@ -63,6 +64,7 @@ namespace DXEngine
     {
     public:
         int Of(const std::shared_ptr<Material>& material);               // a new one gets the next number
+        bool Knows(const std::shared_ptr<Material>& material) const;
         void Is(int number, const std::shared_ptr<Material>& material);  // the material of this number is another object now (it was made anew)
         std::shared_ptr<Material> Find(int number) const;                // null: nobody has it any more
         void Forget();                                                   // the materials that are gone. Their numbers are not given out again
@@ -105,5 +107,16 @@ namespace DXEngine
         // what it has loaded and what runs for it stay. One that differs keeps its handle; of its components those are made anew that
         // have to be. World matrices are up to date afterwards.
         static Result PutBack(Scene& scene, IAssetBridge& bridge, MaterialNumbers& numbers, const SceneParts& now, const SceneParts& then);
+    };
+
+    // What everybody shares who takes states of one scene and compares them with each other's: the undo history, and who asks whether the scene is as it
+    // was saved. States that were taken with different numbers are not the same even if the scene was.
+    struct SceneTaker
+    {
+        MaterialNumbers materials;
+        ScenePieces pieces;
+
+        SceneParts Take(Scene& scene, IAssetBridge& bridge, const SceneParts* before, std::vector<std::string>& warnings)
+        { return SceneParts::Take(scene, bridge, materials, pieces, before, warnings); }
     };
 }

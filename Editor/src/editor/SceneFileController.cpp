@@ -25,17 +25,18 @@ namespace DXEngine
         std::string Called(const std::string& path) { return "'" + std::filesystem::path(path).stem().string() + "'"; }
     }
 
-    std::string SceneFileController::CurrentText(EditorContext& ctx)
+    SceneParts SceneFileController::Current(EditorContext& ctx)
     {
-        if (!ctx.scene || !m_Hooks.makeBridge) return {};
-        auto bridge = m_Hooks.makeBridge();
+        auto bridge = ctx.scene && m_Hooks.makeBridge ? m_Hooks.makeBridge() : nullptr;
+        if (!bridge) return {};
         const KeyframePreview::AtRest rest(ctx);
-        return bridge ? SceneSerializer::Save(*ctx.scene, *bridge, { .snapshot = true }).text : std::string();     // (only to compare)
+        std::vector<std::string> unwritten;                                     // (only to compare: saving says so)
+        return m_Taker->Take(*ctx.scene, *bridge, &m_Baseline, unwritten);
     }
 
     void SceneFileController::RememberBaseline(EditorContext& ctx)
     {
-        m_Baseline = CurrentText(ctx);
+        m_Baseline = Current(ctx);
         m_HasBaseline = true;
         ++m_BaselineVersion;
     }
@@ -44,15 +45,16 @@ namespace DXEngine
     {
         if (!ctx.scene) return false;
         if (!m_HasBaseline) return true;                    // never saved, never loaded: built in code
-        return CurrentText(ctx) != m_Baseline;
+        return !Current(ctx).Same(m_Baseline);
     }
 
-    bool SceneFileController::IsModified(EditorContext& ctx, uint64_t sceneVersion)
+    bool SceneFileController::IsModified(EditorContext& ctx, uint64_t sceneVersion, const SceneParts* recorded)
     {
         if (!ctx.scene) return false;
         if (sceneVersion != m_CheckedScene || m_BaselineVersion != m_CheckedBaseline)
         {
-            m_CheckedModified = IsModified(ctx);
+            m_CheckedModified = recorded ? !m_HasBaseline || !recorded->Same(m_Baseline) : IsModified(ctx);
+            if (recorded && !m_CheckedModified) m_Baseline = *recorded;         // (the same, and nothing is kept twice)
             m_CheckedScene = sceneVersion;
             m_CheckedBaseline = m_BaselineVersion;
         }
@@ -165,7 +167,12 @@ namespace DXEngine
             std::string text;
             says = FileOps::Read(FileOps::ToPath(AssetNames::FromStoredPath(renamed.Now(m_Path), renamed.Root())), text) && FileUsers::NamesIn(text, renamed.Root(), was, names) && names.empty();
         }
-        if (m_HasBaseline && says) { m_Baseline = renamed.In(m_Baseline); ++m_BaselineVersion; }
+        if (m_HasBaseline && says)
+        {
+            SceneParts::Done done;
+            m_Baseline.Rewrite([&](const std::string& text) { return renamed.In(text); }, m_Taker->pieces, done);
+            ++m_BaselineVersion;
+        }
         const std::string now = renamed.Path(m_Path);
         if (now == m_Path) return;
         m_Path = now;

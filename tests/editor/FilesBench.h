@@ -21,6 +21,7 @@ struct Files : Bench
         SceneFileController::Hooks hooks;
         hooks.makeBridge = [this]() -> std::unique_ptr<IAssetBridge> { return std::make_unique<Through>(*disk); };
         hooks.pickSavePath = [this](const std::string&) { return root + "/assets/scenes/Main.dxscene"; };
+        hooks.taker = history.Taker();
         hooks.log = [](const std::string& line, bool warning) { if (warning) std::printf("    ! %s\n", line.c_str()); };
         file = std::make_unique<SceneFileController>(std::move(hooks));
         ctx.files.SetOpenScene([this] { return file->Path(); });
@@ -35,7 +36,13 @@ struct Files : Bench
         CHECK(!file->Path().empty() && !Modified());
         panel.Rescan();
     }
-    bool Modified() { return file->IsModified(ctx, history.Version()); }
+    // As the editor asks in every frame, and as it asks before something else is opened
+    bool Modified()
+    {
+        const bool modified = file->IsModified(ctx, history.Version(), history.StateNow());
+        CHECK(file->IsModified(ctx) == modified);
+        return modified;
+    }
     void Record() { CHECK(history.Record(scene, *disk).ok); ctx.sceneState = history.State(); }
     std::string Now() { return SceneSerializer::Save(scene, *disk).text; }
     std::string OnDisk(const std::string& name) { std::string text; std::ifstream in(P(root + "/" + name), std::ios::binary); std::ostringstream s; s << in.rdbuf(); return s.str(); }

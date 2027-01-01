@@ -27,7 +27,7 @@ namespace DXEngine
         struct Hooks
         {
             std::function<std::string()> currentPath;                     // the open scene's file ("" = never saved)
-            std::function<bool()> currentModified;                        // asked now and then, not every frame (it serializes)
+            std::function<bool()> currentModified;                        // (it costs nothing while nothing is edited)
             std::function<void(const std::string& path)> open;            // asks about unsaved changes, then opens
             std::function<void()> newScene;
             std::function<void()> save;

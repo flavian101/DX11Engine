@@ -534,7 +534,8 @@ Each phase ends with something a person can check. Do not start a phase with a f
 * P3b (done in code and tests, GPU check pending): `AssetNames` (names for generated meshes, model parts, cube maps, paths relative to a
   root), `EngineAssetBridge` (naming and finding assets through `ModelLibrary` / `ModelImporter` / `ImageLoader`), `Mesh::GetSourceName`,
   cube-map textures named `cube:<faces>`; the editor's File menu through `SceneFileController` (New / Open / Save / Save As, an
-  "unsaved changes" question decided by comparing the scene's text with the last save, so no edit tracking), `SceneIO` (atomic writes:
+  "unsaved changes" question decided by comparing the scene with the last save (`SceneParts`; after an edit, what undo has recorded is compared and
+  the scene is not looked at), so no edit tracking), `SceneIO` (atomic writes:
   `<file>.tmp` then replace, so a failed save never damages the old file), `PlatformDialogs::OpenSceneFile / SaveSceneFile`, warnings
   in the Assets panel's log, selection cleared and transforms refreshed after a load.
 * P3c (done in code and tests, GPU check pending): play mode.
@@ -565,7 +566,8 @@ Each phase ends with something a person can check. Do not start a phase with a f
     and compared with the state; if it says anything else, the whole scene is made anew from it, the way Stop puts back a play session
     (`SceneSnapshot::RestoreText`; `Outcome::whole` and `why`). Snapshots, not commands: every way of changing a scene is undone the same way and
     nothing is written twice. To find out what changed, an entity is written only when its values are others than when its piece was written
-    (`ComponentType::mark`: every described type, the transform, the mesh renderer ...; an entity with a component that has none is written each time). The editor
+    (`ComponentType::mark`: every described type, the transform, the mesh renderer ...; an entity with a component that has none is written each time). When somebody else made the whole scene anew
+    (Stop), its materials are other objects that say the same: they are recognised, and nothing counts as changed. The editor
     notices an edit when an ImGui widget reports it (`ActiveIdHasBeenEditedThisFrame`: a drag, a checkbox, typing), when the gizmo moves something, or
     when a panel calls `EditorContext::MarkEdited` (create, delete, duplicate, reparent, add / remove a component, the eye); it records ONE step when
     the gesture is over (nothing active, no button down), so a drag is one step and a click that edits nothing costs nothing. A step is recorded only
@@ -1403,8 +1405,8 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
       it keeps moving through a step that reports nothing for seconds. Loads are nested (`LoadProgress::Scope`): a model inside a
       scene does not end the scene's bar. Work quicker than a quarter of a second never shows. The sky's own bar in the Renderer
       panel and the progress in the window title are gone.
-    * *Limit:* an undo step still writes the whole scene (about 0.1 s for 500 objects in Debug); an edit that changes one object
-      does not yet write only that object.
+    * An undo step writes only what changed (P3d, `SceneParts`). *Limit:* every object is looked at to find that out, and one with a terrain, water,
+      a rock or a scatter is written each time.
     * Tests: `mesh_bvh_tests`, `rock_tests` "undo takes back the meshes made", `scatter_tests` (undo makes nothing again), `terrain_water_tests` "undo takes back the water made", `json_tests` "copies are deep", "numbers and long strings".
 * **C. Fast loading** (done). Measured before: `ship.dxscene` took about 80 s to open (Debug) and 2.4 GB, almost all of it the 4K
   textures decoded, mipmapped and uploaded uncompressed on the main thread, one after another. Changed:

@@ -7,7 +7,7 @@ namespace DXEngine
     {
         Clear();
         Outcome out;
-        SceneParts now = SceneParts::Take(scene, bridge, m_Materials, m_Pieces, nullptr, out.warnings);
+        SceneParts now = m_Taker->Take(scene, bridge, nullptr, out.warnings);
         if (!out.warnings.empty())
         {
             out.error = "the scene cannot be written back completely";
@@ -24,7 +24,7 @@ namespace DXEngine
         Outcome out;
         if (!IsActive()) { out.error = "there is no history"; return out; }
 
-        SceneParts now = SceneParts::Take(scene, bridge, m_Materials, m_Pieces, &m_States[m_Index].scene, out.warnings);
+        SceneParts now = m_Taker->Take(scene, bridge, &m_States[m_Index].scene, out.warnings);
         if (!out.warnings.empty())
         {
             Clear();                                        // an undo could not bring everything back: better none than a lossy one
@@ -70,9 +70,9 @@ namespace DXEngine
         // The scene as it is, whatever changed it: nothing that no step knows of stays behind.
         const SceneParts& then = m_States[target].scene;
         std::vector<std::string> unwritten;
-        const SceneParts now = SceneParts::Take(*ctx.scene, bridge, m_Materials, m_Pieces, &m_States[m_Index].scene, unwritten);
+        const SceneParts now = m_Taker->Take(*ctx.scene, bridge, &m_States[m_Index].scene, unwritten);
         SceneParts::Result back;
-        if (unwritten.empty()) back = SceneParts::PutBack(*ctx.scene, bridge, m_Materials, now, then);
+        if (unwritten.empty()) back = SceneParts::PutBack(*ctx.scene, bridge, m_Taker->materials, now, then);
         else back.why = unwritten.front();
         out.warnings = std::move(back.warnings);
         out.touched = back.touched;
@@ -89,7 +89,7 @@ namespace DXEngine
                 out.kept = keep;
                 return out;
             }
-            for (const auto& [number, material] : all.materials) m_Materials.Is(number, material);
+            for (const auto& [number, material] : all.materials) m_Taker->materials.Is(number, material);
         }
         ++ctx.putBack;
 
@@ -114,7 +114,7 @@ namespace DXEngine
         out.kept = keep;
         if (!IsActive() || !ctx.scene) { out.error = "there is no history"; return out; }
         SceneParts::Done done;                                      // (a piece that many states share is read once)
-        for (Kept& state : m_States) state.scene.Rewrite([&](const std::string& text) { return renamed.In(text); }, m_Pieces, done);
+        for (Kept& state : m_States) state.scene.Rewrite([&](const std::string& text) { return renamed.In(text); }, m_Taker->pieces, done);
         done.clear();
         ++m_Version;
 
@@ -124,7 +124,7 @@ namespace DXEngine
         const auto says = [&]
         {
             unwritten.clear();
-            now = SceneParts::Take(*ctx.scene, bridge, m_Materials, m_Pieces, &m_States[m_Index].scene, unwritten);
+            now = m_Taker->Take(*ctx.scene, bridge, &m_States[m_Index].scene, unwritten);
             return now.Same(m_States[m_Index].scene);
         };
         if (says()) { out.ok = true; return out; }
@@ -142,7 +142,7 @@ namespace DXEngine
 
     size_t UndoHistory::Bytes() const
     {
-        size_t bytes = m_Pieces.Bytes();
+        size_t bytes = m_Taker->pieces.Bytes();
         for (const Kept& state : m_States) bytes += state.scene.ListBytes();
         return bytes;
     }

@@ -184,6 +184,8 @@ int main(int argc, char** argv)
         UndoHistory history;
         history.Reset(scene, bridge);
         const size_t whole = history.Bytes();
+        const SceneParts saved = *history.StateNow();
+        double check = 0.0;                                  // is it as it was saved? (after every edit)
         Entity grounds;
         for (const auto id : scene.Registry().view<TerrainComponent>()) grounds = scene.Wrap(id);
         const Uuid rockId = scene.GetUuid(rockEntities[0]), boxId = scene.GetUuid(boxEntities[0]), goes = scene.GetUuid(boxEntities[1]), groundId = scene.GetUuid(grounds);
@@ -204,6 +206,9 @@ int main(int argc, char** argv)
             UndoHistory::Outcome made, back;
             const double record = Ms([&] { made = history.Record(scene, bridge); });
             const double more = (static_cast<double>(history.Bytes()) - static_cast<double>(before)) / 1024.0;
+            bool unsaved = false;
+            check += Ms([&] { unsaved = !history.StateNow()->Same(saved); });
+            if (!unsaved) std::printf("    FAILED: it is not seen that this is not saved\n");
             const double undo = Ms([&] { back = history.Undo(ctx, bridge); });
             CpuProfiler::SetEnabled(true);
             CpuProfiler::BeginFrame();
@@ -220,7 +225,18 @@ int main(int argc, char** argv)
             std::printf("undo, %-18s  recorded %6.2f ms (%.1f KB more), undone %6.2f ms (%zu touched%s%s), frame %.1f + %.1f ms, done again %6.2f ms%s\n", edit.name, record, more,
                         undo, back.touched, back.whole ? ", THE WHOLE SCENE: " : "", back.why.c_str(), world1, render1, redo, made.changed && back.ok ? "" : "  FAILED");
         }
-        std::printf("    the first state takes %zu KB; its text put together %.2f ms\n\n", whole / 1024, Ms([&] { (void)history.Text(); }));
+        std::printf("    the first state takes %zu KB; its text put together %.2f ms\n", whole / 1024, Ms([&] { (void)history.Text(); }));
+        bool same = false;
+        const double look = Ms([&] { std::vector<std::string> unwritten; same = history.Taker()->Take(scene, bridge, &saved, unwritten).Same(saved); });
+        std::printf("    is it as it was saved? %.3f ms after an edit, %.2f ms when the scene itself is looked at%s\n", check / std::size(edits), look, same ? "" : "  FAILED");
+        // Stop, after a play session: everything is another object, and nothing has changed
+        SceneSnapshot play;
+        play.Take(scene, bridge);
+        const bool restored = play.Restore(scene, bridge).ok;
+        frame();
+        UndoHistory::Outcome after;
+        const double first = Ms([&] { after = history.Record(scene, bridge); });
+        std::printf("    the first look after a play session %.2f ms%s\n\n", first, restored && after.ok && !after.changed ? "" : "  FAILED: it counts as a change");
     }
 
     // ---- undo / leaving the game: the scene put back from the text, then the frames after it
