@@ -32,6 +32,7 @@ namespace DXEngine
         // Resource management
         void Release();
         bool IsValid() const;
+        bool ContentsLost() const;             // the graphics card was reset: to be created once more (Mesh has the data)
 
         // Properties
         size_t GetVertexCount() const { return m_VertexCount; }

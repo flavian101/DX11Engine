@@ -22,6 +22,20 @@ namespace DXEngine::RHI
         }
     }
 
+    void D3D11Readback::Drop()
+    {
+        for (Copy& copy : m_Copies) copy = {};
+        m_Context.Reset();
+        m_Device.Reset();
+    }
+
+    bool D3D11Readback::Make(ID3D11Device* device)
+    {
+        m_Device = device;
+        device->GetImmediateContext(m_Context.ReleaseAndGetAddressOf());
+        return true;
+    }
+
     void D3D11Readback::Request(ITexture* source)
     {
         auto* texture = static_cast<D3D11Texture*>(source);

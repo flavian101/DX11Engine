@@ -2,7 +2,10 @@
 #include "RHI/GraphicsDevice.h"
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <functional>
 #include <memory>
+#include <mutex>
+#include <vector>
 #include "D3D11Texture.h"
 
 namespace DXEngine::RHI
@@ -61,7 +64,19 @@ namespace DXEngine::RHI
 
 		bool ReadTexture(ITexture* texture, uint32_t mipLevel, uint32_t arraySlice, std::vector<uint8_t>& outPixels) override;
 
+		bool IsLost() const override { return m_Lost; }
+		bool Renew() override;
+		void AssumeLost() { m_Lost = true; }         // tries the recovery out on a device that is well
+
+		// For tests: makes the device instead of D3D11CreateDeviceAndSwapChain, e.g. one that can be removed on purpose.
+		using Maker = std::function<HRESULT(const DXGI_SWAP_CHAIN_DESC&, IDXGISwapChain**, ID3D11Device**, ID3D11DeviceContext**)>;
+		static void SetMaker(Maker maker);
+
 	private:
+		// Everything this device makes goes through here, on whatever thread: it is remembered, for Renew.
+		template<typename T, typename... Args> std::shared_ptr<T> Made(const Args&... args);
+		void CheckLost(HRESULT result);
+
 		bool CreateDeviceAndSwapChain(void* windowHandle, uint32_t width, uint32_t height);
 		bool CreateDeviceAndSwapChain(void* windowHandle, uint32_t width, uint32_t height, bool flipModel);
 		bool CreateBackBuffer();
@@ -70,6 +85,13 @@ namespace DXEngine::RHI
 		ComPtr<ID3D11Device> m_Device;
 		ComPtr<ID3D11DeviceContext> m_Context;
 		ComPtr<IDXGISwapChain> m_SwapChain;
+		ComPtr<ID3D11Device> m_Previous;            // the lost one: a loading thread may still have it from GetnativeDevice
+		bool m_Lost = false;
+		bool m_Hardware = true;                     // it ran on a graphics card (not on Windows' slow stand-in for one)
+
+		std::mutex m_ObjectsMutex;                  // m_Device changes under it too
+		std::vector<std::weak_ptr<D3D11Object>> m_Objects;
+		size_t m_TidyAt = 256;                      // so many: those that are gone are taken out
 
 		std::shared_ptr<D3D11Texture> m_BackBuffer;
 		std::shared_ptr<D3D11Texture> m_DepthStencil;

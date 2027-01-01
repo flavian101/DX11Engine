@@ -60,10 +60,13 @@ namespace DXEngine
 
     private:
         void ApplyStyle();
+        void StartBackends();
+        void StopBackends();
 
         static ImGuiLayer* s_Instance;
 
         bool m_Active = false;
+        void* m_Device = nullptr;                                    // the D3D11 device the backend draws with
         UiInputState State() const;
 
         bool m_BlockMouseEvents = true;

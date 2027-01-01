@@ -69,6 +69,8 @@ namespace DXEngine
 
         // Something in the scene changed: take them again, once nothing more has changed for a moment.
         void Request() { m_Requested = true; }
+        // The pictures are gone (the graphics card was reset): all of them are taken again, and the sky is reflected until then.
+        void Forget() { Release(); m_Scene = nullptr; }
 
         ReflectionProbeState StateOf(Uuid id) const;
         // How many are still to be taken, and whether one is under way.

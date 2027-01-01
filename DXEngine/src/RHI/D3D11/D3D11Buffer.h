@@ -2,12 +2,14 @@
 #include "RHI/GraphicsDevice.h"
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <vector>
+#include "D3D11Object.h"
 
 namespace DXEngine::RHI
 {
 	using Microsoft::WRL::ComPtr;
 
-	class D3D11Buffer : public IBuffer
+	class D3D11Buffer : public IBuffer, public D3D11Object
 	{
 	public:
 		D3D11Buffer(ID3D11Device* device, const BufferDesc& desc);
@@ -20,7 +22,12 @@ namespace DXEngine::RHI
 			return reinterpret_cast<uint64_t>(m_Buffer.Get());
 		}
 		size_t GetMemoryUsage() const override { return m_Desc.size; }
-		bool IsValid()const override { return m_Buffer != nullptr; }
+		bool IsValid()const override { return m_Buffer || !m_Device; }
+		bool ContentsLost() const override { return m_ContentsLost; }
+
+		//D3D11Object
+		void Drop() override;
+		bool Make(ID3D11Device* device) override;
 
 		//Buffer
 		BufferType GetType() const override { return m_Desc.type; }
@@ -40,6 +47,10 @@ namespace DXEngine::RHI
 		ID3D11ShaderResourceView* GetSRV() const { return m_SRV.Get(); }
 
 	private:
+		bool Create(ID3D11Device* device, const void* data);
+		void Keep(const void* data, uint32_t size, uint32_t offset);
+		void Mapped() { m_Kept = {}; m_ContentsLost = false; }      // (what is written there is not seen here)
+
 		ComPtr<ID3D11Buffer> m_Buffer;
 		ComPtr<ID3D11ShaderResourceView> m_SRV;
 		D3D11_USAGE m_D3DUsage = D3D11_USAGE_DEFAULT;   // what was actually created (can differ from m_Desc.usage)
@@ -47,6 +58,9 @@ namespace DXEngine::RHI
 		ComPtr<ID3D11Device> m_Device;
 		ComPtr<ID3D11DeviceContext> m_Context;
 		BufferDesc  m_Desc;
+		std::vector<uint8_t> m_Kept;                    // what the CPU wrote, for Make (see BufferDesc::makerRefills)
+		bool        m_HadData = false;
+		bool        m_ContentsLost = false;
 		std::string m_DebugName;
 
 	};

@@ -42,6 +42,7 @@ namespace DXEngine
             bufferDesc.usage = RHI::BufferUsage::Static;  // Default for static mesh data
             bufferDesc.size = static_cast<uint32_t>(dataSize);
 			bufferDesc.stride = stride;
+            bufferDesc.makerRefills = true;         // (ContentsLost)
             bufferDesc.initialData = data;
             bufferDesc.debugName = resource.GetName() + "_VB_Slot" + std::to_string(attr.Slot);
 
@@ -108,6 +109,7 @@ namespace DXEngine
         bufferDesc.usage = RHI::BufferUsage::Static;  // Default for static mesh data
         bufferDesc.size = static_cast<uint32_t>(dataSize);
         bufferDesc.stride = stride;
+        bufferDesc.makerRefills = true;
         bufferDesc.initialData = data;
         bufferDesc.debugName = "VertexBuffer_Slot" + std::to_string(slot);
 
@@ -195,6 +197,13 @@ namespace DXEngine
         return !m_VertexBuffers.empty() && m_VertexCount > 0;
     }
 
+    bool MeshBuffers::ContentsLost() const
+    {
+        for (const auto& [slot, data] : m_VertexBuffers)
+            if (data.buffer && data.buffer->ContentsLost()) return true;
+        return m_IndexBuffer && m_IndexBuffer->buffer && m_IndexBuffer->buffer->ContentsLost();
+    }
+
     bool MeshBuffers::CreateIndexBuffer(RHI::IGraphicsDevice* device, const IndexData* indexData, const std::string& debugName)
     {
         if (!device || !indexData)
@@ -217,6 +226,7 @@ namespace DXEngine
         bufferDesc.usage = RHI::BufferUsage::Static;
         bufferDesc.size = static_cast<uint32_t>(bufferSize);
         bufferDesc.stride = static_cast<uint32_t>(indexSize);
+        bufferDesc.makerRefills = true;
         bufferDesc.initialData = indexPtr;
         bufferDesc.debugName = debugName + "_IB_" +
             (m_IndexType == IndexType::UInt16 ? "16" : "32");
@@ -225,7 +235,7 @@ namespace DXEngine
         m_IndexBuffer->buffer = device->CreateBuffer(bufferDesc);
         m_IndexBuffer->indexType = m_IndexType;
 
-        if (!m_IndexBuffer->IsValid())
+        if (!m_IndexBuffer->buffer || (!m_IndexBuffer->IsValid() && !m_IndexBuffer->buffer->ContentsLost()))
         {
             m_IndexBuffer.reset();
             return false;

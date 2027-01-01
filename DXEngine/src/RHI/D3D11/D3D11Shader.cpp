@@ -79,7 +79,7 @@ namespace DXEngine::RHI
             if (SUCCEEDED(D3DCreateBlob(bytes.size(), m_Bytecode.ReleaseAndGetAddressOf())))
             {
                 std::memcpy(m_Bytecode->GetBufferPointer(), bytes.data(), bytes.size());
-                if (SUCCEEDED(CreateObject(device, desc.stage)))
+                if (SUCCEEDED(CreateObject(device, desc.stage)) || Gone(device))
                 {
                     BuildReflection(desc);
                     return true;
@@ -136,7 +136,7 @@ namespace DXEngine::RHI
             // fall through and report SUCCESS with a null shader object.
             Log::Warning("Shader", "D3D11Shader: stage not supported by the D3D11 backend yet: " + desc.debugName);
         }
-        if (FAILED(hr))
+        if (FAILED(hr) && !Gone(device))
             return false;
 
         ShaderBytecodeCache::Write(cached, m_Bytecode->GetBufferPointer(), m_Bytecode->GetBufferSize());

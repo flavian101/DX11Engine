@@ -3,12 +3,14 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <unordered_map>
+#include <vector>
+#include "D3D11Object.h"
 
 namespace DXEngine::RHI
 {
 	using Microsoft::WRL::ComPtr;
 
-    class D3D11Texture : public ITexture {
+    class D3D11Texture : public ITexture, public D3D11Object {
     public:
         D3D11Texture(ID3D11Device* device, const TextureDesc& desc);
         D3D11Texture(ID3D11Device* device,
@@ -29,6 +31,11 @@ namespace DXEngine::RHI
         }
         size_t GetMemoryUsage() const override;
         bool IsValid() const override;
+        bool ContentsLost() const override { return m_ContentsLost; }
+
+        // D3D11Object
+        void Drop() override;
+        bool Make(ID3D11Device* device) override;
 
         // ITexture
         TextureType GetType() const override { return m_Desc.type; }
@@ -65,6 +72,9 @@ namespace DXEngine::RHI
 
     private:
         size_t m_CountedBytes = 0;                   // what this texture added to LiveBytes
+        bool Create(ID3D11Device* device, const void* data);
+        // What the CPU writes is kept too, for Make: rows of 'rowBytes', 'rows' of them, to the place of that level and slice. False: not kept.
+        bool Keep(const void* data, uint32_t mipLevel, uint32_t arraySlice, size_t x, size_t y, size_t rowBytes, size_t rows);
         bool CreateTexture2D(const TextureDesc& desc);
         bool CreateTexture3D(const TextureDesc& desc);
         bool CreateViews(const TextureDesc& desc, DXGI_FORMAT format);
@@ -82,6 +92,9 @@ namespace DXEngine::RHI
         ComPtr<ID3D11DeviceContext> m_Context;
 
         TextureDesc m_Desc;
+        std::vector<uint8_t> m_Kept;                 // what the CPU put into it, for Make (see TextureDesc::makerRefills)
+        bool m_HadData = false;
+        bool m_ContentsLost = false;
         std::string m_DebugName;
     };
 

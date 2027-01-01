@@ -40,6 +40,8 @@ namespace DXEngine
         uint32_t surfaceMask = 0;          // bit i: layer i has a normal, roughness or occlusion map
         uint32_t heightMask = 0;           // bit i: layer i has a height map
         std::vector<std::string> problems; // images that could not be read (they count as missing)
+
+        bool Lost() const;                 // the graphics card was reset: made once more (TerrainLayerArrays::Get)
     };
 
     namespace TerrainLayerArrays

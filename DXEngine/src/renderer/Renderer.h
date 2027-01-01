@@ -130,6 +130,11 @@ namespace DXEngine
         void ClearWindow();
         // End of the frame: shows what was drawn.
         void Present();
+        // Between two frames, before anything is drawn: is there a graphics card to draw with? It may be gone at any moment (its driver was
+        // updated, or hung and was started again). Then this starts again on the one that is there, with everything as it was; false as long
+        // as there is none: draw nothing, and ask again in a moment.
+        bool KeepDevice();
+        bool DeviceLost() const;
 
         // Presentation interval: on waits for the display's vertical blank (no tearing, capped to the refresh rate), off
         // presents at once. Applied at the next Present().

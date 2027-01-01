@@ -260,6 +260,9 @@ dx_add_test(renderer/view_culling_render_tests GPU)     # with and without culli
 dx_add_test(renderer/light_grid_render_tests GPU)       # lamps near and far light the same with the grid of cells as when every pixel asks every lamp
 dx_add_test(renderer/water_bodies_render_tests GPU)     # rivers, falls and lakes in a landscape: --look, --film, --cost
 dx_add_test(renderer/particle_picture_tests GPU)       # particles in the picture: soft edges, lit by lamps and shadowed, trails; as before without them; --look
+dx_add_test(renderer/device_lost_tests GPU)            # the graphics card is taken away and given back: everything is there again, at any moment; --look
+set_tests_properties(device_lost_tests PROPERTIES TIMEOUT 240)          # (it makes every shader of a landscape the first time)
+dx_add_test(editor/device_lost_editor_tests EDITOR GPU)    # ... under the editor's interface and the application's loop
 dx_add_test(renderer/texture_streaming_tests GPU)      # only the levels of a picture that are seen: the same frame, less memory; its size setting, in place
 dx_add_test(renderer/water_waves_render_tests GPU)      # waves on seas, lakes and rivers: they move, run downstream, calm far away and with no strength; --look, --cost
 dx_add_test(renderer/material_graph_render_tests GPU)   # node graphs of materials: nothing changed is no pixel changed; glow over time, values without shaders, a dissolve and its shadow

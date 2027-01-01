@@ -54,7 +54,9 @@
 #include "resources/mesh/Mesh.h"
 #include <cassert>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <optional>
 #include <unordered_map>
 
@@ -106,6 +108,7 @@ namespace DXEngine
         float time = 0.0f, worldTime = 0.0f;             // seconds: everybody's (the eye, film grain), and what moves in the scene
         float lastFrameTime = 0.0f;
         float frameDelta = 0.0f;
+        std::optional<LoadProgress::Scope> recovering;   // while there is no graphics card (KeepDevice): the loading bar says so
         int   viewsThisFrame = 0;                        // reset by Present: the first view of a frame is the timed one
         bool  windowUntouched = false;                   // this frame the scene went into textures: ClearWindow has to clear the window
 
@@ -321,6 +324,7 @@ namespace DXEngine
     {
         if (!m_Impl || !camera) { Say("WARNING: Renderer::Render without renderer or camera\n"); return; }
         if (view.m_Owner != this) { Say("WARNING: Renderer::Render with a view of another renderer\n"); return; }
+        if (m_Impl->services.device->IsLost()) return;             // (KeepDevice)
 
         // The renderer only READS the scene. World matrices are the application's to bring up to date
         // (TransformSystem::Update, after gameplay and animation, before Render); a stale one is drawn where it was.
@@ -643,8 +647,35 @@ namespace DXEngine
         if (!m_Impl) return;
         ClearWindow();                                  // (nobody drew an interface)
         m_Impl->services.device->Present();
-        TextureStreaming::Update(m_Impl->services.device);        // pictures that arrived, between two frames
+        if (!m_Impl->services.device->IsLost()) TextureStreaming::Update(m_Impl->services.device);        // pictures that arrived, between two frames
         m_Impl->viewsThisFrame = 0;
+    }
+
+    bool Renderer::DeviceLost() const { return m_Impl && m_Impl->services.device->IsLost(); }
+
+    bool Renderer::KeepDevice()
+    {
+        if (!DeviceLost()) return true;
+        Impl& g = *m_Impl;
+        if (!g.recovering) g.recovering.emplace("the graphics card was reset: starting it again");
+        const auto begun = std::chrono::steady_clock::now();
+        if (!g.services.device->Renew()) return false;
+
+        // The device put back what it could. Meshes and the ground's layers see for themselves, when they are drawn next, that theirs is gone;
+        // what was drawn once and kept is drawn again.
+        TextureStreaming::Refill(g.services.device);
+        g.impostors.Forget();
+        g.probes.Forget();
+        for (RenderView* view : m_Views)
+        {
+            view->Cut();
+            view->RestartExposure();
+        }
+        g.recovering.reset();
+        char took[32];
+        std::snprintf(took, sizeof took, "%.1f s", std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count());
+        Log::Info("Renderer", "everything is on the graphics card again (" + g.services.device->GetCapabilities().deviceName + ", " + took + ")");
+        return true;
     }
 
     void Renderer::SetVSync(bool enabled)

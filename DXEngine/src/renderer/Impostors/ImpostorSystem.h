@@ -32,6 +32,7 @@ namespace DXEngine
 
         bool Initialize(RenderServices& services);
         void Shutdown();
+        void Forget() { m_Things.clear(); }                       // all pictures are taken again (the graphics card was reset)
 
         const Impostor* Find(const std::vector<ImpostorPart>& parts) override;
         void Want(const Impostor& impostor) override;

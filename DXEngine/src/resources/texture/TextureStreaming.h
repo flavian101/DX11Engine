@@ -62,6 +62,10 @@ namespace DXEngine
         void Expect();
         bool Settled();
 
+        // The graphics card was reset (IGraphicsDevice::Renew): every picture is read again, at least as fine as it began; the views then ask for
+        // the rest. Returns when they are there. Those that were being loaded meanwhile follow with the next Update.
+        void Refill(const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
         // The file at 'path' has other settings, or is another picture: every texture made from it is read again. Returns how many are.
         size_t ReadAgain(const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& path);
 

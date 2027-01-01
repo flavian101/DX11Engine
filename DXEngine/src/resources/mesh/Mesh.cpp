@@ -58,7 +58,7 @@ namespace DXEngine {
 
     bool Mesh::EnsureGPUResources() const
     {
-        if (!m_GPUResourcesDirty && m_Buffers.IsValid())
+        if (!m_GPUResourcesDirty && m_Buffers.IsValid() && !m_Buffers.ContentsLost())
             return true;
 
         if (!m_Resource || !m_Resource->IsValid() || !m_Device)
@@ -92,6 +92,7 @@ namespace DXEngine {
     const MeshBuffers* Mesh::GetDepthBuffers(bool texCoords) const
     {
         std::shared_ptr<DepthCopy>& copy = m_DepthCopies[texCoords ? 1 : 0];
+        if (copy && copy->state == DepthCopy::Done && copy->buffers.ContentsLost()) copy.reset();       // made once more
         if (!copy)
         {
             copy = std::make_shared<DepthCopy>();

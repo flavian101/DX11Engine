@@ -57,6 +57,7 @@ namespace DXEngine::TextureStreaming
             size_t   running = 0;                         // jobs
             uint64_t ids = 0;
             uint32_t frame = 0, asking = 0;
+            bool     lost = false;                        // a picture was added whose contents a reset of the graphics card had taken
             bool     told = false;                        // a view said what it needs in this asking (it may have been nothing)
             uint32_t quiet = 0;                           // askings in a row after which nothing had to be sent for
             double   others = -1.0;                       // the card's memory everything else takes (smoothed)
@@ -82,7 +83,27 @@ namespace DXEngine::TextureStreaming
             s.changed.notify_all();
         }
 
-        // The levels from 'level' on are read from the cooked file. When that is gone, the picture itself is (which cooks it again).
+        // The levels from 'level' on are read from the cooked file. When that is gone, the picture itself is (which cooks it again). Any thread.
+        Arrived Read(const RHI::ITexture* key, uint64_t id, const PreparedImage& source, uint32_t level, RHI::IGraphicsDevice& device)
+        {
+            Arrived done{ key, id, nullptr, source };
+            try
+            {
+                PreparedImage image = source;
+                bool there = TextureCache::ReadLevels(source.cookedFile, level, image);
+                if (there && (image.width != source.width || image.height != source.height || image.mipLevels != source.mipLevels || image.format != source.format)) there = false;
+                if (!there && !source.name.empty() && source.name[0] != '*')
+                {
+                    image = ImageLoader::PrepareTexture2D(source.name, source.colorSpace, source.mips, source.sizeCap);
+                    image.streams = source.streams;
+                    there = image.ok();
+                }
+                if (there) { done.levels = ImageLoader::CreateLevels(device, image); done.source = std::move(image); }
+            }
+            catch (const std::exception& e) { Log::Warning("Texture", "'" + source.name + "': " + e.what()); }
+            return done;
+        }
+
         void Send(State& s, const RHI::ITexture* key, Entry& e, uint32_t level, const std::shared_ptr<RHI::IGraphicsDevice>& device)
         {
             e.loading = true;
@@ -91,22 +112,7 @@ namespace DXEngine::TextureStreaming
             ++s.running;
             JobSystem::Background().Submit([key, id = e.id, source = e.source, level, device]
             {
-                Arrived done{ key, id, nullptr, source };
-                try
-                {
-                    PreparedImage image = source;
-                    bool there = TextureCache::ReadLevels(source.cookedFile, level, image);
-                    if (there && (image.width != source.width || image.height != source.height || image.mipLevels != source.mipLevels || image.format != source.format)) there = false;
-                    if (!there && !source.name.empty() && source.name[0] != '*')
-                    {
-                        image = ImageLoader::PrepareTexture2D(source.name, source.colorSpace, source.mips, source.sizeCap);
-                        image.streams = source.streams;
-                        there = image.ok();
-                    }
-                    if (there) { done.levels = ImageLoader::CreateLevels(*device, image); done.source = std::move(image); }
-                }
-                catch (const std::exception& e) { Log::Warning("Texture", "'" + source.name + "': " + e.what()); }
-                HandIn(std::move(done));
+                HandIn(Read(key, id, source, level, *device));
             });
         }
 
@@ -251,6 +257,7 @@ namespace DXEngine::TextureStreaming
         e.id = ++s.ids;
         e.seen = s.asking;
         s.entries[texture.get()] = std::move(e);
+        s.lost |= texture->ContentsLost();
         s.quiet = 0;
     }
 
@@ -278,8 +285,14 @@ namespace DXEngine::TextureStreaming
     void Update(const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
         State& s = The();
-        std::lock_guard<std::mutex> lock(s.mutex);
+        std::unique_lock<std::mutex> lock(s.mutex);
         PutInPlace(s);
+        if (s.lost && device && !device->IsLost())
+        {
+            lock.unlock();
+            Refill(device);
+            lock.lock();
+        }
         if (!s.settings.enabled || !device)
         {
             // switched off: what is there in part is made whole
@@ -309,6 +322,38 @@ namespace DXEngine::TextureStreaming
         State& s = The();
         std::lock_guard<std::mutex> lock(s.mutex);
         return !s.settings.enabled || (s.running == 0 && s.arrived.empty() && s.quiet >= 2);
+    }
+
+    void Refill(const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        struct Item { const RHI::ITexture* key; uint64_t id; PreparedImage source; uint32_t level; };
+        std::vector<Item> items;
+        State& s = The();
+        {
+            std::lock_guard<std::mutex> lock(s.mutex);
+            s.lost = false;
+            for (auto& [key, e] : s.entries)
+            {
+                const std::shared_ptr<RHI::ITexture> texture = e.texture.lock();
+                if (!texture || !texture->ContentsLost()) continue;
+                e.id = ++s.ids;                            // (what is on its way is not waited for)
+                e.loading = false;
+                e.source.name = texture->GetDebugName();
+                items.push_back({ key, e.id, e.source, TakesPart(e) ? e.coarsest : e.held });
+            }
+        }
+        if (items.empty() || !device) return;
+        std::vector<Arrived> read(items.size());
+        JobSystem::Get().ParallelFor(items.size(), [&](size_t i) { read[i] = Read(items[i].key, items[i].id, items[i].source, items[i].level, *device); });
+        std::lock_guard<std::mutex> lock(s.mutex);
+        for (size_t i = 0; i < read.size(); ++i)
+        {
+            if (!read[i].levels) Log::Warning("Texture", "'" + items[i].source.name + "' could not be read again after the graphics card was reset: it stays black");
+            s.arrived.push_back(std::move(read[i]));
+        }
+        PutInPlace(s);
+        s.others = -1.0;                                   // (the card's memory is another one's)
+        s.quiet = 0;
     }
 
     size_t ReadAgain(const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& path)

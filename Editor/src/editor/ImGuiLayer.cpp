@@ -58,9 +58,7 @@ namespace DXEngine
 
         ApplyStyle();
 
-        HWND hwnd = Application::Get().GetWindow().GetHwnd();
-        ImGui_ImplWin32_Init(hwnd);
-        ImGui_ImplDX11_Init(d3d->GetD3D11Device(), d3d->GetD3D11Context());
+        StartBackends();
 
         Application::Get().GetWindow().SetNativeMessageHook(
             [](HWND h, UINT msg, WPARAM w, LPARAM l) -> bool
@@ -69,6 +67,21 @@ namespace DXEngine
             });
 
         m_Active = true;
+    }
+
+    void ImGuiLayer::StartBackends()
+    {
+        RHI::D3D11Device* d3d = GetD3D11Device();
+        ImGui_ImplWin32_Init(Application::Get().GetWindow().GetHwnd());
+        ImGui_ImplDX11_Init(d3d->GetD3D11Device(), d3d->GetD3D11Context());
+        m_Device = d3d->GetD3D11Device();
+    }
+
+    void ImGuiLayer::StopBackends()
+    {
+        ImGui_ImplDX11_Shutdown();
+        ImGui_ImplWin32_Shutdown();
+        m_Device = nullptr;
     }
 
     void ImGuiLayer::OnDetach()
@@ -80,8 +93,7 @@ namespace DXEngine
         if (Application::HasInstance())
             Application::Get().GetWindow().SetNativeMessageHook(nullptr);
 
-        ImGui_ImplDX11_Shutdown();
-        ImGui_ImplWin32_Shutdown();
+        StopBackends();
         ImGui::DestroyContext();
     }
 
@@ -114,6 +126,13 @@ namespace DXEngine
     void ImGuiLayer::Begin()
     {
         if (!m_Active) return;
+        // After a reset of the graphics card it is another device (RHI::IGraphicsDevice::Renew). Both backends start again: the one that draws
+        // takes what the other knows of the window with it when it stops.
+        if (RHI::D3D11Device* d3d = GetD3D11Device(); d3d && d3d->GetD3D11Device() != m_Device)
+        {
+            StopBackends();
+            StartBackends();
+        }
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
@@ -129,6 +148,9 @@ namespace DXEngine
         RHI::D3D11Device* d3d = GetD3D11Device();
         if (d3d)
         {
+            // The graphics card went in the middle of this frame: nobody will see it. ImGui would keep half of a picture of its letters that it
+            // could not make, and stop at it when it lets go of it.
+            if (RHI::D3D11Object::Gone(d3d->GetD3D11Device())) return;
             auto* backBuffer = static_cast<RHI::D3D11Texture*>(d3d->GetBackBuffer());
             ID3D11RenderTargetView* rtv = backBuffer->GetRTV();
             d3d->GetD3D11Context()->OMSetRenderTargets(1, &rtv, nullptr);

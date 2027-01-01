@@ -2,12 +2,13 @@
 #include "RHI/GraphicsDevice.h"
 #include <d3d11.h>
 #include <wrl/client.h>
+#include "D3D11Object.h"
 
 namespace DXEngine::RHI
 {
 	using Microsoft::WRL::ComPtr;
 
-	class D3D11Pipeline : public IPipeline
+	class D3D11Pipeline : public IPipeline, public D3D11Object
 	{
 	public:
 		D3D11Pipeline(ID3D11Device* device, const PipelineDesc& desc);
@@ -22,7 +23,12 @@ namespace DXEngine::RHI
 		size_t GetMemoryUsage() const override { return sizeof(*this); }
 		// Valid = every state object exists (the constructor throws when one cannot be created). It used to mean "has an input layout",
 		// which made a pipeline WITHOUT vertex inputs invalid: a fullscreen triangle built from SV_VertexID has none, and was refused.
-		bool IsValid() const override { return m_RasterizerState && m_DepthStencilState && m_BlendState; }
+		// (Without them while the device is lost: that is no failure.)
+		bool IsValid() const override { return m_Valid; }
+
+		// D3D11Object
+		void Drop() override;
+		bool Make(ID3D11Device* device) override;
 
 		// IPipeline
 		const PipelineDesc& GetDesc() const override { return m_Desc; }
@@ -55,6 +61,8 @@ namespace DXEngine::RHI
 		ComPtr<ID3D11BlendState> m_BlendState;
 
 		PipelineDesc m_Desc;
+		ComPtr<ID3DBlob> m_VertexBytecode;       // for Make: a pipeline that is only still in a cache may outlive its shaders
+		bool m_Valid = true;
 		D3D11_PRIMITIVE_TOPOLOGY m_Topology = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 		std::string m_DebugName;
 	};

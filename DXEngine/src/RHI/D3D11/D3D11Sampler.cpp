@@ -11,7 +11,15 @@ namespace DXEngine::RHI
         {
             throw std::runtime_error("D3D11Sampler: Device cannot be null");
         }
+        if (!Make(device) && !Gone(device))
+        {
+            throw std::runtime_error("Failed to create D3D11 sampler state");
+        }
+    }
 
+    bool D3D11Sampler::Make(ID3D11Device* device)
+    {
+        const SamplerDesc& desc = m_Desc;
         D3D11_SAMPLER_DESC samplerDesc = {};
         samplerDesc.Filter = GetD3DFilter(desc);
         samplerDesc.AddressU = GetD3DAddressMode(desc.addressU);
@@ -28,15 +36,13 @@ namespace DXEngine::RHI
         samplerDesc.MaxLOD = desc.maxLOD;
 
         HRESULT hr = device->CreateSamplerState(&samplerDesc, m_Sampler.GetAddressOf());
-        if (FAILED(hr))
-        {
-            throw std::runtime_error("Failed to create D3D11 sampler state");
-        }
+        if (FAILED(hr)) return false;
 
         if (!m_DebugName.empty())
         {
-            SetDebugName(m_DebugName);
+            SetDebugName(std::string(m_DebugName));
         }
+        return true;
     }
 
     void D3D11Sampler::SetDebugName(const std::string& name)

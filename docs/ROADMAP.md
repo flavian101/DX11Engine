@@ -135,7 +135,7 @@ declared twice (`renderer/ConstantBufferTypes.h`, `common.hlsli`); the C++ side 
 |---|---|---|
 | Renderer (device, ResourceCache, ShaderCache, MaterialSystem, systems, graph) | `Application` (`GetRenderer()`; `Renderer::Get()` is the primary instance) | whole run |
 | Pipelines, shared constant + structured buffers, default sampler | `ResourceCache` | whole run (a structured buffer may be replaced by a bigger one) |
-| Back buffer, depth buffer | the device | recreated on resize, which waits for the next frame to begin (`Application::TakeWindowSize`): re-fetch every frame, never cache |
+| Back buffer, depth buffer | the device | recreated on resize, which waits for the next frame to begin (`Application::TakeWindowSize`): re-fetch every frame, never cache. There is none while the graphics card is lost |
 | A view's HDR scene target | the `RenderView` | replaced when the output's size (or the window's) changes; released by `Renderer::Shutdown` |
 | A view's output texture + its depth (only when it has a size) | the `RenderView` (the main one: the `Renderer`) | replaced when the requested size changes; released by `Renderer::Shutdown` |
 | Camera, batches, stats, pointers to the buffers above | `FrameContext` | one frame |
@@ -149,6 +149,27 @@ declared twice (`renderer/ConstantBufferTypes.h`, `common.hlsli`); the C++ side 
    anything holding GPU resources are destroyed before `Renderer::Shutdown` (`LayerStack::Clear`).
 3. Commands take raw pointers: the resource must outlive command execution (until `Submit` returns).
 4. No long-term raw pointers in application code.
+
+### When the graphics card is lost
+
+Windows takes the device away when the driver is updated, or when it hung and was started again. Everything on the card is gone then. The engine starts again on the
+card that is there, in the editor and in a game, and says so in the log.
+
+- **Noticed** at `Present` and `Resize` (`IGraphicsDevice::IsLost`), by asking the device itself: what `Present` answers is not enough. Nothing throws because of it: what is made for the rest of that frame is empty, and counts as
+  valid. `Application` then draws nothing and asks `Renderer::KeepDevice()` ten times a second until there is a card again. The window answers meanwhile, and the
+  game's clock stands still.
+- **Everything stays the same object.** `D3D11Device` remembers what it made (`D3D11Object`: `Drop`, `Make`), and `Renew()` makes each one again on the new device.
+  Who holds a `shared_ptr` to a buffer, texture, shader or pipeline need not know. Who keeps something of D3D11 itself must look whether the device is still the
+  same one (`ImGuiLayer::Begin`), and so must whoever keeps an `ITexture::GetNativeHandle` for longer than a frame.
+- **What was in it**: the device keeps a copy of what the CPU put into a texture, into constants, and into a buffer when it was made, and puts it back. For large
+  things that can be had again there is no copy: `TextureDesc` / `BufferDesc::makerRefills`, and the maker asks `ContentsLost()`. Those are meshes (from
+  `MeshResource`), pictures with a file (`TextureStreaming::Refill`) and the ground's layers (`TerrainLayerArraySet::Lost`).
+- **What the GPU drew once and nobody draws again** has to be forgotten in `KeepDevice()`: reflection probes, impostors, a view's history. A new system that keeps
+  such a picture is added there. What is drawn every frame needs nothing.
+
+`tests/RemovableDevice.h` gives a test a card that it can really take away. `device_lost_tests` compares the pictures of a landscape before and after, lost between two
+frames, in the middle of one, while loading and several times; `device_lost_editor_tests` does it under the editor's interface. `D3D11Device::AssumeLost()` tries it
+without losing anything.
 
 ---
 

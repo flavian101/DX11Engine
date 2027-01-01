@@ -2,6 +2,7 @@
 #include "core/Log.h"
 #include "D3D11Texture.h"
 #include <atomic>
+#include <cstring>
 
 
 namespace DXEngine::RHI
@@ -129,36 +130,56 @@ namespace DXEngine::RHI
             throw std::runtime_error("D3D11Texture: Device cannot be null");
         }
 
-        m_Device = device;
-        device->GetImmediateContext(m_Context.GetAddressOf());
-
-        DXGI_FORMAT format = GetDXGIFormat(desc.format);
-
-        // Create texture resource
-        bool created = false;
-        if (desc.type == TextureType::Texture3D) {
-            created = CreateTexture3D(desc);
+        m_HadData = desc.initialData != nullptr;
+        m_Desc.initialData = nullptr;                    // (the caller's, and only good until we return)
+        if (m_HadData && !desc.makerRefills)
+        {
+            const uint8_t* data = static_cast<const uint8_t*>(desc.initialData);
+            m_Kept.assign(data, data + GetMemoryUsage());          // (the levels lie one after another without gaps: the same sum)
         }
-        else {
-            created = CreateTexture2D(desc);
-        }
-
-        if (!created) {
-            throw std::runtime_error("D3D11Texture: Failed to create texture resource");
-        }
-
-        // Create views
-        if (!CreateViews(desc, format)) {
-            throw std::runtime_error("D3D11Texture: Failed to create texture views");
-        }
-
-        // Set debug name
-        if (!desc.debugName.empty()) {
-            SetDebugName(desc.debugName);
+        if (!Create(device, desc.initialData))
+        {
+            if (!Gone(device)) throw std::runtime_error("D3D11Texture: Failed to create '" + desc.debugName + "'");
+            Drop();
+            m_ContentsLost = m_Kept.empty();
         }
         m_CountedBytes = (std::max)(GetMemoryUsage(), static_cast<size_t>(1));     // (counted once it exists: a failed one throws before)
         g_LiveBytes += m_CountedBytes;
         ++g_LiveCount;
+    }
+
+    void D3D11Texture::Drop()
+    {
+        m_SliceRTVs.clear();
+        m_ReadOnlyDSV.Reset();
+        m_DSV.Reset();
+        m_RTV.Reset();
+        m_SRV.Reset();
+        m_Texture2D.Reset();
+        m_Texture3D.Reset();
+        m_Context.Reset();
+        m_Device.Reset();
+    }
+
+    bool D3D11Texture::Make(ID3D11Device* device)
+    {
+        m_ContentsLost = m_Kept.empty();
+        if (m_ContentsLost && m_HadData && m_Desc.makerRefills) return true;     // its maker makes another: this one stays empty
+        return Create(device, m_Kept.empty() ? nullptr : m_Kept.data());
+    }
+
+    bool D3D11Texture::Create(ID3D11Device* device, const void* data)
+    {
+        m_Device = device;
+        m_Context.Reset();
+        device->GetImmediateContext(m_Context.GetAddressOf());
+
+        TextureDesc desc = m_Desc;
+        desc.initialData = data;
+        if (!(desc.type == TextureType::Texture3D ? CreateTexture3D(desc) : CreateTexture2D(desc))) return false;
+        if (!CreateViews(desc, GetDXGIFormat(desc.format))) return false;
+        if (!m_DebugName.empty()) SetDebugName(std::string(m_DebugName));
+        return true;
     }
 
     D3D11Texture::D3D11Texture(ID3D11Device* device, ID3D11Texture2D* existingTexture, ID3D11RenderTargetView* existingRTV, const TextureDesc& desc)
@@ -476,13 +497,16 @@ namespace DXEngine::RHI
     bool D3D11Texture::TakeLevels(ITexture& other)
     {
         auto& from = static_cast<D3D11Texture&>(other);
-        if (&from == this || m_Desc.type != TextureType::Texture2D || from.m_Desc.type != TextureType::Texture2D || !m_CountedBytes || !from.m_CountedBytes || !from.IsValid()) return false;
+        if (&from == this || m_Desc.type != TextureType::Texture2D || from.m_Desc.type != TextureType::Texture2D || !m_CountedBytes || !from.m_CountedBytes) return false;
         m_Texture2D.Swap(from.m_Texture2D);
         m_SRV.Swap(from.m_SRV);
         m_RTV.Swap(from.m_RTV);
         m_SliceRTVs.swap(from.m_SliceRTVs);
         std::swap(m_CountedBytes, from.m_CountedBytes);
         std::swap(m_Desc, from.m_Desc);
+        m_Kept.swap(from.m_Kept);
+        std::swap(m_HadData, from.m_HadData);
+        std::swap(m_ContentsLost, from.m_ContentsLost);
         SetDebugName(std::string(m_DebugName));
         return true;
     }
@@ -492,6 +516,7 @@ namespace DXEngine::RHI
             return false;
         }
         mipLevel -= m_Desc.firstLevel;
+        const bool kept = Keep(data, mipLevel, arraySlice, 0, 0, 0, 0);
 
         if (m_Texture2D) {
             uint32_t subresource = D3D11CalcSubresource(mipLevel, arraySlice, m_Desc.mipLevels);
@@ -531,13 +556,47 @@ namespace DXEngine::RHI
             return true;
         }
 
-        return false;
+        return kept;                         // (the device is lost: it is there when there is another)
+    }
+
+    bool D3D11Texture::Keep(const void* data, uint32_t mipLevel, uint32_t arraySlice, size_t x, size_t y, size_t rowBytes, size_t rows)
+    {
+        const bool whole = rows == 0;
+        if (m_Desc.makerRefills && m_HadData) { if (whole) m_ContentsLost = false; return false; }
+        const uint32_t slices = m_Desc.type == TextureType::TextureCube ? 6 * m_Desc.arraySize : m_Desc.arraySize;
+        if (mipLevel >= m_Desc.mipLevels || arraySlice >= slices) return false;
+        if (m_Kept.empty()) m_Kept.resize(GetMemoryUsage());        // (one that was made empty, and is filled now)
+        m_ContentsLost = false;
+
+        const bool volume = m_Desc.type == TextureType::Texture3D;
+        const auto bytes = [&](uint32_t mip)
+        {
+            const uint32_t width = CalculateMipSize(m_Desc.width, mip), height = CalculateMipSize(m_Desc.height, mip);
+            const size_t plane = IsCompressedFormat(m_Desc.format) ? CalculateCompressedSize(m_Desc.format, width, height)
+                                                                   : static_cast<size_t>(width) * height * GetBytesPerPixel(m_Desc.format);
+            return plane * (volume ? CalculateMipSize(m_Desc.depth, mip) : 1u);
+        };
+        size_t slice = 0, at = 0;
+        for (uint32_t mip = 0; mip < m_Desc.mipLevels; ++mip)
+        {
+            if (mip == mipLevel) at = slice;
+            slice += bytes(mip);
+        }
+        uint8_t* to = m_Kept.data() + arraySlice * slice + at;
+        if (whole) { std::memcpy(to, data, bytes(mipLevel)); return true; }
+        const size_t pitch = static_cast<size_t>(CalculateMipSize(m_Desc.width, mipLevel)) * GetBytesPerPixel(m_Desc.format);
+        for (size_t row = 0; row < rows; ++row)
+            std::memcpy(to + (y + row) * pitch + x, static_cast<const uint8_t*>(data) + row * rowBytes, rowBytes);
+        return true;
     }
 
     bool D3D11Texture::UpdateRegion(const void* data, uint32_t x, uint32_t y, uint32_t width, uint32_t height)
     {
-        if (!data || m_Desc.firstLevel || !m_Texture2D || IsCompressedFormat(m_Desc.format) || width == 0 || height == 0 || x + width > m_Desc.width || y + height > m_Desc.height)
+        if (!data || m_Desc.firstLevel || m_Desc.type == TextureType::Texture3D || IsCompressedFormat(m_Desc.format) || width == 0 || height == 0 || x + width > m_Desc.width || y + height > m_Desc.height)
             return false;
+        const uint32_t pixel = GetBytesPerPixel(m_Desc.format);
+        const bool kept = Keep(data, 0, 0, static_cast<size_t>(x) * pixel, y, static_cast<size_t>(width) * pixel, height);
+        if (!m_Texture2D) return kept;
         const D3D11_BOX box{ x, y, 0, x + width, y + height, 1 };
         m_Context->UpdateSubresource(m_Texture2D.Get(), 0, &box, data, width * GetBytesPerPixel(m_Desc.format), 0);
         return true;
@@ -625,7 +684,7 @@ namespace DXEngine::RHI
     bool D3D11Texture::IsValid() const {
         bool hasTexture = (m_Texture2D != nullptr) || (m_Texture3D != nullptr);
         bool hasSRV = (m_SRV != nullptr);
-        return hasTexture && hasSRV;
+        return (hasTexture && hasSRV) || !m_Device;
     }
 
     size_t D3D11Texture::GetMemoryUsage() const {

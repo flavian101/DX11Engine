@@ -2,12 +2,13 @@
 #include "RHI/GraphicsDevice.h"
 #include <d3d11.h>
 #include <wrl/client.h>
+#include "D3D11Object.h"
 
 namespace DXEngine::RHI
 {
     using Microsoft::WRL::ComPtr;
 
-    class D3D11Sampler : public ISampler
+    class D3D11Sampler : public ISampler, public D3D11Object
     {
     public:
         D3D11Sampler(ID3D11Device* device, const SamplerDesc& desc);
@@ -21,6 +22,10 @@ namespace DXEngine::RHI
         }
         size_t GetMemoryUsage() const override { return sizeof(*this); }
         bool IsValid() const override { return m_Sampler != nullptr; }
+
+        // D3D11Object
+        void Drop() override { m_Sampler.Reset(); }
+        bool Make(ID3D11Device* device) override;
 
         // ISampler
         const SamplerDesc& GetDesc() const override { return m_Desc; }

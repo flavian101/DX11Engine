@@ -24,7 +24,11 @@ namespace DXEngine::RHI
 		virtual void SetDebugName(const std::string& name) = 0;
 		virtual uint64_t GetGPUHandle()const = 0;
 		virtual size_t GetMemoryUsage()const = 0;
-		virtual bool IsValid()const = 0;
+		virtual bool IsValid()const = 0;     // it could be made. (Without a graphics card there is nothing in it, and it is valid all the same: IGraphicsDevice::IsLost)
+
+		// The graphics card was reset, and what this buffer or texture held could not be put back: its maker makes it again
+		// (TextureDesc::makerRefills), or it is written or drawn into anew for each frame anyway. False again once the CPU wrote it.
+		virtual bool ContentsLost() const { return false; }
 	};
 
 
@@ -349,6 +353,15 @@ namespace DXEngine::RHI
 		// 'outPixels' empty, for what it cannot read: depth formats, block-compressed formats, multisampled or 3D textures,
 		// a mip or slice that does not exist. Slow (it stalls the GPU): never per frame in a game.
 		virtual bool ReadTexture(ITexture* texture, uint32_t mipLevel, uint32_t arraySlice, std::vector<uint8_t>& outPixels) = 0;
+
+		// The graphics card is gone: its driver was updated, or hung and was started again, or the card was unplugged. Noticed at Present and
+		// Resize. Nothing throws because of it: what is made meanwhile is empty until Renew.
+		virtual bool IsLost() const { return false; }
+		// Between two frames, on the thread that draws: starts again on the card that is there now. Every buffer, texture, shader, pipeline
+		// and query that was made stays the same object and works again; who holds one need not know. Contents: see
+		// IGraphicsResource::ContentsLost. False: not possible yet (a driver takes seconds to be updated), ask again in a moment; until then
+		// there is no back buffer.
+		virtual bool Renew() { return false; }
 
 	};
 

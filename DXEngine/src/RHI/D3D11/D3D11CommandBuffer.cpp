@@ -8,6 +8,8 @@
 #include "D3D11Texture.h"
 #include "D3D11Sampler.h"
 
+// Something may be empty for the rest of the frame in which the device was lost (D3D11Object): then nothing happens here. Binding an empty one
+// unbinds.
 namespace DXEngine::RHI
 {
 	// Binds shader resource views (textures AND structured buffers) to one stage. One place for the per-stage
@@ -26,10 +28,12 @@ namespace DXEngine::RHI
 		}
 	}
 
-	D3D11CommandBuffer::D3D11CommandBuffer(ComPtr<ID3D11DeviceContext> context)
-		:
-		m_Context(context)
+	static bool Empty(IBuffer* buffer) { return !static_cast<D3D11Buffer*>(buffer)->GetD3D11Buffer(); }
+	static bool Empty(ITexture* texture) { return !static_cast<D3D11Texture*>(texture)->GetD3D11Texture2D() && !static_cast<D3D11Texture*>(texture)->GetSRV(); }
+
+	D3D11CommandBuffer::D3D11CommandBuffer(ID3D11Device* device)
 	{
+		if (device) Make(device);
 	}
 	void D3D11CommandBuffer::Begin()
 	{
@@ -146,7 +150,7 @@ namespace DXEngine::RHI
 		if (buffer)
 		{
 			srv = static_cast<D3D11Buffer*>(buffer)->GetSRV();
-			if (!srv)
+			if (!srv && !Empty(buffer))
 			{
 				// Not a Storage buffer. Unbind instead of leaving a stale resource in the slot.
 				Log::Warning("RHI", "D3D11CommandBuffer::SetBuffer: the buffer has no shader resource view (BufferType::Storage required)");
@@ -278,14 +282,14 @@ namespace DXEngine::RHI
 	}
 	void D3D11CommandBuffer::DrawIndirect(IBuffer* argsBuffer, uint32_t offset)
 	{
-		if (!argsBuffer) return;
+		if (!argsBuffer || Empty(argsBuffer)) return;
 
 		auto* d3d11Buffer = static_cast<D3D11Buffer*>(argsBuffer);
 		m_Context->DrawInstancedIndirect(d3d11Buffer->GetD3D11Buffer(), offset);
 	}
 	void D3D11CommandBuffer::DrawIndexedIndirect(IBuffer* argsBuffer, uint32_t offset)
 	{
-		if (!argsBuffer) return;
+		if (!argsBuffer || Empty(argsBuffer)) return;
 
 		auto* d3d11Buffer = static_cast<D3D11Buffer*>(argsBuffer);
 		m_Context->DrawIndexedInstancedIndirect(d3d11Buffer->GetD3D11Buffer(), offset);
@@ -334,14 +338,14 @@ namespace DXEngine::RHI
 	void D3D11CommandBuffer::SetRenderTargetSlice(ITexture* colorTarget, uint32_t mipLevel, uint32_t arraySlice)
 	{
 		ID3D11RenderTargetView* rtv = colorTarget ? static_cast<D3D11Texture*>(colorTarget)->GetSliceRTV(mipLevel, arraySlice) : nullptr;
-		if (colorTarget && !rtv)
+		if (colorTarget && !Empty(colorTarget) && !rtv)
 			Log::Warning("RHI", "SetRenderTargetSlice: '" + colorTarget->GetDebugName() + "' has no such mip level or slice to draw into.");
 		m_Context->OMSetRenderTargets(1, &rtv, nullptr);
 	}
 	void D3D11CommandBuffer::ClearRenderTarget(ITexture* target, float r, float g, float b, float a)
 	{
 		float color[4] = { r,g,b,a };
-		m_Context->ClearRenderTargetView(static_cast<D3D11Texture*>(target)->GetRTV(), color);
+		if (ID3D11RenderTargetView* view = static_cast<D3D11Texture*>(target)->GetRTV()) m_Context->ClearRenderTargetView(view, color);
 	}
 	void D3D11CommandBuffer::ClearDepthStencil(ITexture* target, float depth, uint8_t stencil)
 	{
@@ -351,7 +355,7 @@ namespace DXEngine::RHI
 		if (target->GetFormat() == TextureFormat::D24_UNORM_S8_UINT)
 			flags |= D3D11_CLEAR_STENCIL;
 
-		m_Context->ClearDepthStencilView(static_cast<D3D11Texture*>(target)->GetDSV(), flags, depth, stencil);
+		if (ID3D11DepthStencilView* view = static_cast<D3D11Texture*>(target)->GetDSV()) m_Context->ClearDepthStencilView(view, flags, depth, stencil);
 	}
 	void D3D11CommandBuffer::BeginRenderPass(IRenderPass* renderPass, ITexture** targets, uint32_t targetCount)
 	{
@@ -415,6 +419,7 @@ namespace DXEngine::RHI
 			return;
 		}
 
+		if (Empty(src) || Empty(dst)) return;
 		auto* d3d11Src = static_cast<D3D11Buffer*>(src);
 		auto* d3d11Dst = static_cast<D3D11Buffer*>(dst);
 
@@ -437,6 +442,7 @@ namespace DXEngine::RHI
 			Log::Warning("RHI", "CopyTextureSlice called with a null texture.");
 			return;
 		}
+		if (Empty(src) || Empty(dst)) return;
 		m_Context->CopySubresourceRegion(static_cast<D3D11Texture*>(dst)->GetD3D11Texture2D(), D3D11CalcSubresource(dstMip, dstSlice, dst->GetMipLevels()), 0, 0, 0,
 			static_cast<D3D11Texture*>(src)->GetD3D11Texture2D(), D3D11CalcSubresource(srcMip, srcSlice, src->GetMipLevels()), nullptr);
 	}
@@ -453,6 +459,7 @@ namespace DXEngine::RHI
 			return;
 		}
 
+		if (Empty(src) || Empty(dst)) return;
 		auto* d3d11Src = static_cast<D3D11Texture*>(src);
 		auto* d3d11Dst = static_cast<D3D11Texture*>(dst);
 		if (src->GetMipLevels() != dst->GetMipLevels())
@@ -472,7 +479,7 @@ namespace DXEngine::RHI
 	}
 	void D3D11CommandBuffer::DispatchIndirect(IBuffer* argsBuffer, uint32_t offset)
 	{
-		if (!argsBuffer)
+		if (!argsBuffer || Empty(argsBuffer))
 		{
 			return;
 		}

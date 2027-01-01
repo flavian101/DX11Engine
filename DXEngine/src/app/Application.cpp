@@ -181,6 +181,12 @@ namespace DXEngine {
 			Sleep(10);      // nothing to draw: do not spin a CPU core while the window is minimised
 			return;
 		}
+		if (m_Renderer->DeviceLost())
+		{
+			if (!m_Renderer->KeepDevice()) Sleep(100);      // (a driver takes seconds to be updated; the window goes on answering)
+			m_Deltatime.Mark();                             // the time without a picture is no time in the game
+			return;
+		}
 		{
 			DX_CPU_SCOPE("Update and draw the scene");
 			for (Layer* layer : m_LayerStack)

@@ -1,6 +1,8 @@
 #include "dxpch.h"
 #include "core/Log.h"
 #include "D3D11Device.h"
+#include <cstdio>
+#include <type_traits>
 #include <dxgi1_4.h>
 #include "D3D11Query.h"
 #include "D3D11Readback.h"
@@ -46,30 +48,130 @@ namespace DXEngine::RHI
 		m_DepthStencil.reset();
 		m_SwapChain.Reset();
 		m_Context.Reset();
+		m_Previous.Reset();
+		const std::lock_guard lock(m_ObjectsMutex);
+		m_Objects.clear();
 		m_Device.Reset();
 	}
 
+	template<typename T, typename... Args> std::shared_ptr<T> D3D11Device::Made(const Args&... args)
+	{
+		ComPtr<ID3D11Device> device;
+		{
+			const std::lock_guard lock(m_ObjectsMutex);
+			device = m_Device;
+		}
+		// Without the lock: a shader may compile for seconds.
+		std::shared_ptr<T> object;
+		if constexpr (std::is_constructible_v<T, ID3D11Device*, const Args&...>) object = std::make_shared<T>(device.Get(), args...);
+		else
+		{
+			ComPtr<ID3D11DeviceContext> context;
+			if (device) device->GetImmediateContext(context.GetAddressOf());
+			object = std::make_shared<T>(device.Get(), context.Get(), args...);
+		}
+
+		const std::lock_guard lock(m_ObjectsMutex);
+		if (m_Device != device)                              // renewed meanwhile, and this one was not known yet
+		{
+			object->Drop();
+			if (m_Device) object->Make(m_Device.Get());
+		}
+		if (m_Objects.size() >= m_TidyAt)
+		{
+			std::erase_if(m_Objects, [](const std::weak_ptr<D3D11Object>& o) { return o.expired(); });
+			m_TidyAt = (std::max)(static_cast<size_t>(256), m_Objects.size() * 2);
+		}
+		m_Objects.push_back(object);
+		return object;
+	}
+
+	void D3D11Device::CheckLost(HRESULT result)
+	{
+		if (m_Lost || (result != DXGI_ERROR_DEVICE_REMOVED && result != DXGI_ERROR_DEVICE_RESET && result != DXGI_ERROR_DEVICE_HUNG &&
+			result != DXGI_ERROR_DRIVER_INTERNAL_ERROR)) return;
+		m_Lost = true;
+		const HRESULT why = m_Device->GetDeviceRemovedReason();
+		char code[16];
+		std::snprintf(code, sizeof code, "%08lX", static_cast<unsigned long>(why));
+		Log::Warning("RHI", std::string("the graphics card was lost: ") +
+			(why == DXGI_ERROR_DEVICE_HUNG ? "it took too long over something and Windows started it again" :
+			 why == DXGI_ERROR_DEVICE_RESET ? "Windows started it again because something it was told to do failed" :
+			 why == DXGI_ERROR_DRIVER_INTERNAL_ERROR ? "its driver failed" :
+			 why == DXGI_ERROR_DEVICE_REMOVED ? "its driver was updated or stopped, or it was unplugged" : "the reason is not known") + " (" + code + ")");
+	}
+
+	bool D3D11Device::Renew()
+	{
+		if (!m_Device) return false;
+		m_Lost = true;
+		const std::lock_guard lock(m_ObjectsMutex);
+
+		// Everything of the old one goes first: a window can have only one swap chain of the flip model, and it is there until the last
+		// view of its buffers is. (m_Device stays the lost one until there is another: what is made with it is empty, and remade then.)
+		std::vector<std::shared_ptr<D3D11Object>> objects;
+		objects.reserve(m_Objects.size());
+		for (const std::weak_ptr<D3D11Object>& o : m_Objects)
+			if (std::shared_ptr<D3D11Object> object = o.lock()) objects.push_back(std::move(object));
+		m_Objects.assign(objects.begin(), objects.end());
+		if (m_Context)                                              // (while what it draws with still exists)
+		{
+			m_Context->ClearState();
+			m_Context->Flush();
+		}
+		for (const std::shared_ptr<D3D11Object>& object : objects) object->Drop();
+		m_BackBuffer.reset();
+		m_DepthStencil.reset();
+		m_SwapChain.Reset();
+		if (m_Context)
+		{
+			m_Context->Flush();                                     // (what was let go of goes with this)
+			m_Context.Reset();
+		}
+
+		ComPtr<ID3D11Device> old = m_Device;
+		if (!CreateDeviceAndSwapChain(m_WindowHandle, m_Width, m_Height, m_FlipModel) || !CreateBackBuffer())
+		{
+			m_BackBuffer.reset();
+			m_DepthStencil.reset();
+			m_SwapChain.Reset();
+			m_Context.Reset();
+			m_Device = old;
+			return false;
+		}
+		m_Previous = old;
+		QueryCapabilities();
+
+		size_t failed = 0;
+		for (const std::shared_ptr<D3D11Object>& object : objects)
+			if (!object->Make(m_Device.Get())) ++failed;
+		if (D3D11Object::Gone(m_Device.Get())) return false;         // lost again meanwhile
+		m_Lost = false;
+		if (failed) Log::Error("RHI", std::to_string(failed) + " of " + std::to_string(objects.size()) + " things could not be made again on the new graphics device");
+		return true;
+	}
+
 	std::shared_ptr<IBuffer> D3D11Device::CreateBuffer(const BufferDesc& desc) {
-		return std::make_shared<D3D11Buffer>(m_Device.Get(), desc);
+		return Made<D3D11Buffer>(desc);
 	}
 
 	std::shared_ptr<ITexture> D3D11Device::CreateTexture(const TextureDesc& desc) {
-		return std::make_shared<D3D11Texture>(m_Device.Get(), desc);
+		return Made<D3D11Texture>(desc);
 	}
 
 	std::shared_ptr<IShader> D3D11Device::CreateShader(const ShaderDesc& desc) {
-		return std::make_shared<D3D11Shader>(m_Device.Get(), desc);
+		return Made<D3D11Shader>(desc);
 	}
 
 	std::shared_ptr<IPipeline> D3D11Device::CreatePipeline(const PipelineDesc& desc) {
-		return std::make_shared<D3D11Pipeline>(m_Device.Get(), desc);
+		return Made<D3D11Pipeline>(desc);
 	}
 
 	std::shared_ptr<ISampler> D3D11Device::CreateSampler(const SamplerDesc& desc)
 	{
 		try
 		{
-			return std::make_shared<D3D11Sampler>(m_Device.Get(), desc);
+			return Made<D3D11Sampler>(desc);
 		}
 		catch (const std::exception& e)
 		{
@@ -79,7 +181,7 @@ namespace DXEngine::RHI
 	}
 
 	std::shared_ptr<ICommandBuffer> D3D11Device::CreateCommandBuffer() {
-		return std::make_shared<D3D11CommandBuffer>(m_Context.Get());
+		return Made<D3D11CommandBuffer>();
 	}
 
 	std::shared_ptr<IRenderPass> D3D11Device::CreateRenderPass(const RenderPassDesc& desc)
@@ -139,18 +241,18 @@ namespace DXEngine::RHI
 	std::shared_ptr<IFence> D3D11Device::CreateFence(const FenceDesc& desc)
 	{
 		// D3D11 has no fences: an EVENT query is the equivalent (see D3D11Fence)
-		auto fence = std::make_shared<D3D11Fence>(m_Device.Get(), m_Context.Get(), desc);
+		auto fence = Made<D3D11Fence>(desc);
 		return fence->IsValid() ? fence : nullptr;
 	}
 
 	std::shared_ptr<ITextureReadback> D3D11Device::CreateTextureReadback()
 	{
-		return std::make_shared<D3D11Readback>(m_Device.Get(), m_Context.Get());
+		return Made<D3D11Readback>();
 	}
 
 	std::shared_ptr<IQuery> D3D11Device::CreateQuery(const QueryDesc& desc)
 	{
-		auto query = std::make_shared<D3D11Query>(m_Device.Get(), m_Context.Get(), desc);
+		auto query = Made<D3D11Query>(desc);
 		if (!query->IsValid())
 		{
 			Log::Warning("RHI", "D3D11Device::CreateQuery - the device could not create the query");
@@ -189,7 +291,9 @@ namespace DXEngine::RHI
 		// Without V-Sync and with tearing allowed a finished frame is shown at once; otherwise at the next refresh (V-Sync), or, without
 		// tearing, at the compositor's next one. (A flip-model swap chain in a window cannot tear unless it was created to.)
 		const UINT flags = (!m_VSync && m_Tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
-		m_SwapChain->Present(m_VSync ? 1 : 0, flags);
+		if (m_Lost || !m_SwapChain) return;
+		CheckLost(m_SwapChain->Present(m_VSync ? 1 : 0, flags));
+		CheckLost(m_Device->GetDeviceRemovedReason());   // (Present may go on answering that all is well)
 	}
 
 	void D3D11Device::WaitIdle()
@@ -206,6 +310,8 @@ namespace DXEngine::RHI
 		m_Width = width;
 		m_Height = height;
 
+		if (m_Lost || !m_SwapChain) return;              // Renew makes them in that size
+
 		// ResizeBuffers fails (DXGI_ERROR_INVALID_CALL) while anything still references the old buffers:
 		// unbind the targets, drop our wrappers, then flush so the GPU really lets go of them.
 		m_Context->OMSetRenderTargets(0, nullptr, nullptr);
@@ -215,13 +321,17 @@ namespace DXEngine::RHI
 		m_Context->Flush();
 
 		const HRESULT hr = m_SwapChain->ResizeBuffers(m_FlipModel ? kFlipBuffers : 1, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, m_SwapChainFlags);
+		CheckLost(hr);
+		if (m_Lost) return;
 		if (FAILED(hr))
 		{
 			Log::Error("RHI", "D3D11Device::Resize: ResizeBuffers failed");
 			return;
 		}
 
-		if (!CreateBackBuffer())
+		if (CreateBackBuffer()) return;
+		CheckLost(m_Device->GetDeviceRemovedReason());
+		if (!m_Lost)
 			Log::Error("RHI", "D3D11Device::Resize: could not recreate the back buffer");
 	}
 
@@ -352,6 +462,9 @@ namespace DXEngine::RHI
 		}
 	}
 
+	namespace { D3D11Device::Maker g_Maker; }
+	void D3D11Device::SetMaker(Maker maker) { g_Maker = std::move(maker); }
+
 	bool D3D11Device::CreateDeviceAndSwapChain(void* windowHandle, uint32_t width, uint32_t height)
 	{
 		// The flip model first: the compositor shows our buffer instead of copying it (the old blit model costs a full-screen copy a frame
@@ -389,17 +502,22 @@ namespace DXEngine::RHI
 #endif
 		// on the chosen adapter (its driver type must then be UNKNOWN); if that fails, wherever D3D11 likes
 		ComPtr<IDXGIAdapter1> adapter = PickAdapter();
-		HRESULT hr = E_FAIL;
-		if (adapter)
+		if (m_Lost && m_Hardware && !adapter) return false;  // its driver is being replaced: not on Windows' stand-in meanwhile, which would stay
+		ComPtr<ID3D11Device> device;                         // (m_Device is the lost one until this is made)
+		HRESULT hr = g_Maker ? g_Maker(swapChainDesc, m_SwapChain.ReleaseAndGetAddressOf(), device.GetAddressOf(), m_Context.ReleaseAndGetAddressOf()) : E_FAIL;
+		if (!g_Maker && adapter)
 			hr = D3D11CreateDeviceAndSwapChain(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION,
-				&swapChainDesc, m_SwapChain.GetAddressOf(), m_Device.GetAddressOf(), &featureLevel, m_Context.GetAddressOf());
-		if (FAILED(hr))
+				&swapChainDesc, m_SwapChain.ReleaseAndGetAddressOf(), device.ReleaseAndGetAddressOf(), &featureLevel, m_Context.ReleaseAndGetAddressOf());
+		const bool picked = SUCCEEDED(hr);
+		if (!picked && !g_Maker && !(m_Lost && m_Hardware))
 		{
 			adapter.Reset();
 			hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION,
-				&swapChainDesc, m_SwapChain.GetAddressOf(), m_Device.GetAddressOf(), &featureLevel, m_Context.GetAddressOf());
+				&swapChainDesc, m_SwapChain.ReleaseAndGetAddressOf(), device.ReleaseAndGetAddressOf(), &featureLevel, m_Context.ReleaseAndGetAddressOf());
 		}
 		if (FAILED(hr)) return false;
+		m_Hardware = picked;
+		m_Device = device;
 
 		// Alt + Enter is the window's (Window::SetFullScreen): DXGI's own answer changes the screen's mode
 		if (ComPtr<IDXGIFactory> factory; SUCCEEDED(m_SwapChain->GetParent(IID_PPV_ARGS(&factory))))

@@ -14,6 +14,8 @@
 #include <fstream>
 #include <map>
 
+bool DXEngine::TerrainLayerArraySet::Lost() const { return (color && color->ContentsLost()) || (surface && surface->ContentsLost()); }
+
 namespace DXEngine::TerrainLayerArrays
 {
     namespace
@@ -284,7 +286,7 @@ namespace DXEngine::TerrainLayerArrays
     {
         const std::string key = KeyOf(layers, maxSize);
         if (key.empty() || !device) return nullptr;
-        if (auto shared = Shared()[key].lock()) return shared;
+        if (auto shared = Shared()[key].lock(); shared && !shared->Lost()) return shared;
 
         const Slices slices = PrepareKept(layers, maxSize);
         if (slices.count == 0) return nullptr;
@@ -306,6 +308,7 @@ namespace DXEngine::TerrainLayerArrays
             desc.mipLevels = slices.mips;
             desc.arraySize = slices.count;
             desc.initialData = pixels.data();
+            desc.makerRefills = true;                            // (a hundred megabytes, and kept in a file)
             desc.debugName = name;
             try { return device->CreateTexture(desc); }
             catch (const std::exception& e) { Log::Error("Terrain", std::string("the layer textures could not be made: ") + e.what()); return std::shared_ptr<RHI::ITexture>(); }
@@ -324,7 +327,7 @@ namespace DXEngine::TerrainLayerArrays
     {
         const std::vector<TerrainLayer> all = AllLayers(terrain);
         const std::string key = KeyOf(all, kDefaultSize);
-        if (key != now.layerArraysKey)
+        if (key != now.layerArraysKey || (now.layerArrays && now.layerArrays->Lost()))
         {
             now.layerArrays = Get(all, device, kDefaultSize);
             now.layerArraysKey = key;            // also when it failed: tried again when the layers change, not every frame

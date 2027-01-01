@@ -10,6 +10,7 @@
 #include "TextureStreaming.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <vector>
 
 namespace DXEngine
@@ -200,6 +201,9 @@ namespace DXEngine
         desc.firstLevel  = image.firstLevel;
         desc.wholeWidth  = image.width;
         desc.wholeHeight = image.height;
+        // After a reset of the graphics card its file is read again (TextureStreaming::Refill); one that has none is kept by the device.
+        std::error_code ec;
+        desc.makerRefills = !image.cookedFile.empty() || (!image.name.empty() && image.name[0] != '*' && std::filesystem::is_regular_file(image.name, ec));
         auto texture = CreateTexture(device, desc);
         if (texture) texture->SetAlpha(image.alpha);
         image.data.clear();                                             // the GPU has it now

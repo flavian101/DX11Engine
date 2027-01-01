@@ -2,6 +2,7 @@
 #include "RHI/GraphicsDevice.h"
 #include <d3d11.h>
 #include <wrl/client.h>
+#include "D3D11Object.h"
 
 namespace DXEngine::RHI
 {
@@ -33,16 +34,20 @@ namespace DXEngine::RHI
     /// ```
 	/// </summary>
 	using Microsoft::WRL::ComPtr;
-	class D3D11CommandBuffer :public ICommandBuffer
+	class D3D11CommandBuffer :public ICommandBuffer, public D3D11Object
 	{
 	public:
-		D3D11CommandBuffer(ComPtr<ID3D11DeviceContext> context);
+		explicit D3D11CommandBuffer(ID3D11Device* device);
 		~D3D11CommandBuffer() override = default;
 
 		void Begin() override;
 		void End() override;
 		bool IsRecording() const override { return m_IsRecording; }
 		void Reset() override;
+
+		//D3D11Object
+		void Drop() override { m_Context.Reset(); }
+		bool Make(ID3D11Device* device) override { device->GetImmediateContext(m_Context.ReleaseAndGetAddressOf()); return true; }
 
 
 		//Binding

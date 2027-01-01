@@ -45,34 +45,29 @@ namespace DXEngine::RHI
 		if (!desc.vertexShader) {
 			throw std::runtime_error("D3D11Pipeline: a vertex shader is required");
 		}
-		//create input layout
-		if (!CreateInputLayout(device, desc))
-		{
-			throw std::runtime_error("D3D11Pipeline: Failed to create input layout");
-		}
-
-		// Create rasterizer state
-		if (!CreateRasterizerState(device, desc)) {
-			throw std::runtime_error("D3D11Pipeline: Failed to create rasterizer state");
-		}
-
-		// Create depth-stencil state
-		if (!CreateDepthStencilState(device, desc)) {
-			throw std::runtime_error("D3D11Pipeline: Failed to create depth-stencil state");
-		}
-
-		// Create blend state
-		if (!CreateBlendState(device, desc)) {
-			throw std::runtime_error("D3D11Pipeline: Failed to create blend state");
-		}
-
-		// Set topology
+		m_VertexBytecode = static_cast<D3D11Shader*>(desc.vertexShader)->GetBlob();
 		m_Topology = GetD3DTopology(desc.topology);
-
-		// Set debug name
-		if (!m_DebugName.empty()) {
-			SetDebugName(m_DebugName);
+		if (!Make(device))
+		{
+			if (!Gone(device)) throw std::runtime_error("D3D11Pipeline: Failed to create a state object or the input layout of '" + m_DebugName + "'");
+			Drop();
+			m_Valid = true;
 		}
+	}
+
+	void D3D11Pipeline::Drop()
+	{
+		m_InputLayout.Reset();
+		m_RasterizerState.Reset();
+		m_DepthStencilState.Reset();
+		m_BlendState.Reset();
+	}
+
+	bool D3D11Pipeline::Make(ID3D11Device* device)
+	{
+		m_Valid = CreateInputLayout(device, m_Desc) && CreateRasterizerState(device, m_Desc) && CreateDepthStencilState(device, m_Desc) &&
+		          CreateBlendState(device, m_Desc);
+		return m_Valid;
 	}
 	void D3D11Pipeline::Apply(ID3D11DeviceContext* context) const
 	{
@@ -101,8 +96,7 @@ namespace DXEngine::RHI
 		}
 	 
 		// Get shader bytecode
-		auto* vsShader = static_cast<D3D11Shader*>(desc.vertexShader);
-		if (!vsShader || !vsShader->GetBytecode()) {
+		if (!m_VertexBytecode) {
 			Log::Error("RHI", "D3D11Pipeline: Vertex shader bytecode is invalid");
 			return false;
 		}
@@ -110,8 +104,8 @@ namespace DXEngine::RHI
 		HRESULT hr = device->CreateInputLayout(
 			elements.data(),
 			static_cast<UINT>(elements.size()),
-			vsShader->GetBytecode(),
-			vsShader->GetBytecodeSize(),
+			m_VertexBytecode->GetBufferPointer(),
+			m_VertexBytecode->GetBufferSize(),
 			m_InputLayout.GetAddressOf()
 		);
 

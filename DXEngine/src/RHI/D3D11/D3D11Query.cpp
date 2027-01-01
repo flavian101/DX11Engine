@@ -32,28 +32,51 @@ namespace DXEngine::RHI
     {
         if (!device || !context || desc.count == 0)
             return;
-
-        D3D11_QUERY_DESC qd = {};
-        qd.Query = ToD3D(desc.type);
         m_Slots.resize(desc.count);
-        for (auto& slot : m_Slots)
-            if (FAILED(device->CreateQuery(&qd, slot.GetAddressOf())))
-                return;                                     // m_Valid stays false
+        m_Valid = Make(device);
+        m_Forgotten = false;
+        if (!m_Valid && Gone(device))
+        {
+            Drop();
+            m_Valid = true;
+        }
+    }
 
-        if (desc.type == QueryType::Timestamp)
+    void D3D11Query::Drop()
+    {
+        for (auto& slot : m_Slots) slot.Reset();
+        m_Disjoint.Reset();
+        m_Context = nullptr;
+    }
+
+    bool D3D11Query::Make(ID3D11Device* device)
+    {
+        D3D11_QUERY_DESC qd = {};
+        qd.Query = ToD3D(m_Type);
+        for (auto& slot : m_Slots)
+            if (FAILED(device->CreateQuery(&qd, slot.ReleaseAndGetAddressOf())))
+                return false;
+
+        if (m_Type == QueryType::Timestamp)
         {
             D3D11_QUERY_DESC dd = {};
             dd.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
-            if (FAILED(device->CreateQuery(&dd, m_Disjoint.GetAddressOf())))
-                return;
+            if (FAILED(device->CreateQuery(&dd, m_Disjoint.ReleaseAndGetAddressOf())))
+                return false;
         }
-        m_Issued.assign(desc.count, false);
-        m_Valid = true;
+        m_Issued.assign(m_Slots.size(), false);
+        m_DisjointIssued = false;
+        m_Forgotten = true;
+        ComPtr<ID3D11DeviceContext> context;
+        device->GetImmediateContext(context.GetAddressOf());
+        m_Context = context.Get();
+        return true;
     }
 
     void D3D11Query::Begin(uint32_t slot)
     {
-        if (!m_Valid) return;
+        if (!m_Valid || !m_Context) return;
+        m_Forgotten = false;
         if (m_Type == QueryType::Timestamp)
         {
             m_Context->Begin(m_Disjoint.Get());             // the interval the timestamps are written in
@@ -68,7 +91,7 @@ namespace DXEngine::RHI
 
     void D3D11Query::End(uint32_t slot)
     {
-        if (!m_Valid) return;
+        if (!m_Valid || !m_Context || m_Forgotten) return;     // (an interval that was begun on the old device)
         if (m_Type == QueryType::Timestamp)
         {
             m_Context->End(m_Disjoint.Get());
@@ -83,7 +106,7 @@ namespace DXEngine::RHI
 
     void D3D11Query::WriteTimestamp(uint32_t slot)
     {
-        if (!m_Valid || m_Type != QueryType::Timestamp || slot >= m_Slots.size()) return;
+        if (!m_Valid || !m_Context || m_Forgotten || m_Type != QueryType::Timestamp || slot >= m_Slots.size()) return;
         m_Context->End(m_Slots[slot].Get());
         m_Issued[slot] = true;
     }
@@ -101,7 +124,8 @@ namespace DXEngine::RHI
 
     bool D3D11Query::IsReady() const
     {
-        if (!m_Valid) return false;
+        if (!m_Valid || !m_Context) return false;
+        if (m_Forgotten) return true;
         if (m_Type == QueryType::Timestamp)
         {
             if (!m_DisjointIssued) return false;            // the interval was never closed
@@ -123,6 +147,7 @@ namespace DXEngine::RHI
         case QueryType::Timestamp:
         {
             if (dataSize < (count + 1) * sizeof(uint64_t)) return false;
+            if (m_Forgotten) { std::memset(outData, 0, (count + 1) * sizeof(uint64_t)); return true; }
             D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint;
             if (!Done(m_Context, m_Disjoint.Get(), &disjoint, sizeof(disjoint))) return false;
 
@@ -171,6 +196,21 @@ namespace DXEngine::RHI
     {
     }
 
+    void D3D11Fence::Drop()
+    {
+        m_Pending.clear();
+        m_Completed = m_LastSignaled;
+        m_Context.Reset();
+        m_Device.Reset();
+    }
+
+    bool D3D11Fence::Make(ID3D11Device* device)
+    {
+        m_Device = device;
+        device->GetImmediateContext(m_Context.ReleaseAndGetAddressOf());
+        return true;
+    }
+
     void D3D11Fence::Signal(uint64_t value)
     {
         if (!IsValid() || value <= m_LastSignaled) return;  // values only go up
@@ -193,7 +233,8 @@ namespace DXEngine::RHI
         while (!m_Pending.empty())
         {
             BOOL done = FALSE;
-            if (m_Context->GetData(m_Pending.front().event.Get(), &done, sizeof(done), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK || !done)
+            const HRESULT hr = m_Context->GetData(m_Pending.front().event.Get(), &done, sizeof(done), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+            if (SUCCEEDED(hr) && (hr != S_OK || !done))     // (an error: the device is lost, and waiting for it would never end)
                 return;                                     // the oldest is not done, so none of the later ones are
             m_Completed = m_Pending.front().value;
             m_Pending.pop_front();

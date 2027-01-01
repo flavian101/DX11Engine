@@ -548,6 +548,10 @@ namespace DXEngine::RHI
         const void* initialData = nullptr;
         std::string debugName;
 
+        // When the graphics card is reset (IGraphicsDevice::Renew) everything on it is gone. Normally a copy of what the CPU put into a texture
+        // is kept, and put back. True: no copy; whoever made this asks ContentsLost() and makes it again. For what is large and can be had again.
+        bool makerRefills = false;
+
         // A 2D texture that is only the end of a larger picture's chain of levels, without the first 'firstLevel' ones: the sizes above are
         // those of what is there, these the whole picture's, which is what the texture says it has (ITexture::GetFirstLevel).
         uint32_t firstLevel = 0;
@@ -623,6 +627,7 @@ namespace DXEngine::RHI
         //: Additional flags
         bool allowUnorderedAccess = false;  // For compute shaders (Storage only)
         bool indirectArgs = false;          // For indirect drawing
+        bool makerRefills = false;          // see TextureDesc::makerRefills. Kept is what a buffer was made with, and all constants.
 
         const void* initialData = nullptr;
         std::string debugName;
