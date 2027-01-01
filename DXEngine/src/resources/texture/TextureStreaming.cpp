@@ -57,7 +57,7 @@ namespace DXEngine::TextureStreaming
             size_t   running = 0;                         // jobs
             uint64_t ids = 0;
             uint32_t frame = 0, asking = 0;
-            bool     asked = false;                       // somebody drew something in this asking
+            bool     told = false;                        // a view said what it needs in this asking (it may have been nothing)
             uint32_t quiet = 0;                           // askings in a row after which nothing had to be sent for
             double   others = -1.0;                       // the card's memory everything else takes (smoothed)
             uint64_t limit = 0;
@@ -265,8 +265,14 @@ namespace DXEngine::TextureStreaming
     {
         State& s = The();
         std::lock_guard<std::mutex> lock(s.mutex);
-        s.asked = true;
         if (const auto it = s.entries.find(texture); it != s.entries.end()) it->second.pixels = std::max({ it->second.pixels, pixelsPerRepeat, 1.0f });
+    }
+
+    void Told()
+    {
+        State& s = The();
+        std::lock_guard<std::mutex> lock(s.mutex);
+        s.told = true;
     }
 
     void Update(const std::shared_ptr<RHI::IGraphicsDevice>& device)
@@ -277,7 +283,7 @@ namespace DXEngine::TextureStreaming
         if (!s.settings.enabled || !device)
         {
             // switched off: what is there in part is made whole
-            s.asked = false;
+            s.told = false;
             if (s.frame++ % 64 == 0) Forget(s);
             if (device)
                 for (auto& [key, e] : s.entries)
@@ -286,7 +292,7 @@ namespace DXEngine::TextureStreaming
         }
         if (s.frame++ % kAskEvery != 0) return;
         Forget(s);
-        if (!std::exchange(s.asked, false)) return;        // nothing was drawn: nobody knows
+        if (!std::exchange(s.told, false)) return;         // no view was drawn: nobody knows
         ++s.asking;
         Decide(s, device);
     }

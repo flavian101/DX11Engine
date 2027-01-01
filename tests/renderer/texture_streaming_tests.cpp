@@ -3,6 +3,7 @@
 //   - a wall with a detailed 2048 px picture: begins with its small levels, far away it stays small, close up it is there in full; each time
 //     the frame is the one with the whole picture on the card
 //   - a tiled, a stretched and a turned one; one behind the camera is not read
+//   - a scene without pictures, or with nothing in it, has all it needs as soon as it was drawn, and not before
 //   - too little memory: what is not seen gives its levels back, and what is seen goes on being drawn
 //   - a cooked file that is gone is made again; another size in the picture's settings reaches the texture that is in use; switched off, all of
 //     every picture is there
@@ -147,6 +148,29 @@ int main()
         t.scale = p.scale;
         t.rotation = { 0, std::sin(p.turn * 0.5f), 0, std::cos(p.turn * 0.5f) };
     };
+
+    // ---- nothing in view has a picture: there is nothing to wait for (a game's cover stays on until this is settled). But only once it was drawn.
+    TextureStreaming::SetSettings({ .enabled = true, .memory = 512ull << 20 });
+    camera->SetPosition({ 0, 0, 9 });
+    const auto framesToSettle = [&](Scene* drawn)
+    {
+        TextureStreaming::Expect();
+        for (int i = 0; i < 40; ++i)
+        {
+            if (TextureStreaming::Settled()) return i;
+            TransformSystem::Update(scene);
+            if (drawn) renderer.Render(*view, drawn, camera);
+            renderer.Present();
+        }
+        return -1;
+    };
+    Scene nothing;
+    CHECK(framesToSettle(nullptr) == -1);                                                       // nobody looked: nobody knows
+    const int plain = framesToSettle(&scene), empty = framesToSettle(&nothing);
+    std::printf("without pictures settled after %d frames, with nothing at all after %d\n", plain, empty);
+    CHECK(plain > 0 && plain <= 12 && empty > 0 && empty <= 12);
+    CHECK(framesToSettle(nullptr) == -1);                                                       // ... and again for whatever is looked at next
+    TextureStreaming::SetSettings({});
 
     // ---- the whole picture on the card
     std::vector<std::vector<uint8_t>> whole;

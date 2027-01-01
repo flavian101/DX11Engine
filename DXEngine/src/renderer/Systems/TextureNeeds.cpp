@@ -93,5 +93,6 @@ namespace DXEngine
                 TextureStreaming::Need(textures[slot].get(), pixels >= TextureStreaming::kWhole ? pixels : pixels / repeat(detail ? p.detailScale : p.textureScale));
             }
         }
+        TextureStreaming::Told();                                    // (after a scene without a single picture too: whoever waits for them can go on)
     }
 }

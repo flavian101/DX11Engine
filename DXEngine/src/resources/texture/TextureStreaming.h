@@ -50,12 +50,15 @@ namespace DXEngine
         // 'texture' is drawn so that one repeat of it covers this many pixels at most. Unknown textures are ignored. kWhole: all of it.
         constexpr float kWhole = 1.0e30f;
         void Need(const RHI::ITexture* texture, float pixelsPerRepeat);
+        // A view was drawn and has said all it needs. Also when that was nothing: a scene without pictures has everything it wants, which
+        // is not the same as a scene nobody has drawn yet.
+        void Told();
 
         // ---- between two frames (Renderer::Present)
         // Puts in place what was read, and sends for what is missing.
         void Update(const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
-        // Something else is looked at now (another scene): Settled is false until its views have asked, and have what they asked for.
+        // Something else is looked at now (another scene): Settled is false until its views have told what they need, and have it.
         void Expect();
         bool Settled();
 
