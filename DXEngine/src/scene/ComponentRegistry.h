@@ -37,6 +37,7 @@ namespace DXEngine
     namespace Json { class Value; }
     struct ComponentSaveContext;      // scene/ComponentSerialization.h
     struct ComponentLoadContext;
+    class ComponentMark;
     struct ComponentDescription;      // scene/ComponentFields.h
 
     namespace ComponentFlag
@@ -73,6 +74,9 @@ namespace DXEngine
         std::string   key;             // the scene file's key: "light" ("" = the type is never saved)
         entt::id_type id = 0;          // entt::type_hash<T>::value()
         uint32_t      flags = ComponentFlag::None;
+        // 'load' looks at nothing else of the entity, and nothing else of it looks at this one while it loads. So undo puts back this component
+        // alone when only it has changed; an entity where another kind has changed is filled in anew as a whole. A described type is one.
+        bool          byItself = false;
 
         bool (*has)(const Scene& scene, entt::entity entity) = nullptr;
         void (*remove)(Scene& scene, entt::entity entity) = nullptr;
@@ -91,6 +95,9 @@ namespace DXEngine
         // Saving: writes the component into the entity's JSON object, normally under 'key' (or nothing, with a warning in the
         // context, when it cannot be written). Called only when the entity has the component. Null = not saved.
         std::function<void(ComponentSaveContext& ctx, Entity entity, Json::Value& out)> save;
+        // Everything 'save' looks at, as values (ComponentMark): the same mark, the same text. False: it cannot be said so for this one, write it.
+        // Null: never. Then the whole entity is written each time an undo step is recorded, which is only slower. A described type has it.
+        std::function<bool(ComponentSaveContext& ctx, Entity entity, ComponentMark& mark)> mark;
         // Loading: reads the entity's JSON object and adds the component when its key is there. Called for EVERY entity (a type may
         // also read an older form of the file under another key). Null = not loaded.
         std::function<void(ComponentLoadContext& ctx, Entity entity, const Json::Value& in)> load;
@@ -157,6 +164,8 @@ namespace DXEngine
 
         // The components 'entity' has that no ComponentType describes, by type name: nothing saves or copies them. (What runs of one, T::Runtime, is none.)
         std::vector<std::string> Unregistered(const Scene& scene, entt::entity entity) const;
+        // Where those are, for asking about many entities.
+        std::vector<const entt::sparse_set*> UnregisteredStorages(const Scene& scene) const;
 
         // A plain value copy of T from one entity to another (the default 'copy'), for a 'copy' of its own to start from.
         template<typename T>

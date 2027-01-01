@@ -4,7 +4,7 @@
 // Last, what physics costs while it is played: the 500 boxes fall among solid scattered things, near somebody who walks.
 // Not a pass/fail test: it prints the times, so a change can be compared before and after on the same machine.
 //
-//   edit_benchmark [terrain samples] [rocks] [sphere segments]       (defaults: 513 x 513 at 1 m, 60 rocks, a sphere of 600 segments)
+//   edit_benchmark [terrain samples] [rocks] [sphere segments] [boxes]       (defaults: 513 x 513 at 1 m, 60 rocks, a sphere of 600 segments, 500 boxes)
 //
 // Needs a D3D11 device. Where none can be created it prints SKIPPED and exits 0. Run by hand.
 // ============================================================================
@@ -12,7 +12,9 @@
 #include "project/EngineAssetBridge.h"
 #include "camera/Camera.h"
 #include "core/CpuProfiler.h"
+#include "editor/EditorContext.h"
 #include "editor/SceneEditing.h"
+#include "editor/UndoHistory.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/ScenePhysics.h"
 #include "renderer/Renderer.h"
@@ -67,6 +69,7 @@ int main(int argc, char** argv)
     const uint32_t samples = argc > 1 ? static_cast<uint32_t>(std::clamp(std::atoi(argv[1]), 65, 1025)) : 513u;
     const int rocks = argc > 2 ? std::max(1, std::atoi(argv[2])) : 60;
     const uint32_t segments = argc > 3 ? static_cast<uint32_t>(std::max(16, std::atoi(argv[3]))) : 600u;
+    const int boxCount = argc > 4 ? std::max(2, std::atoi(argv[4])) : 500;
 
     constexpr int kWidth = 1280, kHeight = 720;
     HWND window = CreateWindowExA(0, "STATIC", "edit benchmark", WS_OVERLAPPEDWINDOW, 0, 0, kWidth, kHeight, nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
@@ -113,16 +116,18 @@ int main(int argc, char** argv)
         }
     });
     auto boxMaterial = std::make_shared<Material>("Box");
-    for (int i = 0; i < 500; ++i)
+    std::vector<Entity> boxEntities;
+    for (int i = 0; i < boxCount; ++i)
     {
         Entity e = SceneFactory::CreateCube(scene, device, "Box", 2.0f, boxMaterial);
+        boxEntities.push_back(e);
         e.Get<TransformComponent>().position = { std::fmod(i * 13.7f, half) - half * 0.5f, 5.0f, std::fmod(i * 29.3f, half) - half * 0.5f };
     }
     TransformSystem::Update(scene);
     WorldSystems world;
     world.Update(scene, device);
-    std::printf("scene: %u x %u terrain, %zu plants and rocks on it, a lake, %d rocks (built in %.0f ms, %.1f ms each), 500 boxes\n",
-                samples, samples, plants, rocks, rockMs, rockMs / rocks);
+    std::printf("scene: %u x %u terrain, %zu plants and rocks on it, a lake, %d rocks (built in %.0f ms, %.1f ms each), %d boxes\n",
+                samples, samples, plants, rocks, rockMs, rockMs / rocks, boxCount);
 
     auto camera = std::make_shared<Camera>();
     camera->SetProjectionParams(1.2f, static_cast<float>(kWidth) / kHeight, 0.1f, 3000.0f);
@@ -170,6 +175,52 @@ int main(int argc, char** argv)
                     Ms([&] { SceneSerializer::Save(boxes, bridge); }), Ms([&] { SceneSerializer::Save(bare, bridge); }),
                     Ms([&] { SceneSerializer::Save(stones, bridge); }), Ms([&] { SceneSerializer::Save(empty, bridge); }));
         std::printf("    the JSON of 500 boxes (%zu KB): read %.1f ms, written %.1f ms\n", text.size() / 1024, parseMs, dumpMs);
+    }
+
+    // ---- the undo history: one step and back, for the things somebody does all the time, and the frame after it
+    {
+        EditorContext ctx;
+        ctx.scene = &scene;
+        UndoHistory history;
+        history.Reset(scene, bridge);
+        const size_t whole = history.Bytes();
+        Entity grounds;
+        for (const auto id : scene.Registry().view<TerrainComponent>()) grounds = scene.Wrap(id);
+        const Uuid rockId = scene.GetUuid(rockEntities[0]), boxId = scene.GetUuid(boxEntities[0]), goes = scene.GetUuid(boxEntities[1]), groundId = scene.GetUuid(grounds);
+        struct Edit { const char* name; std::function<void()> what; };
+        const Edit edits[] = {
+            { "a box moved",           [&] { scene.FindByUuid(boxId).Get<TransformComponent>().position.x += 1.0f; } },
+            { "a rock moved",          [&] { scene.FindByUuid(rockId).Get<TransformComponent>().position.x += 1.0f; } },
+            { "a box deleted",         [&] { scene.DestroyEntity(scene.FindByUuid(goes)); } },
+            { "the boxes' colour",     [&] { boxMaterial->SetRoughness(0.77f); } },
+            { "a rock's shape",        [&] { scene.FindByUuid(rockId).Get<RockComponent>().shape.seed += 1; } },
+            { "the ground's look",     [&] { scene.FindByUuid(groundId).Get<TerrainComponent>().heightBlend = 0.123f; } },
+        };
+        for (const Edit& edit : edits)
+        {
+            edit.what();
+            frame();
+            const size_t before = history.Bytes();
+            UndoHistory::Outcome made, back;
+            const double record = Ms([&] { made = history.Record(scene, bridge); });
+            const double more = (static_cast<double>(history.Bytes()) - static_cast<double>(before)) / 1024.0;
+            const double undo = Ms([&] { back = history.Undo(ctx, bridge); });
+            CpuProfiler::SetEnabled(true);
+            CpuProfiler::BeginFrame();
+            const auto [world1, render1] = frame();
+            CpuProfiler::BeginFrame();
+            std::string slow;
+            for (const CpuProfiler::Entry& e : CpuProfiler::Frame()) if (e.ms >= 5.0) slow += std::string(" ") + e.name + " " + std::to_string(static_cast<int>(e.ms)) + " ms,";
+            CpuProfiler::SetEnabled(false);
+            if (!slow.empty()) std::printf("    the frame after it:%s\n", slow.c_str());
+            const double redo = Ms([&] { history.Redo(ctx, bridge); });
+            frame();
+            history.Undo(ctx, bridge);
+            frame();
+            std::printf("undo, %-18s  recorded %6.2f ms (%.1f KB more), undone %6.2f ms (%zu touched%s%s), frame %.1f + %.1f ms, done again %6.2f ms%s\n", edit.name, record, more,
+                        undo, back.touched, back.whole ? ", THE WHOLE SCENE: " : "", back.why.c_str(), world1, render1, redo, made.changed && back.ok ? "" : "  FAILED");
+        }
+        std::printf("    the first state takes %zu KB; its text put together %.2f ms\n\n", whole / 1024, Ms([&] { (void)history.Text(); }));
     }
 
     // ---- undo / leaving the game: the scene put back from the text, then the frames after it

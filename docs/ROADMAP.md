@@ -290,7 +290,8 @@ names: `struct MoverComponent { using Runtime = MoverRuntime; ... }`. It is a co
 `RuntimeOf<MoverComponent>(registry, id)`.
 * It is made as somebody asks for it and goes with its component. Asked for through a `const` entity or registry nothing is made: there one that has none yet is as new.
 * Saving never sees it, and need not leave it out: only what is registered is saved. `ComponentRegistry::Register` refuses, while compiling, a component with a member called `runtime`.
-* A duplicate, a loaded scene, Undo and Stop begin anew. New settings for a component that is there (a linked copy, Paste values) leave alone what runs.
+* A duplicate, a loaded scene, Stop and a component that Undo put back begin anew. New settings for a component that is there (a linked copy, Paste values) leave alone what runs, and
+  Undo does with every component it need not change.
 * `ForCopy()` on the runtime: what goes along to a duplicate, because it is only worked out from the settings and dear to make (a terrain's images, a rock, cliffs, what a Scatter placed).
 * Left in the components on purpose: a transform's world matrix, the height field, paint and foliage of a terrain (the document's own data), an Animator's clip time and whether it plays
   (both are saved), the bed of a river, and the shared meshes and materials.
@@ -556,14 +557,20 @@ Each phase ends with something a person can check. Do not start a phase with a f
   reports "", failures and cancels report nothing); `OpenFile` opens it at start-up without a dialog and without the unsaved-changes question (the
   scene built in code has nothing to lose). The editor camera is still not part of the scene (D4).
 * P3d: undo / redo and multi-selection (the two things the editor lacks after saving). Done in this order, each its own step:
-  * Undo / redo (done in code and tests, GPU check pending): `UndoHistory` (`editor/`) keeps the scene's states as text (`SceneSerializer`), one per
-    finished edit, and Undo / Redo put a state back the way Stop puts back a play session (the same `SceneSnapshot::RestoreText`, so textures the scene
-    shows are not read again). Snapshots, not commands: every way of changing a scene is undone the same way and nothing is written twice. The editor
+  * Undo / redo (done in code and tests, GPU check pending): `UndoHistory` (`editor/`) keeps the scene's states as text, one per finished edit, in
+    pieces: one for each entity and each material (`SceneParts`, `scene/`). States share the pieces that are the same in them, so a step takes the
+    memory of what changed in it, and Undo / Redo put back only the pieces that differ: an entity that is the same in both states is not touched, and
+    keeps its handle and what runs for it. Of an entity where only components that load by themselves differ (`ComponentType::byItself`: every described
+    type, the transform ...) those are made anew, otherwise the whole entity. A material that has other values stays the object it is. What was put back is written once more
+    and compared with the state; if it says anything else, the whole scene is made anew from it, the way Stop puts back a play session
+    (`SceneSnapshot::RestoreText`; `Outcome::whole` and `why`). Snapshots, not commands: every way of changing a scene is undone the same way and
+    nothing is written twice. To find out what changed, an entity is written only when its values are others than when its piece was written
+    (`ComponentType::mark`: every described type, the transform, the mesh renderer ...; an entity with a component that has none is written each time). The editor
     notices an edit when an ImGui widget reports it (`ActiveIdHasBeenEditedThisFrame`: a drag, a checkbox, typing), when the gizmo moves something, or
     when a panel calls `EditorContext::MarkEdited` (create, delete, duplicate, reparent, add / remove a component, the eye); it records ONE step when
     the gesture is over (nothing active, no button down), so a drag is one step and a click that edits nothing costs nothing. A step is recorded only
     when the scene can be written back completely (otherwise an undo would drop an attachment): the history is then cleared, the status bar and the
-    Assets log say why, and it starts again when the scene can be written. Limits: 128 steps and 96 MB of text, the oldest go first. The selection, the
+    Assets log say why, and it starts again when the scene can be written. Limits: 128 steps and 96 MB, the oldest go first. The selection, the
     expanded rows and the stress-test parent are kept by id across an undo. Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z and the Edit menu; a request is carried out at
     the start of the next UI frame, never in the middle of one. New / Open start a new history; Play first records what is pending, so Stop puts back
     the last step. What is not undone (principle 3): a change to an asset: a mesh, a texture or an imported model's own material.

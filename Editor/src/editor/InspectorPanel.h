@@ -27,7 +27,8 @@ namespace DXEngine
 
         ComponentEditors m_Editors;
         IComponentEditor* m_Remove = nullptr;      // the section whose close button was pressed this frame
-        Entity m_LastEntity;                       // the entity the editors' state belongs to
+        Entity m_LastEntity;                       // the entity the editors' state belongs to ...
+        uint64_t m_PutBack = 0;                    // ... as it was after this undo (EditorContext::putBack)
         char   m_NameBuffer[128] = {};
         bool   m_EditingName = false;
         char   m_AddFilter[64] = {};               // the Add component search

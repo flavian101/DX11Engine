@@ -72,7 +72,7 @@ namespace DXEngine
         m_Open = open;
         if (now != m_Entity) { Forget(ctx); m_Entity = now; m_Handle = selected; m_Stale = true; }
         if (!m_Entity) return;
-        if (m_Handle != selected) { m_Handle = selected; m_Stale = true; }
+        if (m_Handle != selected || m_PutBack != ctx.putBack) { m_Handle = selected; m_PutBack = ctx.putBack; m_Stale = true; }
 
         const KeyframesComponent* k = selected.TryGet<KeyframesComponent>();
         if (!k) { m_Time = 0.0f; m_Playing = false; }
@@ -113,7 +113,7 @@ namespace DXEngine
     {
         bool back = false;
         Entity shown = Shown(ctx);
-        if (There(ctx, shown) && shown == m_Handle && !m_Stale && m_Recording && !m_Playing)
+        if (There(ctx, shown) && shown == m_Handle && m_PutBack == ctx.putBack && !m_Stale && m_Recording && !m_Playing)
         {
             // another material was put on: that is no change of the one's values
             const MeshRendererComponent* r = shown.TryGet<MeshRendererComponent>();
@@ -130,7 +130,7 @@ namespace DXEngine
             Look(shown);
         }
         // What has keys and was changed at another time than 0 without recording: it goes back to where they say.
-        else if (shown.IsValid() && shown == m_Handle && !m_Stale && !m_Playing && shown.Has<KeyframesComponent>() && shown.Runtime<KeyframesComponent>().previewed)
+        else if (shown.IsValid() && shown == m_Handle && m_PutBack == ctx.putBack && !m_Stale && !m_Playing && shown.Has<KeyframesComponent>() && shown.Runtime<KeyframesComponent>().previewed)
             for (const KeyframeTrack& t : shown.Get<KeyframesComponent>().tracks)
             {
                 const auto seen = m_Seen.find(t.property);

@@ -66,12 +66,16 @@ namespace DXEngine
     {
         std::vector<std::string> names;
         if (!scene.Registry().valid(entity)) return names;
-        for (auto [id, storage] : scene.Registry().storage())
-        {
-            if (!storage.contains(entity)) continue;
-            if (Find(storage.info().hash()) || RuntimeTypes::Has(scene.Registry(), storage.info().hash())) continue;
-            names.emplace_back(storage.info().name());
-        }
+        for (const entt::sparse_set* storage : UnregisteredStorages(scene))
+            if (storage->contains(entity)) names.emplace_back(storage->info().name());
         return names;
+    }
+
+    std::vector<const entt::sparse_set*> ComponentRegistry::UnregisteredStorages(const Scene& scene) const
+    {
+        std::vector<const entt::sparse_set*> storages;
+        for (auto [id, storage] : scene.Registry().storage())
+            if (!storage.empty() && !Find(storage.info().hash()) && !RuntimeTypes::Has(scene.Registry(), storage.info().hash())) storages.push_back(&storage);
+        return storages;
     }
 }

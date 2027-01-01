@@ -7,15 +7,13 @@ namespace DXEngine
     {
         Clear();
         Outcome out;
-        SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge, { .snapshot = true });
-        if (!saved.warnings.empty())
+        SceneParts now = SceneParts::Take(scene, bridge, m_Materials, m_Pieces, nullptr, out.warnings);
+        if (!out.warnings.empty())
         {
             out.error = "the scene cannot be written back completely";
-            out.warnings = std::move(saved.warnings);
             return out;
         }
-        m_Bytes = saved.text.size();
-        m_States.push_back({ std::move(saved.text), ++m_LastNumber, 0 });
+        m_States.push_back({ std::move(now), ++m_LastNumber });
         m_Index = 0;
         out.ok = true;
         return out;
@@ -26,25 +24,19 @@ namespace DXEngine
         Outcome out;
         if (!IsActive()) { out.error = "there is no history"; return out; }
 
-        SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge, { .snapshot = true });
-        if (!saved.warnings.empty())
+        SceneParts now = SceneParts::Take(scene, bridge, m_Materials, m_Pieces, &m_States[m_Index].scene, out.warnings);
+        if (!out.warnings.empty())
         {
             Clear();                                        // an undo could not bring everything back: better none than a lossy one
             out.error = "the scene cannot be written back completely: undo is off";
-            out.warnings = std::move(saved.warnings);
             return out;
         }
 
         out.ok = true;
-        if (saved.text == m_States[m_Index].text) return out;     // nothing changed (a click that edited nothing)
+        if (now.Same(m_States[m_Index].scene)) return out;  // nothing changed (a click that edited nothing)
 
-        while (m_States.size() > m_Index + 1)               // what was undone can no longer be redone
-        {
-            m_Bytes -= m_States.back().text.size();
-            m_States.pop_back();
-        }
-        m_Bytes += saved.text.size();
-        m_States.push_back({ std::move(saved.text), ++m_LastNumber, m_Renames.size() });
+        m_States.resize(m_Index + 1);                       // what was undone can no longer be redone
+        m_States.push_back({ std::move(now), ++m_LastNumber });
         m_Index = m_States.size() - 1;
         Trim();
         ++m_Version;
@@ -69,21 +61,37 @@ namespace DXEngine
         Outcome out;
         if (!ctx.scene) { out.error = "there is no scene"; return out; }
 
-        // Handles die with the restore: remember the selection and the host's entities by id.
+        // A handle may die with this: remember the selection and the host's entities by id.
         SceneSnapshot pins;
         const std::vector<Entity> selected = ctx.selection.All();       // the whole selection, in order: the last one is the primary
         for (const Entity& e : selected) pins.Pin(*ctx.scene, e);
         for (const Entity& e : keep) pins.Pin(*ctx.scene, e);
 
-        TellNames(m_States[target]);
-        SceneSnapshot::RestoreResult back = SceneSnapshot::RestoreText(m_States[target].text, *ctx.scene, bridge);
+        // The scene as it is, whatever changed it: nothing that no step knows of stays behind.
+        const SceneParts& then = m_States[target].scene;
+        std::vector<std::string> unwritten;
+        const SceneParts now = SceneParts::Take(*ctx.scene, bridge, m_Materials, m_Pieces, &m_States[m_Index].scene, unwritten);
+        SceneParts::Result back;
+        if (unwritten.empty()) back = SceneParts::PutBack(*ctx.scene, bridge, m_Materials, now, then);
+        else back.why = unwritten.front();
         out.warnings = std::move(back.warnings);
+        out.touched = back.touched;
         if (!back.ok)
         {
-            out.error = std::move(back.error);              // the scene is untouched and so is the position
-            out.kept = keep;
-            return out;
+            SceneSnapshot::RestoreResult all = SceneSnapshot::RestoreText(then.Text(), *ctx.scene, bridge);
+            out.warnings = std::move(all.warnings);
+            out.whole = true;
+            out.why = std::move(back.why);
+            out.touched = all.entities;
+            if (!all.ok)
+            {
+                out.error = std::move(all.error);           // the position stays
+                out.kept = keep;
+                return out;
+            }
+            for (const auto& [number, material] : all.materials) m_Materials.Is(number, material);
         }
+        ++ctx.putBack;
 
         m_Index = target;
         ++m_Version;
@@ -100,53 +108,59 @@ namespace DXEngine
         return out;
     }
 
-    void UndoHistory::TellNames(Kept& state)
-    {
-        m_Bytes -= state.text.size();
-        for (; state.names < m_Renames.size(); ++state.names) state.text = m_Renames[state.names].In(state.text);
-        m_Bytes += state.text.size();
-    }
-
     UndoHistory::Outcome UndoHistory::Rename(EditorContext& ctx, IAssetBridge& bridge, const RenamedFiles& renamed, const std::vector<Entity>& keep)
     {
         Outcome out;
         out.kept = keep;
         if (!IsActive() || !ctx.scene) { out.error = "there is no history"; return out; }
-        m_Renames.push_back(renamed);
-        Kept& now = m_States[m_Index];
-        TellNames(now);
+        SceneParts::Done done;                                      // (a piece that many states share is read once)
+        for (Kept& state : m_States) state.scene.Rewrite([&](const std::string& text) { return renamed.In(text); }, m_Pieces, done);
+        done.clear();
         ++m_Version;
 
         // What is loaded goes by the new names already (LoadedNames): then the scene says what its state says, and nothing is to be done.
-        const auto says = [&](SceneSerializer::SaveResult& saved) { saved = SceneSerializer::Save(*ctx.scene, bridge, { .snapshot = true }); return saved.text == now.text; };
-        SceneSerializer::SaveResult saved;
-        if (says(saved)) { out.ok = true; return out; }
-        // Something it only keeps the text of names one of the files: the scene is made anew from its state, as Undo does it.
+        SceneParts now;
+        std::vector<std::string> unwritten;
+        const auto says = [&]
+        {
+            unwritten.clear();
+            now = SceneParts::Take(*ctx.scene, bridge, m_Materials, m_Pieces, &m_States[m_Index].scene, unwritten);
+            return now.Same(m_States[m_Index].scene);
+        };
+        if (says()) { out.ok = true; return out; }
+        // Something it only keeps the text of names one of the files: what says it is made anew from the state, as Undo does it.
         out = Step(ctx, bridge, keep, m_Index);
         if (!out.ok) return out;
         out.changed = true;
-        if (!says(saved) && saved.warnings.empty())                 // (what was missing may be there by now)
+        if (!says() && unwritten.empty())                           // (what was missing may be there by now)
         {
-            m_Bytes += saved.text.size() - now.text.size();
-            now.text = std::move(saved.text);
+            m_States[m_Index].scene = std::move(now);
             ++m_Version;
         }
         return out;
     }
 
+    size_t UndoHistory::Bytes() const
+    {
+        size_t bytes = m_Pieces.Bytes();
+        for (const Kept& state : m_States) bytes += state.scene.ListBytes();
+        return bytes;
+    }
+
+    const std::string* UndoHistory::Text() const
+    {
+        if (!IsActive()) return nullptr;
+        if (m_TextOf != m_Version || m_Text.empty()) { m_Text = m_States[m_Index].scene.Text(); m_TextOf = m_Version; }
+        return &m_Text;
+    }
+
     void UndoHistory::Trim()
     {
-        // drop the oldest states while there are too many or too much text; the newest one always stays
-        size_t drop = 0;
-        size_t bytes = m_Bytes;
-        while (m_States.size() - drop > 1 && (m_States.size() - drop > m_Limits.maxSteps || bytes > m_Limits.maxBytes))
+        // drop the oldest states while there are too many or they take too much; the newest one always stays
+        while (m_States.size() > 1 && (m_States.size() > m_Limits.maxSteps || Bytes() > m_Limits.maxBytes))
         {
-            bytes -= m_States[drop].text.size();
-            ++drop;
+            m_States.erase(m_States.begin());
+            m_Index = m_Index > 0 ? m_Index - 1 : 0;
         }
-        if (drop == 0) return;
-        m_States.erase(m_States.begin(), m_States.begin() + drop);
-        m_Bytes = bytes;
-        m_Index = m_Index >= drop ? m_Index - drop : 0;
     }
 }

@@ -241,7 +241,9 @@ static void TestLimits()
         h.Reset(w.scene, w.bridge);
         w.MoveRig(1.0f);
         CHECK(h.Record(w.scene, w.bridge).changed);
-        CHECK(h.Steps() == 1 && !h.CanUndo() && h.Bytes() == w.Text().size());
+        CHECK(h.Steps() == 1 && !h.CanUndo());
+        UndoHistory fresh; fresh.Reset(w.scene, w.bridge);
+        CHECK(h.Bytes() == fresh.Bytes());                              // what only the dropped state had is not counted
         CHECK(Near(w.RigX(), 1.0f));
     }
     {
@@ -253,7 +255,7 @@ static void TestLimits()
         CHECK(h.Bytes() > one);
         h.Undo(w.ctx, w.bridge);
         w.MoveRig(2.0f); h.Record(w.scene, w.bridge);                  // replaces the undone step
-        CHECK(h.Steps() == 2 && h.Bytes() >= one && h.Bytes() < 3 * one);
+        CHECK(h.Steps() == 2 && h.Bytes() >= one && h.Bytes() < 2 * one);      // (they share what is the same)
         h.Clear();
         CHECK(!h.IsActive() && h.Bytes() == 0);
     }

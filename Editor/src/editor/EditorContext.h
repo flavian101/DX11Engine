@@ -96,6 +96,9 @@ namespace DXEngine
         // Which state the scene is in (UndoHistory::State; the editor keeps it up to date): "has anything been done since?" An edit that was
         // undone again has not.
         uint64_t sceneState = 0;
+        // Counts up when undo or redo has put a state back. An entity that changed in it may have the handle it had: whoever worked something out
+        // from its values (an open text field, which of its points is chosen) begins again.
+        uint64_t putBack = 0;
         // Something was undone and can still be redone: a new step would end that.
         bool canRedo = false;
         // Something is being dragged, typed or chosen right now: what arrives from the background waits before it changes the scene.

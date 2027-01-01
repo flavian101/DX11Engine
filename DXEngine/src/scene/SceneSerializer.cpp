@@ -44,8 +44,6 @@ namespace DXEngine
 
         namespace
         {
-            constexpr const char* kFormat = "dxengine.scene";
-
             using SaveContext = ComponentSaveContext;
             using LoadContext = ComponentLoadContext;
 
@@ -301,18 +299,7 @@ namespace DXEngine
                     return;
                 }
 
-                const NameComponent* nameComponent = e.TryGet<NameComponent>();
-                const std::string name = nameComponent ? nameComponent->name : "Entity";
-                const Uuid id = scene.GetUuid(e);
-                ctx.who = Describe(name, id.ToString());
-
-                Value o = Value::MakeObject();
-                o.Set("id", id.ToString()).Set("name", name);
-                if (Entity parent = scene.GetParent(e); parent.IsValid() && !scene.GetUuid(parent).IsNull())
-                    o.Set("parent", scene.GetUuid(parent).ToString());
-
-                WriteComponents(scene, e, ctx, o);
-                entities.Push(std::move(o));
+                entities.Push(SceneSerializer::EntryToJson(scene, e, ctx));
 
                 // children in their order, so loading appends them in the same order
                 for (Entity c = scene.FirstChild(e); c.IsValid(); )
@@ -536,9 +523,26 @@ namespace DXEngine
         }
 
         // ==================================================================== public
+        Value EntryToJson(Scene& scene, Entity e, ComponentSaveContext& ctx)
+        {
+            const NameComponent* nameComponent = e.TryGet<NameComponent>();
+            const std::string name = nameComponent ? nameComponent->name : "Entity";
+            const std::string id = scene.GetUuid(e).ToString();
+            ctx.who = Describe(name, id);
+
+            Value o = Value::MakeObject();
+            o.Set("id", id).Set("name", name);
+            if (Entity parent = scene.GetParent(e); parent.IsValid() && !scene.GetUuid(parent).IsNull())
+                o.Set("parent", scene.GetUuid(parent).ToString());
+            WriteComponents(scene, e, ctx, o);
+            return o;
+        }
+
+        void ApplyEntry(Scene& scene, Entity entity, const Value& entry, ComponentLoadContext& ctx) { ApplyEntity(scene, entity, entry, ctx); }
+
+        // ---------------------------------------------------------------- the environment
         namespace
         {
-        // ---------------------------------------------------------------- the environment
         const char* SkyName(SceneEnvironment::Sky sky)
         {
             switch (sky)
@@ -548,6 +552,7 @@ namespace DXEngine
             case SceneEnvironment::Sky::Cube:       return "cube";
             default:                                return "none";
             }
+        }
         }
 
         // Only what differs from the defaults is written, so a scene that never touched its environment saves exactly what it
@@ -857,6 +862,18 @@ namespace DXEngine
             }
             return e;
         }
+
+        Value PrefabVersionsToJson(Scene& scene, IAssetBridge& bridge)
+        {
+            std::set<std::string> prefabs, all;
+            for (const auto [id, copy] : scene.Registry().view<PrefabComponent>().each())
+                if (!copy.file.empty()) prefabs.insert(copy.file);
+            all = prefabs;
+            for (const std::string& file : prefabs) { const std::set<std::string> inside = bridge.Prefabs().Inside(file); all.insert(inside.begin(), inside.end()); }
+            Value texts = Value::MakeObject();
+            for (const std::string& file : all)
+                if (const std::string version = bridge.Prefabs().Version(file); !version.empty()) texts.Set(file, version);
+            return texts;
         }
 
         Value MaterialTableToJson(ComponentSaveContext& ctx)
@@ -947,10 +964,8 @@ namespace DXEngine
             ctx.snapshot = options.snapshot;
             ctx.instead = options.instead;
 
-            // The prefabs the scene has copies of. A snapshot also says which text each file had: undoing "Update prefab" takes that back too.
-            std::set<std::string> prefabs;
-            for (const auto [id, copy] : scene.Registry().view<PrefabComponent>().each())
-                if (!copy.file.empty()) prefabs.insert(copy.file);
+            bool prefabs = false;
+            for (const auto [id, copy] : scene.Registry().view<PrefabComponent>().each()) prefabs = prefabs || !copy.file.empty();
 
             // The roots in their order (the hierarchy's), each followed by its subtree. Loading creates entities in file order and
             // a new entity goes last, so a saved-then-loaded scene has the same order and saves the same text again.
@@ -961,19 +976,15 @@ namespace DXEngine
             const Value materials = MaterialTableToJson(ctx);
 
             Value doc = Value::MakeObject();
-            doc.Set("format", kFormat).Set("version", prefabs.empty() ? 2 : kVersion);
+            doc.Set("format", kFormat).Set("version", prefabs ? kVersion : 2);
             if (materials.Size() > 0) doc.Set("materials", materials);
             doc.Set("entities", entities);
             const Value environment = EnvironmentToJson(scene.GetEnvironment());
             if (environment.Size() > 0) doc.Set("environment", environment);
             if (options.snapshot)
             {
-                Value texts = Value::MakeObject();
-                std::set<std::string> all = prefabs;
-                for (const std::string& file : prefabs) { const std::set<std::string> inside = bridge.Prefabs().Inside(file); all.insert(inside.begin(), inside.end()); }
-                for (const std::string& file : all)
-                    if (const std::string version = bridge.Prefabs().Version(file); !version.empty()) texts.Set(file, version);
-                if (texts.Size() > 0) doc.Set("prefabs", std::move(texts));
+                // Which text each prefab file had: undoing "Update prefab" takes that back too.
+                if (Value texts = PrefabVersionsToJson(scene, bridge); texts.Size() > 0) doc.Set("prefabs", std::move(texts));
                 // ... and the values of the material files: undoing a change to one takes it back
                 if (Value graphs = bridge.Materials().Graphs().ToSnapshot(); graphs.Size() > 0) doc.Set("materialGraphs", std::move(graphs));
                 if (Value files = MaterialLibrary::ToSnapshot(ctx); files.Size() > 0) doc.Set("materialFiles", std::move(files));
@@ -1017,7 +1028,15 @@ namespace DXEngine
             ctx.missing = &result.missing;
             ctx.snapshot = options.snapshot;
             ctx.rocksAsTheyAre = options.rocksAsTheyAre;
-            ctx.materialTable = &root["materials"];
+            // (a state of undo has numbers for its materials; anywhere else a number is the place in the table: SceneParts)
+            std::unordered_map<int, size_t> places;
+            for (size_t i = 0; i < root["materialNumbers"].Size(); ++i) places.emplace(root["materialNumbers"].At(i).AsInt(-1), i);
+            ctx.materialValues = [&](int index) -> const Value*
+            {
+                if (places.empty()) return index < 0 ? nullptr : &root["materials"].At(static_cast<size_t>(index));
+                const auto place = places.find(index);
+                return place == places.end() ? nullptr : &root["materials"].At(place->second);
+            };
 
             // A file being opened: the prefabs are read again (they may have changed since). A snapshot: they are as they were then.
             if (!options.snapshot) bridge.Prefabs().Forget();
@@ -1041,6 +1060,18 @@ namespace DXEngine
                 bridge.Materials().FromSnapshot(root["materialFiles"], ctx);
             }
             MaterialTableFromJson(root["materials"], ctx);
+            if (!places.empty())
+            {
+                const std::vector<std::shared_ptr<Material>> made = std::move(ctx.materials);
+                ctx.materials.clear();
+                for (const auto& [number, place] : places)
+                {
+                    if (number < 0 || place >= made.size()) continue;
+                    if (ctx.materials.size() <= static_cast<size_t>(number)) ctx.materials.resize(static_cast<size_t>(number) + 1);
+                    ctx.materials[static_cast<size_t>(number)] = made[place];
+                }
+            }
+            for (size_t i = 0; i < ctx.materials.size(); ++i) if (ctx.materials[i]) result.materials.push_back({ static_cast<int>(i), ctx.materials[i] });
 
             Scene fresh;                                   // built on the side: a failure half way leaves the caller's scene alone
             const Value& entities = root["entities"];

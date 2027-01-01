@@ -12,8 +12,9 @@
 //     for (auto [id, lamp] : registry.view<LampComponent>().each())
 //         RuntimeOf<LampComponent>(registry, id).lit += seconds;          // or entity.Runtime<LampComponent>().lit
 //
-// It is there as soon as somebody asks for it, as new, and goes with the component. A duplicate, a scene that was loaded, one that undo put back or
-// Play left has none yet, so what runs begins anew there, and new settings for a component (undo, Paste values, a linked copy) leave alone what runs.
+// It is there as soon as somebody asks for it, as new, and goes with the component. A duplicate, a scene that was loaded, one that Play left and a
+// component that undo put back have none yet, so what runs begins anew there. New settings for a component that stays (Paste values, a linked copy)
+// leave alone what runs, and so does undo with every component it need not change.
 //
 // What is only worked out from the settings (and dear to make) may go along to a copy, which then shows it until its own is made: a runtime that has
 //     LampRuntime ForCopy() const;

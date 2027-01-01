@@ -44,6 +44,7 @@ namespace DXEngine
             std::vector<std::string> warnings;      // what was dropped or repaired while loading
             std::vector<std::string> missing;       // what could not be loaded and is kept (SceneSerializer::LoadResult): the same with every step
             size_t entities = 0;
+            std::vector<std::pair<int, std::shared_ptr<Material>>> materials;      // (SceneSerializer::LoadResult)
         };
 
         // Writes the scene into memory. Pins made earlier stay; a snapshot taken before is replaced only when this one succeeds.

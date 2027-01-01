@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ComponentSerialization.h"
+#include "scene/SceneParts.h"
 #include "scene/material/MaterialLibrary.h"
 #include "assets/AssetNames.h"
 #include "assets/AssetReferences.h"
@@ -28,11 +29,11 @@ namespace DXEngine
                 {
                     const Json::Value index = inside.At(i)["material"];
                     if (!index.IsNumber() || index.AsInt(-1) < 0) continue;
-                    const Json::Value& values = ctx.materialTable->At(static_cast<size_t>(index.AsInt()));
-                    if (!values.IsObject()) continue;
+                    const Json::Value* values = ctx.materialValues(index.AsInt());
+                    if (!values || !values->IsObject()) continue;
                     std::string& name = ctx.sameNames[index.AsInt()];
                     if (name.empty()) name = entity.GetScene()->GetUuid(entity).ToString() + "/" + std::to_string(index.AsInt());
-                    inside.Element(i)->Set("material", values).Set("same", name);
+                    inside.Element(i)->Set("material", *values).Set("same", name);
                 }
             }
         }
@@ -40,9 +41,50 @@ namespace DXEngine
 
     std::string ComponentSaveContext::NameMaterial(const Material& material)
     {
-        if (material.GetFile().empty()) return bridge.NameMaterial(material);
+        if (material.GetFile().empty())
+        {
+            if (!numbers) return bridge.NameMaterial(material);
+            const auto [it, isNew] = m_MaterialNames.try_emplace(&material);
+            if (isNew) it->second = bridge.NameMaterial(material);
+            return it->second;
+        }
         fileMaterials.emplace(material.GetFile(), &material);
         return material.GetFile();
+    }
+
+    std::string ComponentSaveContext::NameMesh(const Mesh& mesh)
+    {
+        if (!numbers) return bridge.NameMesh(mesh);
+        const auto [it, isNew] = m_MeshNames.try_emplace(&mesh);
+        if (isNew) it->second = bridge.NameMesh(mesh);
+        return it->second;
+    }
+
+    ComponentMark::Number ComponentMark::Sum() const
+    {
+        // Two sums of 64 bits that go through the bytes in different ways (FNV-1a's step, eight at a time, each mixed well): that two different entities
+        // have the same ones does not happen by chance.
+        const auto mixed = [](uint64_t v) { v ^= v >> 32; v *= 0xd6e8feb86659fd93ull; v ^= v >> 32; v *= 0xd6e8feb86659fd93ull; return v ^ v >> 32; };
+        Number n{ 0xcbf29ce484222325ull, 0x9e3779b97f4a7c15ull ^ m_Bytes.size() };
+        for (size_t i = 0; i < m_Bytes.size(); i += 8)
+        {
+            uint64_t eight = 0;
+            std::memcpy(&eight, m_Bytes.data() + i, std::min<size_t>(8, m_Bytes.size() - i));
+            n.a = (n.a ^ mixed(eight)) * 0x100000001b3ull;
+            n.b = mixed(n.b + eight) + 0x9e3779b97f4a7c15ull;
+        }
+        n.a = mixed(n.a) | 1;                            // (never 0, 0)
+        return n;
+    }
+
+    int ComponentSaveContext::InlineMaterial(const std::shared_ptr<Material>& m)
+    {
+        const auto it = inlineIndex.find(m.get());
+        if (it != inlineIndex.end()) return it->second;
+        const int index = numbers ? numbers->Of(m) : static_cast<int>(inlineMaterials.size());
+        inlineMaterials.push_back(m);
+        inlineIndex.emplace(m.get(), index);
+        return index;
     }
 
     std::shared_ptr<Material> ComponentLoadContext::ResolveMaterial(const std::string& name)
@@ -107,7 +149,7 @@ namespace DXEngine
     void KeepUnloaded(ComponentLoadContext& ctx, Entity entity, const char* key, const Json::Value& entry, bool lacks)
     {
         Json::Value kept = entry;
-        if (ctx.materialTable) ByValue(ctx, entity, kept);
+        if (ctx.materialValues) ByValue(ctx, entity, kept);
         UnloadedComponent::Part part{ key, kept.Dump(0) };
         part.lacks = lacks;
         AssetReferences::ForEach(kept, [&](const AssetReferences::Reference& r)
@@ -150,6 +192,19 @@ namespace DXEngine::SceneJson
             materials.Push(entry);
         }
         return materials;
+    }
+
+    bool MarkMaterialList(ComponentSaveContext& ctx, const std::vector<std::shared_ptr<Material>>& list, ComponentMark& mark)
+    {
+        mark.Add(list.size());
+        for (const std::shared_ptr<Material>& m : list)
+        {
+            if (!m) { mark.Add('0'); continue; }
+            if (!m->GetStandsFor().empty() || ctx.materialsByValue) return false;
+            if (const std::string ref = ctx.NameMaterial(*m); !ref.empty()) { mark.Add('r'); mark.Add(ref); }
+            else { mark.Add('m'); mark.Add(ctx.InlineMaterial(m)); }
+        }
+        return true;
     }
 
     // The other way. An entry that cannot be loaded is null (the asset's own is drawn) and said so: 'fallback' names what is used.

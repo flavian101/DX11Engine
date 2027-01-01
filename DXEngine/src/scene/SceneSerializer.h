@@ -3,12 +3,14 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 #include "scene/terrain/TerrainSettings.h"
 
 namespace DXEngine
 {
     class Scene;
+    struct SceneEnvironment;
     struct ComponentSaveContext;
     struct ComponentLoadContext;
     struct EntriesInstead;
@@ -143,6 +145,7 @@ namespace DXEngine
         // 2: a terrain no longer has foliage of its own (ScatterFromFoliage changes the older ones when they are loaded)
         // 3: copies of prefabs (only a scene that has some says 3: older builds still read the others)
         constexpr int kVersion = 3;
+        constexpr const char* kFormat = "dxengine.scene";
 
         struct SaveResult
         {
@@ -169,6 +172,7 @@ namespace DXEngine
             std::vector<std::string> warnings;     // what was dropped or repaired while loading: saving the scene would lose it
             std::vector<std::string> missing;      // what could not be loaded, or is unknown here, and is kept (UnloadedComponent): saving loses nothing
             size_t entities = 0;
+            std::vector<std::pair<int, std::shared_ptr<Material>>> materials;      // its material table: what each number of it became
         };
 
         // Replaces the contents of 'into'. On failure 'into' is untouched. Entity handles and ids of the old contents are
@@ -199,5 +203,16 @@ namespace DXEngine
         // Makes the entities the entries describe, in 'into', after what is there. A parent may be one of them or an entity 'into' has. One
         // result per entry (invalid: the entry was no object). 'progress' names it in the loading bar ("" = do not report).
         std::vector<Entity> AddEntities(Scene& into, const std::vector<const Json::Value*>& entries, ComponentLoadContext& ctx, const std::string& progress = {});
+
+        // ---- the pieces a snapshot is made of (SceneParts, which keeps them one by one)
+        // One entity without what is below it, in full: its id, name and parent, then its components.
+        Json::Value EntryToJson(Scene& scene, Entity entity, ComponentSaveContext& ctx);
+        // The other way, for an entity that is there and has none of its components (but those every entity has): its parent, then what it has.
+        void ApplyEntry(Scene& scene, Entity entity, const Json::Value& entry, ComponentLoadContext& ctx);
+        // Only what is not as usual: an object without members when nothing is.
+        Json::Value EnvironmentToJson(const SceneEnvironment& environment);
+        SceneEnvironment EnvironmentFromJson(const Json::Value& value, std::vector<std::string>& warnings);
+        // Which text each prefab file has that the scene has copies of, and the files inside those.
+        Json::Value PrefabVersionsToJson(Scene& scene, IAssetBridge& bridge);
     }
 }

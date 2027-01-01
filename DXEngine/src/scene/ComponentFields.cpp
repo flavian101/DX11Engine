@@ -219,6 +219,39 @@ namespace DXEngine
         return o;
     }
 
+    void ComponentDescription::Mark(const void* component, ComponentMark& mark) const
+    {
+        for (const ComponentField& f : fields)
+        {
+            if (f.writtenIf) { const bool written = f.writtenIf(component); mark.Add(written); if (!written) continue; }
+            const void* at = f.In(component);
+            switch (f.kind)
+            {
+            case FieldKind::Number: mark.Add(As<float>(at)); break;
+            case FieldKind::Whole:
+            case FieldKind::Choice: mark.Bytes(at, f.bytes); break;
+            case FieldKind::YesNo:  mark.Add(As<bool>(at)); break;
+            case FieldKind::Vector:
+            case FieldKind::Colour: mark.Bytes(at, f.count * sizeof(float)); break;
+            case FieldKind::Text:
+            case FieldKind::File:
+            case FieldKind::Layer:  mark.Add(As<std::string>(at)); break;
+            case FieldKind::Layers:
+                mark.Add(As<std::vector<std::string>>(at).size());
+                for (const std::string& id : As<std::vector<std::string>>(at)) mark.Add(id);
+                break;
+            case FieldKind::Entity: mark.Add(As<Uuid>(at)); break;
+            case FieldKind::Own:                                     // (only it knows what it writes)
+            {
+                Value own = Value::MakeObject();
+                f.save(component, own);
+                mark.Add(own.Dump(0));
+                break;
+            }
+            }
+        }
+    }
+
     void ComponentDescription::FromJson(ComponentLoadContext& ctx, const Value& from, void* component) const
     {
         const std::string what = Spoken(name);

@@ -318,6 +318,13 @@ namespace DXEngine
             o.Set("transform", std::move(tj));
         }
 
+        bool MarkTransform(ComponentSaveContext&, Entity e, ComponentMark& mark)
+        {
+            const TransformComponent& t = e.Get<TransformComponent>();
+            mark.Bytes(&t.position, sizeof t.position); mark.Bytes(&t.rotation, sizeof t.rotation); mark.Bytes(&t.scale, sizeof t.scale);
+            return true;
+        }
+
         void LoadTransform(ComponentLoadContext& ctx, Entity e, const Value& j)
         {
             if (!j.Has("transform")) return;
@@ -441,6 +448,8 @@ namespace DXEngine
             o.Set("link", e.Get<LinkComponent>().group.ToString());
         }
 
+        bool MarkLink(ComponentSaveContext&, Entity e, ComponentMark& mark) { mark.Add(e.Get<LinkComponent>().group); return true; }
+
         void LoadLink(ComponentLoadContext& ctx, Entity e, const Value& j)
         {
             if (!j.Has("link")) return;
@@ -462,6 +471,13 @@ namespace DXEngine
             if (!p.missing.empty()) marks.Set("missing", p.missing);
             if (!p.waiting.empty()) marks.Set("waiting", p.waiting);
             o.Set("instance", std::move(marks));
+        }
+
+        bool MarkPrefab(ComponentSaveContext&, Entity e, ComponentMark& mark)
+        {
+            const PrefabComponent& p = e.Get<PrefabComponent>();
+            mark.Add(p.file); mark.Add(p.part); mark.Add(p.up); mark.Add(p.missing); mark.Add(p.waiting);
+            return true;
         }
 
         void LoadPrefab(ComponentLoadContext&, Entity e, const Value& j)
@@ -493,6 +509,13 @@ namespace DXEngine
             if (flags.locked) fj.Set("locked", true);
             if (flags.hiddenInEditor) fj.Set("hidden", true);
             o.Set("editor", std::move(fj));
+        }
+
+        bool MarkEditorFlags(ComponentSaveContext&, Entity e, ComponentMark& mark)
+        {
+            const EditorFlagsComponent& flags = e.Get<EditorFlagsComponent>();
+            mark.Add(flags.locked); mark.Add(flags.hiddenInEditor);
+            return true;
         }
 
         void LoadEditorFlags(ComponentLoadContext&, Entity e, const Value& j)
@@ -1043,7 +1066,7 @@ namespace DXEngine
             const bool terrainMesh = terrain && !r.mesh;           // a terrain's renderer has no mesh: its chunks are drawn
             const bool waterMesh = e.Has<WaterComponent>();        // built from the "water"
             const bool rockMesh = e.Has<RockComponent>();          // built from the "rock"
-            const std::string meshName = r.mesh && !terrainMesh && !waterMesh && !rockMesh ? ctx.bridge.NameMesh(*r.mesh) : std::string();
+            const std::string meshName = r.mesh && !terrainMesh && !waterMesh && !rockMesh ? ctx.NameMesh(*r.mesh) : std::string();
             if (meshName.empty() && !terrainMesh && !waterMesh && !rockMesh)
             {
                 ctx.Warn(std::string(r.mesh ? "the mesh of " : "the mesh renderer of ") + ctx.who + (r.mesh ? " has no name a file can use" : " has no mesh") + ": it was not saved");
@@ -1061,6 +1084,16 @@ namespace DXEngine
             rj.Set("visible", r.visible).Set("castsShadows", r.castsShadows).Set("receivesShadows", r.receivesShadows);
             if (r.lodBias != 0) rj.Set("lodBias", r.lodBias);          // only when set: files without it read the same
             o.Set("meshRenderer", std::move(rj));
+        }
+
+        // What other components draw with it is theirs to say, and they have no mark.
+        bool MarkMeshRenderer(ComponentSaveContext& ctx, Entity e, ComponentMark& mark)
+        {
+            const MeshRendererComponent& r = e.Get<MeshRendererComponent>();
+            if (!r.mesh || e.Has<TerrainComponent>() || e.Has<WaterComponent>() || e.Has<RockComponent>()) return false;
+            mark.Add(ctx.NameMesh(*r.mesh));
+            mark.Add(r.visible); mark.Add(r.castsShadows); mark.Add(r.receivesShadows); mark.Add(r.lodBias);
+            return MarkMaterialList(ctx, r.materials, mark);
         }
 
         void LoadMeshRenderer(ComponentLoadContext& ctx, Entity e, const Value& j)
@@ -1198,26 +1231,26 @@ namespace DXEngine
 
         // ---- in file order. Where a component reads another while it loads, the one it reads is registered first.
         t = &registry.Register<TransformComponent>("Transform", "transform", Required);
-        t->save = SaveTransform; t->load = LoadTransform;
+        t->save = SaveTransform; t->mark = MarkTransform; t->load = LoadTransform; t->byItself = true;
 
         DescribeLight(registry);
 
         t = &registry.Register<ParticleEmitterComponent>("Particle emitter", "particles");
-        t->save = SaveParticles; t->load = LoadParticles; t->share = ShareParticles;
+        t->save = SaveParticles; t->load = LoadParticles; t->share = ShareParticles; t->byItself = true;
         t->entities = [](Scene& s, entt::entity e, const EntityLinkVisitor& visit) { visit({ s.Registry().get<ParticleEmitterComponent>(e).trigger, LinkTo::Trigger }); };
 
         DescribeCamera(registry);
         DescribeSpringArm(registry);
 
         t = &registry.Register<EditorFlagsComponent>("Editor flags", "editor", EditorOnly | NotDuplicated);
-        t->save = SaveEditorFlags; t->load = LoadEditorFlags;
+        t->save = SaveEditorFlags; t->mark = MarkEditorFlags; t->load = LoadEditorFlags; t->byItself = true;
 
         // which linked copies are one object (LinkedCopies). Duplicate leaves it behind: a plain copy is an object of its own.
         t = &registry.Register<PrefabComponent>("Prefab", "instance");
-        t->save = SavePrefab; t->load = LoadPrefab; t->share = nullptr;          // each linked copy is a copy of its own prefab
+        t->save = SavePrefab; t->mark = MarkPrefab; t->load = LoadPrefab; t->share = nullptr; t->byItself = true;          // each linked copy is a copy of its own prefab
 
         t = &registry.Register<LinkComponent>("Link", "link", NotDuplicated);
-        t->save = SaveLink; t->load = LoadLink; t->share = nullptr;
+        t->save = SaveLink; t->mark = MarkLink; t->load = LoadLink; t->share = nullptr; t->byItself = true;
 
         DescribeCharacter(registry);
         DescribeRotator(registry);
@@ -1231,7 +1264,7 @@ namespace DXEngine
         t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("contactEvents", ContactEventsJson::Write(e.Get<ContactEventsComponent>())); };
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["contactEvents"].IsObject()) e.Add<ContactEventsComponent>(ContactEventsJson::Read(ctx, j["contactEvents"])); };
-        t->share = ShareEvents<ContactEventsComponent>;
+        t->share = ShareEvents<ContactEventsComponent>; t->byItself = true;
         t->entities = VisitEvents<ContactEventsComponent>;
 
         DescribeSceneDoor(registry);
@@ -1262,13 +1295,13 @@ namespace DXEngine
         DescribeWaterDisturber(registry);
 
         t = &registry.Register<PathComponent>("Path", "path");
-        t->save = SavePath; t->load = LoadPath;
+        t->save = SavePath; t->load = LoadPath; t->byItself = true;
 
         t = &registry.Register<GroundShapeComponent>("Ground shape", "groundShape");
-        t->save = SaveGroundShape; t->load = LoadGroundShape; t->copy = CopyWithoutRecord<GroundShapeComponent>;
+        t->save = SaveGroundShape; t->load = LoadGroundShape; t->copy = CopyWithoutRecord<GroundShapeComponent>; t->byItself = true;
 
         t = &registry.Register<GroundPaintComponent>("Ground paint", "groundPaint");
-        t->save = SaveGroundPaint; t->load = LoadGroundPaint; t->copy = CopyWithoutRecord<GroundPaintComponent>;
+        t->save = SaveGroundPaint; t->load = LoadGroundPaint; t->copy = CopyWithoutRecord<GroundPaintComponent>; t->byItself = true;
 
         DescribeFollower(registry);
 
@@ -1279,7 +1312,7 @@ namespace DXEngine
         t->save = SaveScatter; t->load = LoadScatter; t->copy = CopyScatter; t->share = ComponentRegistry::ShareValue<ScatterComponent>;
 
         t = &registry.Register<MeshRendererComponent>("Mesh renderer", "meshRenderer");
-        t->save = SaveMeshRenderer; t->load = LoadMeshRenderer; t->copy = CopyMeshRenderer; t->share = ShareMeshRenderer;
+        t->save = SaveMeshRenderer; t->mark = MarkMeshRenderer; t->load = LoadMeshRenderer; t->copy = CopyMeshRenderer; t->share = ShareMeshRenderer;
 
         t = &registry.Register<AnimatorComponent>("Animator", "animator");
         t->save = SaveAnimator; t->load = LoadAnimator; t->share = nullptr;      // each linked copy plays on its own
@@ -1288,7 +1321,7 @@ namespace DXEngine
         t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("animationStates", AnimationStatesJson::Write(e.Get<AnimationStatesComponent>())); };
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["animationStates"].IsObject()) e.Add<AnimationStatesComponent>(AnimationStatesJson::Read(ctx, j["animationStates"])); };
-        t->share = ShareAnimationStates;
+        t->share = ShareAnimationStates; t->byItself = true;
         t->entities = [](Scene& s, entt::entity e, const EntityLinkVisitor& visit)
         { for (AnimationValue& v : s.Registry().get<AnimationStatesComponent>(e).values) visit({ v.trigger, LinkTo::Trigger, false, v.source == AnimationSource::InTrigger }); };
 
@@ -1296,19 +1329,20 @@ namespace DXEngine
         t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("animationEvents", AnimationEventsJson::Write(e.Get<AnimationEventsComponent>())); };
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["animationEvents"].IsObject()) e.Add<AnimationEventsComponent>(AnimationEventsJson::Read(ctx, j["animationEvents"])); };
-        t->share = ShareEvents<AnimationEventsComponent>;
+        t->share = ShareEvents<AnimationEventsComponent>; t->byItself = true;
         t->entities = VisitEvents<AnimationEventsComponent>;
 
         t = &registry.Register<RootMotionComponent>("Root motion", "rootMotion");
         t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("rootMotion", RootMotionJson::Write(e.Get<RootMotionComponent>())); };
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["rootMotion"].IsObject()) e.Add<RootMotionComponent>(RootMotionJson::Read(ctx, j["rootMotion"])); };
-        t->share = ComponentRegistry::ShareValue<RootMotionComponent>;
+        t->share = ComponentRegistry::ShareValue<RootMotionComponent>; t->byItself = true;
 
         t = &registry.Register<InputActionsComponent>("Input actions", "inputActions");
         t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("inputActions", InputActionsJson::Write(e.Get<InputActionsComponent>())); };
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["inputActions"].IsObject()) e.Add<InputActionsComponent>(InputActionsJson::Read(ctx, j["inputActions"])); };
+        t->byItself = true;
 
         DescribeSounds(registry);           // sound, sound space (audio/SoundDescriptions.cpp)
 
@@ -1316,7 +1350,7 @@ namespace DXEngine
 
         // the last of all: its keys are about values of the ones before
         t = &registry.Register<KeyframesComponent>("Keyframes", "keyframes");
-        t->save = SaveKeyframes; t->load = LoadKeyframes; t->copy = CopyKeyframes; t->share = ShareKeyframes;
+        t->save = SaveKeyframes; t->load = LoadKeyframes; t->copy = CopyKeyframes; t->share = ShareKeyframes; t->byItself = true;
         t->entities = [](Scene& s, entt::entity e, const EntityLinkVisitor& visit) { visit({ s.Registry().get<KeyframesComponent>(e).trigger, LinkTo::Trigger }); };
     }
 }

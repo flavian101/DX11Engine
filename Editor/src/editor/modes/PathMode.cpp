@@ -278,7 +278,7 @@ namespace DXEngine
     bool PathMode::OnViewport(EditorContext& ctx, const ViewportInput& in)
     {
         const Entity path = SelectedPath(ctx);
-        if (!path.IsValid() || !(path == m_Path)) { m_Point = -1; m_Drag = Drag::None; m_Path = path; }
+        if (!path.IsValid() || !(path == m_Path) || m_PutBack != ctx.putBack) { m_Point = -1; m_Drag = Drag::None; m_Path = path; m_PutBack = ctx.putBack; }
         if (ctx.flying || !ctx.scene || !ctx.camera) { m_Drag = Drag::None; return path.IsValid(); }
         if (!path.IsValid())
         {

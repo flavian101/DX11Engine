@@ -70,7 +70,8 @@ namespace DXEngine
         std::vector<Entity> Others(EditorContext& ctx, Entity entity) const;
 
         Uuid   m_Entity{};
-        Entity m_Handle{};                                           // (the same one, made anew by Undo, is another one)
+        Entity m_Handle{};                                           // (the same one, made anew by Undo, may be another one)
+        uint64_t m_PutBack = 0;                                      // EditorContext::putBack, when what is seen was worked out
         float  m_Time = 0.0f;
         float  m_Seconds = 0.0f;                                     // since it began to play
         bool   m_Open = false, m_Playing = false, m_Recording = false, m_Together = false;

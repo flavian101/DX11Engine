@@ -43,6 +43,7 @@ namespace DXEngine
         result.warnings = std::move(loaded.warnings);
         result.missing = std::move(loaded.missing);
         result.entities = loaded.entities;
+        result.materials = std::move(loaded.materials);
         return result;
     }
 

@@ -24,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -34,9 +35,28 @@ namespace DXEngine
     class Material;
     class MaterialGraphAsset;
     class ModelAsset;
+    class MaterialNumbers;            // scene/SceneParts.h
 
     // For these entities and everything below them, the entries to write in place of what they are now.
     struct EntriesInstead { std::unordered_map<entt::entity, std::vector<Json::Value>> of; };
+
+    // The values a component is written from, as they lie in memory: a component with the same mark is written the same way. It is made much faster
+    // than the text, so whoever has the text already sees whether it still holds (SceneParts). (ComponentType::mark)
+    class ComponentMark
+    {
+    public:
+        struct Number { uint64_t a = 0, b = 0; bool operator==(const Number&) const = default; };       // (0, 0: there is none)
+
+        void Clear() { m_Bytes.clear(); }
+        void Bytes(const void* data, size_t bytes) { m_Bytes.append(static_cast<const char*>(data), bytes); }
+        template<class T> requires (std::is_arithmetic_v<T> || std::is_enum_v<T>) void Add(T v) { Bytes(&v, sizeof v); }
+        void Add(const Uuid& id) { Add(id.value); }
+        void Add(const std::string& text) { Add(text.size()); Bytes(text.data(), text.size()); }        // (the length: "ab", "c" is not "a", "bc")
+        Number Sum() const;
+
+    private:
+        std::string m_Bytes;
+    };
 
     struct ComponentSaveContext
     {
@@ -47,6 +67,8 @@ namespace DXEngine
         // The scene's material table: materials without a name of their own are written once each, entities point at them.
         std::vector<std::shared_ptr<Material>> inlineMaterials;
         std::unordered_map<const Material*, int> inlineIndex;
+        // Null: a material's number is its place in that list. Otherwise these say it (a state of undo, in which it stays the same one).
+        MaterialNumbers* numbers = nullptr;
         // Terrain materials derived from a terrain's layers (TerrainLayers::SyncMaterial): their layer colours, tile sizes and
         // layer images are in the terrain's "layers", so they are not written a second time.
         std::unordered_set<const Material*> fromLayers;
@@ -64,19 +86,18 @@ namespace DXEngine
 
         // The name a material has for a file: its own file, or the model's it belongs to. "" = write its values.
         std::string NameMaterial(const Material& material);
+        // IAssetBridge::NameMesh. For a state of undo each is asked for once (elsewhere, what is written may be gone before the writing is done, and
+        // another lie where it did).
+        std::string NameMesh(const Mesh& mesh);
 
         void Warn(std::string text) { warnings.push_back(std::move(text)); }
 
         // The index of 'm' in the material table (a material used twice is written once).
-        int InlineMaterial(const std::shared_ptr<Material>& m)
-        {
-            const auto it = inlineIndex.find(m.get());
-            if (it != inlineIndex.end()) return it->second;
-            const int index = static_cast<int>(inlineMaterials.size());
-            inlineMaterials.push_back(m);
-            inlineIndex.emplace(m.get(), index);
-            return index;
-        }
+        int InlineMaterial(const std::shared_ptr<Material>& m);
+
+    private:
+        std::unordered_map<const Mesh*, std::string> m_MeshNames;
+        std::unordered_map<const Material*, std::string> m_MaterialNames;          // (by the bridge)
     };
 
     struct ComponentLoadContext
@@ -85,7 +106,8 @@ namespace DXEngine
         std::vector<std::string>& warnings;
         std::string who;                                              // the entity being read, for warnings
         std::vector<std::shared_ptr<Material>> materials;             // the scene's material table, in file order
-        const Json::Value* materialTable = nullptr;                   // the same as text (null: there is none), for what is kept unread
+        // The same as text, for what is kept unread: what the table says about a material (null: nothing). Empty: there is no table.
+        std::function<const Json::Value*(int index)> materialValues;
         // Asset files already read in this load (a rock file ...), by stored name: everything that names one shares what it made.
         std::unordered_map<std::string, std::shared_ptr<const void>> assets;
         // Materials written by value (a prefab's), by their text: every copy of a prefab draws with the same ones.
@@ -232,6 +254,8 @@ namespace DXEngine
         // in the file's material table ({ "material": i }, see SceneSerializer::MaterialTableToJson), or its values where there is no table
         // ({ "material": { ... } }). Shared by every component and asset file.
         Value MaterialListToJson(ComponentSaveContext& ctx, const std::vector<std::shared_ptr<Material>>& list);
+        // For ComponentType::mark. What is written there beside the list (the material table, the material files) is noted here, too.
+        bool MarkMaterialList(ComponentSaveContext& ctx, const std::vector<std::shared_ptr<Material>>& list, ComponentMark& mark);
         // The other way. A material that belongs to a model that is not there is a stand-in (Material::GetStandsFor), so that it is written
         // again as it was; any other entry that cannot be loaded is null. Both are said: 'fallback' names what is drawn instead ("the model's").
         std::vector<std::shared_ptr<Material>> MaterialListFromJson(ComponentLoadContext& ctx, const Value& materials, const char* fallback);

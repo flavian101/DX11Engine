@@ -472,6 +472,7 @@ namespace DXEngine
 
         const UndoHistory::Outcome r = undo ? m_History.Undo(m_Ctx, *MakeBridge(), keep) : m_History.Redo(m_Ctx, *MakeBridge(), keep);
         for (const std::string& w : r.warnings) LogLine(std::string(undo ? "undo: " : "redo: ") + w, true);
+        if (r.whole) Log::Trace("Editor", "the whole scene was made anew to " + std::string(undo ? "undo" : "redo") + " this: " + r.why);      // (right, but slow)
         if (!r.kept.empty())
         {
             m_StressTest = r.kept.front();

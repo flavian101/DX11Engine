@@ -110,6 +110,7 @@ namespace DXEngine
         void Links(void* component, const EntityLinkVisitor& visit) const;
 
         Json::Value ToJson(const void* component) const;
+        void Mark(const void* component, ComponentMark& mark) const;                                   // (ComponentType::mark)
         // 'component' is a new one. Nothing is refused: what is wrong is said (ctx.Warn) and stays as a new one has it, or goes to the nearest limit.
         void FromJson(ComponentLoadContext& ctx, const Json::Value& from, void* component) const;
     };
@@ -273,8 +274,10 @@ namespace DXEngine
         of->take = [](void* c, const void* from)
         { *static_cast<T*>(c) = *static_cast<const T*>(from); };
         type.description = of;
+        type.byItself = true;
 
         type.save = [of](ComponentSaveContext&, Entity e, Json::Value& out) { out.Set(of->key, of->ToJson(&e.Get<T>())); };
+        type.mark = [of](ComponentSaveContext&, Entity e, ComponentMark& mark) { of->Mark(&e.Get<T>(), mark); return true; };
         type.load = [of](ComponentLoadContext& ctx, Entity e, const Json::Value& in)
         {
             const Json::Value& from = in[of->key];

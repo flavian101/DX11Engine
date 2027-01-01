@@ -211,6 +211,7 @@ dx_add_test(editor/viewport_icons_tests EDITOR) # the icons of lights, cameras, 
 dx_add_test(editor/editor_camera_tests EDITOR)  # the editor camera (fly, orbit, pan, zoom, F, axis views), the drags, the game's fly camera
 dx_add_test(editor/hierarchy_tests EDITOR)      # scene order (roots, MoveSibling, saved), drops, duplicate, lock / hidden in editor, inspector copy / paste / reset
 dx_add_test(editor/undo_history_tests EDITOR)   # undo / redo: scene states, selection by id, limits, refusing what cannot be written back
+dx_add_test(editor/undo_pieces_tests EDITOR)    # undo puts back only what is different: whatever was done, handles and materials that stay, sharing, the whole scene as the last resort
 dx_add_test(editor/play_mode_tests EDITOR)      # play mode: scene snapshot + restore, the game runtime, PlayMode (Start / Stop, selection, camera)
 dx_add_test(editor/play_backup_tests EDITOR)    # what is not saved survives a game that crashes: the copy of a scene, opening it, when it is made, offered and removed
 dx_add_test(editor/console_tests EDITOR)        # the engine Log (levels, categories, the file) and the Console's filters, counts and collapsing

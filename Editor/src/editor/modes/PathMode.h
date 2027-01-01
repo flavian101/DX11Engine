@@ -44,7 +44,8 @@ namespace DXEngine
         void Shape(EditorContext& ctx, Entity path, const ViewportInput& in, ImDrawList* dl);
 
         int m_Point = -1;
-        Entity m_Path;                                  // the one m_Point is of
+        Entity m_Path;                                  // the one m_Point is of ...
+        uint64_t m_PutBack = 0;                         // ... as it was after this undo (EditorContext::putBack)
         enum class Drag : uint8_t { None, Along, Level, Up } m_Drag = Drag::None;
     };
 }

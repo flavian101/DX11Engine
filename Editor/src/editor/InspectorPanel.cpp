@@ -87,10 +87,11 @@ namespace DXEngine
             return;
         }
 
-        // a new selection: every editor forgets what belonged to the last one, the name field starts from the new name
-        if (e != m_LastEntity)
+        // a new selection, or the same one with other values (undo): every editor forgets what belonged to the last one, the name field starts from the new name
+        if (e != m_LastEntity || m_PutBack != ctx.putBack)
         {
             m_LastEntity = e;
+            m_PutBack = ctx.putBack;
             m_EditingName = false;
             for (const auto& editor : m_Editors.All()) editor->OnSelect(e);
         }
