@@ -1,8 +1,8 @@
 #include "dxpch.h"
-#include "core/Log.h"
 #include "AmbientOcclusionPass.h"
 #include "../Cache/ResourceCache.h"
 #include "../Core/TemporalState.h"
+#include "../Core/TexturePool.h"
 #include "../ShaderCache.h"
 #include "camera/Camera.h"
 #include "RHI/GraphicsDevice.h"
@@ -46,55 +46,25 @@ namespace DXEngine
         return m_Constants != nullptr;
     }
 
-    AmbientOcclusionPass::Targets* AmbientOcclusionPass::TargetsFor(FrameContext& ctx, uint32_t width, uint32_t height)
+    void AmbientOcclusionPass::Declare(const FrameContext&, PassUse& use) const
     {
-        ++m_Uses;
-        for (Targets& t : m_Targets)
-            if (t.width == width && t.height == height) { t.lastUsed = m_Uses; return &t; }
-
-        Targets made;
-        made.width = width;
-        made.height = height;
-        made.lastUsed = m_Uses;
-        try
-        {
-            const auto make = [&](RHI::TextureFormat format, const char* name)
-            {
-                RHI::TextureDesc desc;
-                desc.width = (width + 1) / 2;
-                desc.height = (height + 1) / 2;
-                desc.format = format;
-                desc.isRenderTarget = true;
-                desc.debugName = name;
-                return ctx.services->device->CreateTexture(desc);
-            };
-            made.depth     = make(RHI::TextureFormat::R32_FLOAT, "AmbientOcclusion.Depth");
-            made.occlusion = make(RHI::TextureFormat::RG16_FLOAT, "AmbientOcclusion.Raw");
-            made.smooth    = make(RHI::TextureFormat::RG16_FLOAT, "AmbientOcclusion.Smooth");
-        }
-        catch (const std::exception& e)
-        {
-            static bool reported = false;
-            if (!reported) { reported = true; Log::Warning("Renderer", std::string("AmbientOcclusionPass: its textures could not be created: ") + e.what()); }
-            return nullptr;
-        }
-        if (!made.depth || !made.occlusion || !made.smooth) return nullptr;
-
-        if (m_Targets.size() < kMaxTargets) { m_Targets.push_back(std::move(made)); return &m_Targets.back(); }
-        Targets& oldest = *std::min_element(m_Targets.begin(), m_Targets.end(), [](const Targets& a, const Targets& b) { return a.lastUsed < b.lastUsed; });
-        oldest = std::move(made);
-        return &oldest;
+        if (!use.MayRead(FramePicture::AmbientLight)) return;          // off, or nothing opaque in view
+        use.Reads(FramePicture::SceneDepth);
+        use.Changes(FramePicture::SceneColor);
     }
 
     void AmbientOcclusionPass::Programs(const FrameContext& ctx, std::vector<const char*>& programs) const
     {
-        if (ctx.targets.ambient) programs.insert(programs.end(), { "AmbientOcclusionDepth.ps.hlsl", "AmbientOcclusion.ps.hlsl", "AmbientOcclusionBlur.ps.hlsl", "AmbientOcclusionApply.ps.hlsl" });
+        if (ctx.environment.ambientOcclusion.enabled) programs.insert(programs.end(), { "AmbientOcclusionDepth.ps.hlsl", "AmbientOcclusion.ps.hlsl", "AmbientOcclusionBlur.ps.hlsl", "AmbientOcclusionApply.ps.hlsl" });
     }
 
     void AmbientOcclusionPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;
-        if (!ctx.ambient || !cmd || !m_Constants || !ctx.camera || !ctx.targets.color || !ctx.targets.depth) return;
+        RHI::ITexture* ambient = ctx.pictures[FramePicture::AmbientLight];
+        RHI::ITexture* color = ctx.pictures[FramePicture::SceneColor];
+        RHI::ITexture* sceneDepth = ctx.pictures[FramePicture::SceneDepth];
+        if (!ambient || !cmd || !m_Constants || !ctx.camera || !color || !sceneDepth) return;
 
         const auto pipeline = [&](const char* file, RHI::BlendMode blend = RHI::BlendMode::Opaque)
         { return ctx.services->resources->GetFullscreenPipeline(ctx.services->shaders->GetPostProcessShader(file), blend); };
@@ -103,9 +73,21 @@ namespace DXEngine
                                               apply = pipeline("AmbientOcclusionApply.ps.hlsl", RHI::BlendMode::Additive);
         if (!depth || !find || !blur || !apply) return;             // a shader that does not compile: the picture without it
 
-        const uint32_t width = ctx.targets.color->GetWidth(), height = ctx.targets.color->GetHeight();
-        Targets* t = TargetsFor(ctx, width, height);
-        if (!t) return;
+        const uint32_t width = color->GetWidth(), height = color->GetHeight();
+        const auto take = [&](RHI::TextureFormat format, const char* name)
+        {
+            RHI::TextureDesc desc;
+            desc.width = (width + 1) / 2;
+            desc.height = (height + 1) / 2;
+            desc.format = format;
+            desc.isRenderTarget = true;
+            desc.debugName = name;
+            return ctx.services->textures->Take(desc);
+        };
+        const std::shared_ptr<RHI::ITexture> halfDepth = take(RHI::TextureFormat::R32_FLOAT, "AmbientOcclusion.Depth"),
+                                             occlusion = take(RHI::TextureFormat::RG16_FLOAT, "AmbientOcclusion.Raw"),
+                                             smooth    = take(RHI::TextureFormat::RG16_FLOAT, "AmbientOcclusion.Smooth");
+        if (!halfDepth || !occlusion || !smooth) return;
 
         XMFLOAT4X4 projection;
         XMStoreFloat4x4(&projection, ctx.camera->GetProjectionMatrix());
@@ -125,15 +107,15 @@ namespace DXEngine
             cmd->SetViewport(vp);
             cmd->SetPipeline(how);
             cmd->SetConstantBuffer(m_Constants.get(), CB_Post_Process, RHI::ShaderStage::Pixel);
-            cmd->SetTexture(ctx.targets.depth, SRV_SceneDepth, RHI::ShaderStage::Pixel);
+            cmd->SetTexture(sceneDepth, SRV_SceneDepth, RHI::ShaderStage::Pixel);
             cmd->SetTexture(from, SRV_AmbientOcclusion, RHI::ShaderStage::Pixel);
             cmd->SetTexture(light, SRV_AmbientLight, RHI::ShaderStage::Pixel);
             cmd->Draw(3);
         };
-        draw(t->depth.get(), depth.get(), nullptr);
-        draw(t->occlusion.get(), find.get(), t->depth.get());
-        draw(t->smooth.get(), blur.get(), t->occlusion.get());
-        draw(ctx.targets.color, apply.get(), t->smooth.get(), ctx.ambient);
+        draw(halfDepth.get(), depth.get(), nullptr);
+        draw(occlusion.get(), find.get(), halfDepth.get());
+        draw(smooth.get(), blur.get(), occlusion.get());
+        draw(color, apply.get(), smooth.get(), ambient);
         for (const uint32_t slot : { SRV_SceneDepth, SRV_AmbientOcclusion, SRV_AmbientLight })
             cmd->SetTexture(nullptr, slot, RHI::ShaderStage::Pixel);
     }

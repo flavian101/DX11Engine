@@ -12,16 +12,16 @@ namespace DXEngine
     // Before the temporal anti-aliasing: that one, the bloom's threshold and the tone mapping all need the exposure (exposure.hlsli).
     // Does nothing, and costs nothing, unless SceneAutoExposure::enabled.
     //
-    // Reads:  ctx.exposureState, ctx.targets.color, ctx.environment.autoExposure, ctx.totalTime
-    // Writes: ctx.exposure (one texel, or null), ctx.exposureState
+    // Reads:  ctx.exposureState, ctx.environment.autoExposure, ctx.totalTime
+    // Writes: ctx.exposureState
     // ==================================================================
     class ExposurePass final : public RenderPass
     {
     public:
         bool Initialize(FrameContext& ctx) override;
+        void Declare(const FrameContext& ctx, PassUse& use) const override;
         void Execute(FrameContext& ctx) override;
         void Shutdown() override { m_Constants.reset(); }
-        std::string GetName() const override { return "ExposurePass"; }
         void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
 
     private:

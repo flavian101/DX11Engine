@@ -2,6 +2,7 @@
 #include "core/Log.h"
 #include "TonemapPass.h"
 #include "../Cache/ResourceCache.h"
+#include "../Core/TexturePool.h"
 #include "../ShaderCache.h"
 #include "RHI/GraphicsDevice.h"
 #include "renderer/ConstantBufferTypes.h"
@@ -53,12 +54,34 @@ namespace DXEngine
         programs.push_back("Tonemap.ps.hlsl");
     }
 
+    void TonemapPass::Declare(const FrameContext& ctx, PassUse& use) const
+    {
+        use.Reads(FramePicture::SceneColor);
+        use.MayRead(FramePicture::Bloom);
+        use.MayRead(FramePicture::Exposure);
+        if (ctx.environment.antiAliasing.method == AntiAliasing::Fxaa) use.Makes(FramePicture::ToneMapped);
+        use.Makes(FramePicture::Output);                          // (with FXAA only when there is no memory for the picture between)
+    }
+
     void TonemapPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;
-        if (!cmd || !m_Constants || !ctx.targets.color || !ctx.targets.output)
-            return;
-        RHI::ITexture* output = ctx.targets.toneMapped ? ctx.targets.toneMapped : ctx.targets.output;    // (FxaaPass takes it from there)
+        RHI::ITexture* scene = ctx.pictures[FramePicture::SceneColor];
+        RHI::ITexture* output = ctx.pictures[FramePicture::Output];
+        if (!cmd || !m_Constants || !scene || !output) return;
+        std::shared_ptr<RHI::ITexture> between;
+        if (ctx.environment.antiAliasing.method == AntiAliasing::Fxaa)
+        {
+            RHI::TextureDesc desc;
+            desc.width = output->GetWidth();
+            desc.height = output->GetHeight();
+            desc.format = RHI::TextureFormat::RGBA8_UNORM;
+            desc.isRenderTarget = true;
+            desc.debugName = "Post.ToneMapped";
+            between = ctx.services->textures->Take(desc);
+            if (between) output = between.get();
+            ctx.pictures.Put(FramePicture::ToneMapped, between);
+        }
 
         // Both come from caches that survive hot reload: a shader that stops compiling keeps the old program, and the
         // pipeline is looked up by the program's identity, so an edit of Tonemap.ps.hlsl shows without a restart.
@@ -85,7 +108,8 @@ namespace DXEngine
         }
 
         const RenderEnvironment& env = ctx.environment;
-        ToneMapConstants constants = MakeToneMapConstants(env, ctx.bloom != nullptr, output->GetWidth(), output->GetHeight(), static_cast<float>(ctx.totalTime));
+        RHI::ITexture* bloom = ctx.pictures[FramePicture::Bloom];
+        ToneMapConstants constants = MakeToneMapConstants(env, bloom != nullptr, output->GetWidth(), output->GetHeight(), static_cast<float>(ctx.totalTime));
         if (ctx.smoothed) constants.sharpness = std::clamp(env.antiAliasing.sharpness, 0.0f, 1.0f);
         m_Constants->Update(&constants, sizeof(constants), 0);
 
@@ -101,9 +125,9 @@ namespace DXEngine
 
         cmd->SetPipeline(pipeline.get());
         cmd->SetConstantBuffer(m_Constants.get(), CB_Post_Process, RHI::ShaderStage::Pixel);
-        cmd->SetTexture(ctx.targets.color, SRV_PostSource, RHI::ShaderStage::Pixel);
-        cmd->SetTexture(ctx.bloom, SRV_Bloom, RHI::ShaderStage::Pixel);      // null unbinds: the constants then say "no bloom"
-        cmd->SetTexture(ctx.exposure, SRV_Exposure, RHI::ShaderStage::Pixel);   // null unbinds: that reads as "no change"
+        cmd->SetTexture(scene, SRV_PostSource, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(bloom, SRV_Bloom, RHI::ShaderStage::Pixel);      // null unbinds: the constants then say "no bloom"
+        cmd->SetTexture(ctx.pictures[FramePicture::Exposure], SRV_Exposure, RHI::ShaderStage::Pixel);   // null unbinds: that reads as "no change"
         if (RHI::ISampler* clamp = ctx.services->resources->GetLinearClampSampler())
             cmd->SetSampler(clamp, 2, RHI::ShaderStage::Pixel);
         cmd->Draw(3);

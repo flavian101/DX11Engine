@@ -22,22 +22,18 @@ namespace DXEngine
     // It runs after the tone mapping, so the outline is a display colour that exposure never changes. A view without highlights costs
     // nothing (no mask is drawn or even made).
     //
-    // Reads:  ctx.batches.highlighted, ctx.outline, ctx.targets.depth, ctx.instanceBuffer
-    // Writes: ctx.targets.output (blended over it)
+    // Reads:  ctx.batches.highlighted, ctx.outline, ctx.camera, ctx.instanceBuffer
     // ==================================================================
     class SelectionOutlinePass final : public RenderPass
     {
     public:
         bool Initialize(FrameContext& ctx) override;
+        void Declare(const FrameContext& ctx, PassUse& use) const override;
         void Execute(FrameContext& ctx) override;
-        void Shutdown() override { m_Mask.reset(); m_Constants.reset(); }
-        std::string GetName() const override { return "SelectionOutlinePass"; }
+        void Shutdown() override { m_Constants.reset(); }
 
     private:
-        bool EnsureMask(FrameContext& ctx, uint32_t width, uint32_t height);
-
         MeshDrawer m_Drawer;
-        std::shared_ptr<RHI::ITexture> m_Mask;
         std::shared_ptr<RHI::IBuffer>  m_Constants;     // b6: HighlightMaskConstants, then OutlineConstants
     };
 }

@@ -242,7 +242,7 @@ would really be), *Reach* 1 m. Only the light from all around is dimmed; the sun
   on the surface averages them, and with Temporal anti-aliasing the directions also turn from picture to picture.
 * **After shading, not before.** Occlusion usually is a factor inside shading, which needs EVERYTHING in the depth pre-pass. Drawing a landscape's
   plants twice costs 4.5 ms. So the opaque shaders write their light from all around once more into a second target (`SceneOutput`,
-  `FrameContext::ambient`), and the pass takes the hidden part of it out of the scene. A new opaque shader must return a `SceneOutput`
+  `FramePicture::AmbientLight`), and the pass takes the hidden part of it out of the scene. A new opaque shader must return a `SceneOutput`
   (`Unshaded(color)` where nothing is lit from all around). Reflections of the sky lose what `SpecularOcclusion` says; fog in front is not dimmed.
 * What it cannot do: it only knows what is in the picture (what is behind the camera, or hidden by something nearer, darkens nothing). Glass, water and
   particles neither darken nor are darkened. Wireframe is drawn without.

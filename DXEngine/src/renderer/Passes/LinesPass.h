@@ -14,16 +14,16 @@ namespace DXEngine
     // A set of lines is uploaded once and kept for as long as somebody holds it; all the places it is drawn in are one instanced draw. It
     // runs after the tone mapping, so exposure never changes the colours. A view without lines costs nothing.
     //
-    // Reads:  ctx.lines, ctx.targets.depth
-    // Writes: ctx.targets.output (blended over it)
+    // Reads:  ctx.lines
     // ==================================================================
     class LinesPass final : public RenderPass
     {
     public:
         bool Initialize(FrameContext& ctx) override;
+        void Declare(const FrameContext& ctx, PassUse& use) const override;
         void Execute(FrameContext& ctx) override;
+        void EndFrame() override;
         void Shutdown() override;
-        std::string GetName() const override { return "LinesPass"; }
 
     private:
         using Points = std::vector<DirectX::XMFLOAT3>;

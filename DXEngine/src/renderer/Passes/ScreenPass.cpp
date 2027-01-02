@@ -64,11 +64,21 @@ namespace DXEngine
         if (ctx.screen) programs.push_back(ShaderCache::kScreenPixelShader);
     }
 
+    void ScreenPass::EndFrame()
+    {
+        std::erase_if(m_Letters, [](const auto& kept) { return kept.second.font.expired(); });
+    }
+
+    void ScreenPass::Declare(const FrameContext& ctx, PassUse& use) const
+    {
+        if (ctx.screen && !ctx.screen->Empty()) use.Changes(FramePicture::Output);
+    }
+
     void ScreenPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;
-        if (!ctx.screen || ctx.screen->Empty() || !cmd || !m_Constants || !ctx.targets.output) return;
-        std::erase_if(m_Letters, [](const auto& kept) { return kept.second.font.expired(); });
+        RHI::ITexture* output = ctx.pictures[FramePicture::Output];
+        if (!cmd || !m_Constants || !output) return;
         for (const std::string& name : ctx.screen->pictures) PictureOf(ctx, name);
         if (ctx.screen->draws.empty()) return;
 
@@ -110,10 +120,10 @@ namespace DXEngine
         }
         if (!m_Quads->Update(quads.data(), static_cast<uint32_t>(quads.size() * sizeof(ScreenQuad)), 0)) return;
 
-        cmd->SetRenderTarget(ctx.targets.output, nullptr);
+        cmd->SetRenderTarget(output, nullptr);
         RHI::ViewportDesc vp;
-        vp.width = static_cast<float>(ctx.targets.output->GetWidth());
-        vp.height = static_cast<float>(ctx.targets.output->GetHeight());
+        vp.width = static_cast<float>(output->GetWidth());
+        vp.height = static_cast<float>(output->GetHeight());
         vp.minDepth = 0.0f;
         vp.maxDepth = 1.0f;
         cmd->SetViewport(vp);

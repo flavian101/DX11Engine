@@ -50,13 +50,25 @@ namespace DXEngine
         if (ctx.temporal) programs.insert(programs.end(), { "Temporal.ps.hlsl", "TemporalUpscale.ps.hlsl" });
     }
 
+    void TemporalPass::Declare(const FrameContext& ctx, PassUse& use) const
+    {
+        if (!ctx.temporal) return;
+        use.Changes(FramePicture::SceneColor);
+        use.Reads(FramePicture::SceneDepth);
+        use.MayRead(FramePicture::Motion);
+        use.MayRead(FramePicture::Exposure);
+    }
+
     void TemporalPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;
-        if (!ctx.temporal || !cmd || !m_Constants || !ctx.camera || !ctx.targets.color || !ctx.targets.depth || !ctx.targets.output) return;
+        RHI::ITexture* scene = ctx.pictures[FramePicture::SceneColor];
+        RHI::ITexture* depth = ctx.pictures[FramePicture::SceneDepth];
+        RHI::ITexture* motion = ctx.pictures[FramePicture::Motion];
+        if (!cmd || !m_Constants || !ctx.camera || !scene || !depth) return;
         TemporalState& state = *ctx.temporal;
-        const uint32_t width = ctx.targets.output->GetWidth(), height = ctx.targets.output->GetHeight();
-        const uint32_t sceneWidth = ctx.targets.color->GetWidth(), sceneHeight = ctx.targets.color->GetHeight();
+        const uint32_t width = ctx.outputSize.width, height = ctx.outputSize.height;
+        const uint32_t sceneWidth = scene->GetWidth(), sceneHeight = scene->GetHeight();
         const bool upscale = sceneWidth != width || sceneHeight != height;
 
         const std::shared_ptr<ShaderProgram> program = ctx.services->shaders->GetPostProcessShader(upscale ? "TemporalUpscale.ps.hlsl" : "Temporal.ps.hlsl");
@@ -94,14 +106,14 @@ namespace DXEngine
         constants.enough = Enough(constants.sceneSize.x / constants.pictureSize.x);
         constants.newWeight = WeightOfNew(state.count);
         constants.exposureScale = std::clamp(ExposureScale(ctx.environment.exposureEV), 1e-4f, 1e4f);
-        constants.objectsMoved = ctx.motion ? 1.0f : 0.0f;
+        constants.objectsMoved = motion ? 1.0f : 0.0f;
         const std::array<float, 9> middle = MiddleWeights(ctx.jitter.x * 0.5f * constants.pictureSize.x, ctx.jitter.y * -0.5f * constants.pictureSize.y);
         std::copy(middle.begin(), middle.end(), constants.middleWeights);
         m_Constants->Update(&constants, sizeof(constants), 0);
 
         RHI::ITexture* before = state.pictures[state.newest].get();
-        RHI::ITexture* smoothed = state.pictures[1 - state.newest].get();
-        cmd->SetRenderTarget(smoothed, nullptr);             // first: that unbinds the scene and its depth, to be read
+        const std::shared_ptr<RHI::ITexture> smoothed = state.pictures[1 - state.newest];
+        cmd->SetRenderTarget(smoothed.get(), nullptr);             // first: that unbinds the scene and its depth, to be read
         RHI::ViewportDesc vp;
         vp.width = static_cast<float>(width);
         vp.height = static_cast<float>(height);
@@ -110,16 +122,16 @@ namespace DXEngine
         cmd->SetViewport(vp);
         cmd->SetPipeline(pipeline.get());
         cmd->SetConstantBuffer(m_Constants.get(), CB_Post_Process, RHI::ShaderStage::Pixel);
-        cmd->SetTexture(ctx.targets.color, SRV_PostSource, RHI::ShaderStage::Pixel);
-        cmd->SetTexture(ctx.targets.depth, SRV_SceneDepth, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(scene, SRV_PostSource, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(depth, SRV_SceneDepth, RHI::ShaderStage::Pixel);
         cmd->SetTexture(state.count ? before : nullptr, SRV_TemporalHistory, RHI::ShaderStage::Pixel);
-        cmd->SetTexture(ctx.motion, SRV_Motion, RHI::ShaderStage::Pixel);
-        cmd->SetTexture(ctx.exposure, SRV_Exposure, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(motion, SRV_Motion, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(ctx.pictures[FramePicture::Exposure], SRV_Exposure, RHI::ShaderStage::Pixel);
         cmd->Draw(3);
         for (const uint32_t slot : { SRV_PostSource, SRV_SceneDepth, SRV_TemporalHistory, SRV_Motion, SRV_Exposure })
             cmd->SetTexture(nullptr, slot, RHI::ShaderStage::Pixel);
 
-        ctx.targets.color = smoothed;
+        ctx.pictures.Put(FramePicture::SceneColor, smoothed);
         ctx.smoothed = state.count > 0;
         state.newest = 1 - state.newest;
         state.count = std::min(state.count + 1, 1000u);

@@ -21,10 +21,18 @@ namespace DXEngine
         if (ctx.exposureState) programs.insert(programs.end(), { "ExposureMeter.ps.hlsl", "ExposureAdapt.ps.hlsl" });
     }
 
+    void ExposurePass::Declare(const FrameContext& ctx, PassUse& use) const
+    {
+        if (!ctx.exposureState) return;
+        use.Reads(FramePicture::SceneColor);
+        use.Makes(FramePicture::Exposure);
+    }
+
     void ExposurePass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;
-        if (!ctx.exposureState || !cmd || !m_Constants || !ctx.targets.color) return;
+        RHI::ITexture* scene = ctx.pictures[FramePicture::SceneColor];
+        if (!cmd || !m_Constants || !scene) return;
         ExposureState& state = *ctx.exposureState;
 
         if (!state.cells || !state.adapted[0] || !state.adapted[1])
@@ -82,11 +90,11 @@ namespace DXEngine
             cmd->SetTexture(nullptr, SRV_Exposure, RHI::ShaderStage::Pixel);
         };
         const int next = 1 - state.newest;
-        draw(meter.get(), ctx.targets.color, nullptr, state.cells.get());
+        draw(meter.get(), scene, nullptr, state.cells.get());
         draw(adapt.get(), state.cells.get(), state.started ? state.adapted[state.newest].get() : nullptr, state.adapted[next].get());
         state.newest = next;
         state.started = true;
-        ctx.exposure = state.adapted[next].get();
+        ctx.pictures.Put(FramePicture::Exposure, state.adapted[next]);
 
         if (state.readback)
         {
@@ -98,8 +106,8 @@ namespace DXEngine
                 state.reading = { values[0], values[1] };
                 state.hasReading = true;
             }
-            state.readback->Request(ctx.exposure);
+            state.readback->Request(state.adapted[next].get());
         }
-        cmd->SetRenderTarget(ctx.targets.color, nullptr);        // (the texel is read from here on: it is nobody's target any more)
+        cmd->SetRenderTargets(nullptr, 0, nullptr);              // (the texel is read from here on: it is nobody's target any more)
     }
 }

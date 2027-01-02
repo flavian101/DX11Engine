@@ -434,7 +434,7 @@ namespace DXEngine
             if (!t.draw.colour && kept >= kMostThings) continue;
             any = true;
             if (m_Frame - t.changedAt < kSettleFrames) continue;
-            if (!ShadersReady(t, ctx.targets.ambient != nullptr)) continue;      // (taken once: not without one of its parts. It is a mesh until then)
+            if (!ShadersReady(t, ctx.environment.ambientOcclusion.enabled)) continue;      // (taken once: not without one of its parts. It is a mesh until then)
             const uint64_t each = std::max<uint64_t>(TrianglesOf(t), 1);
             while (views < kViewsPerFrame && t.views < kViews && (views == 0 || triangles + each <= kTrianglesPerFrame))
             {

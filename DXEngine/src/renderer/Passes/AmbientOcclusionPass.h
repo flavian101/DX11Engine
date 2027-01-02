@@ -15,14 +15,13 @@ namespace DXEngine
     // (AmbientOcclusion.ps.hlsl, half size), and takes that part of the light from all around out of the scene. The sun and the lamps are not
     // touched: they have shadows.
     //
-    // For that the opaque things write the light from all around a second time, into ctx.ambient (ForwardPass). The usual way is to have the
+    // For that the opaque things write the light from all around a second time, into a picture of its own (FramePicture::AmbientLight, ForwardPass). The usual way is to have the
     // occlusion BEFORE shading, which needs everything in the depth pre-pass; a landscape's plants would be drawn twice for it, which costs
     // several times as much as this pass.
     //
-    // Runs AFTER the opaque things and BEFORE the transparent ones, which are not darkened (nor do they darken).
+    // It comes before the transparent things, which are not darkened (nor do they darken).
     //
-    // Reads:  ctx.ambient (null = nothing to do), ctx.targets.depth, ctx.environment.ambientOcclusion, ctx.camera, ctx.jitter
-    // Writes: ctx.targets.color
+    // Reads:  ctx.environment.ambientOcclusion, ctx.camera, ctx.jitter, ctx.temporal
     // ==================================================================
     class AmbientOcclusionPass final : public RenderPass
     {
@@ -33,23 +32,12 @@ namespace DXEngine
                                                        const DirectX::XMFLOAT2& jitter, uint32_t width, uint32_t height, int picture);
 
         bool Initialize(FrameContext& ctx) override;
+        void Declare(const FrameContext& ctx, PassUse& use) const override;
         void Execute(FrameContext& ctx) override;
-        void Shutdown() override { m_Targets.clear(); m_Constants.reset(); }
-        std::string GetName() const override { return "AmbientOcclusionPass"; }
+        void Shutdown() override { m_Constants.reset(); }
         void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
 
     private:
-        struct Targets                                        // for one picture size (a few are kept: every view may have its own)
-        {
-            uint32_t width = 0, height = 0;
-            uint64_t lastUsed = 0;
-            std::shared_ptr<RHI::ITexture> depth, occlusion, smooth;
-        };
-        static constexpr size_t kMaxTargets = 4;
-        Targets* TargetsFor(FrameContext& ctx, uint32_t width, uint32_t height);
-
         std::shared_ptr<RHI::IBuffer> m_Constants;
-        std::vector<Targets> m_Targets;
-        uint64_t m_Uses = 0;
     };
 }

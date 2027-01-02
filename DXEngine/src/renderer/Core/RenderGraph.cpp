@@ -5,179 +5,156 @@
 #include "GpuProfiler.h"
 #include "RenderPass.h"
 #include "FrameContext.h"
-#include <sstream>
+#include <algorithm>
+#include <set>
 
 namespace DXEngine
 {
-    // "ERROR: ..." / "WARNING: ..." / anything else is detail
-    static void Say(const std::string& msg)
+    namespace
     {
-        if (msg.rfind("ERROR: ", 0) == 0)        Log::Error("Renderer", msg.substr(7));
-        else if (msg.rfind("WARNING: ", 0) == 0) Log::Warning("Renderer", msg.substr(9));
-        else                                     Log::Trace("Renderer", msg);
-    }
-
-    int RenderGraph::FindIndex(const std::string& name) const
-    {
-        for (size_t i = 0; i < m_Nodes.size(); ++i)
-            if (m_Nodes[i].name == name) return static_cast<int>(i);
-        return -1;
-    }
-
-    bool RenderGraph::AddNode(const std::string& name, std::shared_ptr<RenderPass> pass)
-    {
-        if (!pass || FindIndex(name) >= 0)
+        std::string NamesOf(PictureMask pictures)
         {
-            Say("WARNING: RenderGraph::AddPass - null pass or duplicate name: " + name);
+            std::string names;
+            for (uint32_t i = 0; i < static_cast<uint32_t>(FramePicture::Count); ++i)
+                if (pictures & (1u << i)) names += (names.empty() ? "" : ", ") + std::string(NameOf(static_cast<FramePicture>(i)));
+            return names;
+        }
+
+        void SayOnce(const std::string& message)                 // (a wrong order is wrong in every picture)
+        {
+            static std::set<std::string> said;
+            if (said.insert(message).second) Log::Error("Renderer", message);
+        }
+    }
+
+    bool RenderGraph::Add(const std::string& name, std::shared_ptr<RenderPass> pass)
+    {
+        if (!pass || std::any_of(m_Plan.begin(), m_Plan.end(), [&](const Step& s) { return s.name == name; }))
+        {
+            Log::Warning("Renderer", "RenderGraph::AddPass - null pass or duplicate name: " + name);
             return false;
         }
-        m_Nodes.push_back({ name, std::move(pass), {} });
-        m_Compiled = m_Initialized = false;
-        return true;
-    }
-
-    RenderGraph& RenderGraph::DependsOn(const std::string& passName, const std::string& mustRunBefore)
-    {
-        const int i = FindIndex(passName);
-        if (i < 0) { Say("WARNING: RenderGraph::DependsOn - unknown pass: " + passName); return *this; }
-        m_Nodes[i].runAfter.push_back(mustRunBefore);
-        m_Compiled = false;
-        return *this;
-    }
-
-    void RenderGraph::RemovePass(const std::string& name)
-    {
-        const int i = FindIndex(name);
-        if (i < 0) return;
-        m_Nodes[i].pass->Shutdown();
-        m_Nodes.erase(m_Nodes.begin() + i);
-        m_Compiled = false;
-    }
-
-    void RenderGraph::EnablePass(const std::string& name, bool enable)
-    {
-        const int i = FindIndex(name);
-        if (i >= 0) m_Nodes[i].pass->SetEnabled(enable);   // the single source of truth
-    }
-
-    bool RenderGraph::Compile()
-    {
-        // 1) every dependency must exist
-        for (const auto& n : m_Nodes)
-            for (const auto& dep : n.runAfter)
-                if (FindIndex(dep) < 0)
-                {
-                    Say("ERROR: RenderGraph::Compile - '" + n.name + "' depends on unknown pass '" + dep + "'");
-                    return false;
-                }
-
-        // 2) stable topological sort.
-        //    Repeatedly take the LOWEST-INDEX pass whose dependencies are all placed.
-        //    Lowest-index-first means: with no DependsOn calls, order == insertion order.
-        const size_t count = m_Nodes.size();
-        std::vector<bool> placed(count, false);
-        m_Order.clear();
-
-        while (m_Order.size() < count)
-        {
-            bool progressed = false;
-            for (size_t i = 0; i < count && !progressed; ++i)
-            {
-                if (placed[i]) continue;
-
-                bool ready = true;
-                for (const auto& dep : m_Nodes[i].runAfter)
-                    if (!placed[FindIndex(dep)]) { ready = false; break; }
-
-                if (ready)
-                {
-                    placed[i] = true;
-                    m_Order.push_back(i);
-                    progressed = true;
-                }
-            }
-            if (!progressed)
-            {
-                Say("ERROR: RenderGraph::Compile - cycle in pass dependencies");
-                m_Order.clear();
-                return false;
-            }
-        }
-
-        m_Compiled = true;
-        Say("RenderGraph compiled:\n" + GetDebugInfo());
+        m_Passes.push_back(std::move(pass));
+        m_Plan.push_back({ name });
+        m_Initialized = false;
         return true;
     }
 
     bool RenderGraph::Initialize(FrameContext& ctx)
     {
-        if (!m_Compiled) { Say("ERROR: RenderGraph::Initialize - call Compile() first"); return false; }
-
-        for (size_t idx : m_Order)
-        {
-            auto& n = m_Nodes[idx];
-            if (!n.pass->Initialize(ctx))
+        for (size_t i = 0; i < m_Passes.size(); ++i)
+            if (!m_Passes[i]->Initialize(ctx))
             {
-                Say("ERROR: pass failed to initialize: " + n.name);
+                Log::Error("Renderer", "pass failed to initialize: " + m_Plan[i].name);
                 return false;
             }
-        }
         m_Initialized = true;
         return true;
     }
 
-    void RenderGraph::Execute(FrameContext& ctx)
+    const std::vector<RenderGraph::Step>& RenderGraph::Plan(const FrameContext& ctx, FramePicture wanted)
     {
-        if (!m_Compiled || !m_Initialized) return;
+        // ---- from the first to the last: what each does, and whether what it needs is there
+        PictureMask made = 0;
+        m_Absent.assign(m_Passes.size(), 0);
+        for (size_t i = 0; i < m_Passes.size(); ++i)
+        {
+            Step& step = m_Plan[i];
+            PassUse use(made);
+            m_Passes[i]->Declare(ctx, use);
+            step.reads = use.Read();
+            step.makes = use.Made();
+            step.decision = step.makes ? Decision::NobodyLooks : Decision::NothingToDo;
+            m_Absent[i] = use.Asked() & ~made;
+            if (step.makes && (step.reads & ~made))
+            {
+                step.decision = Decision::Missing;
+                SayOnce("the pass '" + step.name + "' needs what no pass before it makes: " + NamesOf(step.reads & ~made));
+                continue;                                        // (and so it makes nothing)
+            }
+            made |= step.makes;
+            // one of them asked for this before it was there: it did without what it could have had
+            for (size_t before = 0; step.makes && before < i; ++before)
+                if (const PictureMask late = m_Absent[before] & step.makes)
+                    SayOnce("the pass '" + m_Plan[before].name + "' asks for what '" + step.name + "' makes only after it: " + NamesOf(late));
+        }
+
+        // ---- from the last to the first: who makes something that is looked at
+        PictureMask needed = MaskOf(wanted);
+        for (size_t i = m_Plan.size(); i-- > 0;)
+        {
+            Step& step = m_Plan[i];
+            if (step.decision != Decision::NobodyLooks || !(step.makes & needed)) continue;
+            step.decision = Decision::Runs;
+            needed = (needed & ~step.makes) | step.reads;
+        }
+        return m_Plan;
+    }
+
+    void RenderGraph::Execute(FrameContext& ctx, FramePicture wanted)
+    {
+        if (!m_Initialized) return;
+        Plan(ctx, wanted);
+
+        // ---- which pictures somebody uses after each
+        PictureMask later = MaskOf(wanted);
+        m_Later.resize(m_Plan.size());
+        for (size_t i = m_Plan.size(); i-- > 0;)
+        {
+            m_Later[i] = later;
+            if (m_Plan[i].decision == Decision::Runs) later |= m_Plan[i].reads | m_Plan[i].makes;
+        }
 
         GpuProfiler* gpu = (ctx.services && ctx.cmd) ? ctx.services->profiler.get() : nullptr;
-
-        for (size_t idx : m_Order)
+        for (size_t i = 0; i < m_Passes.size(); ++i)
         {
-            RenderPass& pass = *m_Nodes[idx].pass;
-            if (!pass.IsEnabled()) continue;
-
-            // every pass is one GPU timing scope, named like its node
-            if (gpu) gpu->BeginScope(*ctx.cmd, m_Nodes[idx].name);
-            CpuProfiler::Scope cpu(CpuProfiler::Intern(m_Nodes[idx].name));
-            pass.Prepare(ctx);
-            pass.Execute(ctx);
-            pass.Finalize(ctx);
-            if (gpu) gpu->EndScope(*ctx.cmd);
+            const Step& step = m_Plan[i];
+            if (step.decision != Decision::Runs) continue;
+            {
+                // every pass is one GPU timing scope, named like its step
+                if (gpu) gpu->BeginScope(*ctx.cmd, step.name);
+                CpuProfiler::Scope cpu(CpuProfiler::Intern(step.name));
+                ctx.pictures.BeginPass(step.name.c_str(), step.reads | m_Absent[i], step.makes);      // (what it asked for and there is not is null, and no mistake)
+                m_Passes[i]->Execute(ctx);
+                ctx.pictures.EndPass();
+                if (gpu) gpu->EndScope(*ctx.cmd);
+            }
+            ctx.pictures.Drop(~m_Later[i]);
         }
+        ctx.pictures.Drop(~MaskOf(wanted));
     }
 
-    void RenderGraph::OnResize(uint32_t width, uint32_t height)
-    {
-        for (auto& n : m_Nodes) n.pass->OnResize(width, height);
-    }
+    void RenderGraph::EndFrame() { for (auto& pass : m_Passes) pass->EndFrame(); }
 
     void RenderGraph::Shutdown()
     {
-        for (auto& n : m_Nodes) n.pass->Shutdown();
-        m_Nodes.clear();
-        m_Order.clear();
-        m_Compiled = m_Initialized = false;
+        for (auto& pass : m_Passes) pass->Shutdown();
+        m_Passes.clear();
+        m_Plan.clear();
+        m_Initialized = false;
     }
 
-    bool RenderGraph::HasPass(const std::string& name) const { return FindIndex(name) >= 0; }
-
-    std::shared_ptr<RenderPass> RenderGraph::GetPass(const std::string& name) const
-    {
-        const int i = FindIndex(name);
-        return i >= 0 ? m_Nodes[i].pass : nullptr;
-    }
+    std::vector<std::shared_ptr<RenderPass>> RenderGraph::Passes() const { return m_Passes; }
 
     std::string RenderGraph::GetDebugInfo() const
     {
-        std::ostringstream oss;
-        oss << "RenderGraph [" << (m_Compiled ? "compiled" : "NOT compiled") << "]\n";
-        int order = 0;
-        for (size_t idx : m_Order)
+        std::string text = "RenderGraph, the last picture\n";
+        for (const Step& step : m_Plan)
         {
-            const auto& n = m_Nodes[idx];
-            oss << "  [" << order++ << "] " << n.name << (n.pass->IsEnabled() ? "" : " (disabled)") << "\n";
+            text += "  " + step.name + ": ";
+            switch (step.decision)
+            {
+            case Decision::NothingToDo: text += "nothing to do"; break;
+            case Decision::NobodyLooks: text += "left out, nobody looks at its " + NamesOf(step.makes); break;
+            case Decision::Missing:     text += "left out, it needs what is not there"; break;
+            case Decision::Runs:
+                if (step.reads & ~step.makes) text += "reads " + NamesOf(step.reads & ~step.makes) + "; ";
+                if (step.reads & step.makes)  text += "changes " + NamesOf(step.reads & step.makes) + "; ";
+                if (step.makes & ~step.reads) text += "makes " + NamesOf(step.makes & ~step.reads) + "; ";
+                break;
+            }
+            text += "\n";
         }
-        return oss.str();
+        return text;
     }
 }

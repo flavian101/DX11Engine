@@ -40,11 +40,24 @@ namespace DXEngine
         return u.buffer.get();
     }
 
-    void LinesPass::Execute(FrameContext& ctx)
+    void LinesPass::EndFrame()
     {
         std::erase_if(m_Uploaded, [](const auto& kept) { return kept.second.points.expired(); });
+    }
+
+    void LinesPass::Declare(const FrameContext& ctx, PassUse& use) const
+    {
+        if (!ctx.lines || ctx.lines->empty()) return;
+        use.Reads(FramePicture::SceneDepth);
+        use.Changes(FramePicture::Output);
+    }
+
+    void LinesPass::Execute(FrameContext& ctx)
+    {
         RHI::ICommandBuffer* cmd = ctx.cmd;
-        if (!ctx.lines || ctx.lines->empty() || !cmd || !m_Constants || !ctx.targets.output || !ctx.targets.depth) return;
+        RHI::ITexture* output = ctx.pictures[FramePicture::Output];
+        RHI::ITexture* depth = ctx.pictures[FramePicture::SceneDepth];
+        if (!cmd || !m_Constants || !output || !depth) return;
 
         // the same lines in many places: one draw
         struct Set { std::shared_ptr<const Points> points; std::vector<LineInstance> places; };
@@ -80,10 +93,10 @@ namespace DXEngine
         for (const Set& s : sets) all.insert(all.end(), s.places.begin(), s.places.end());
         if (!m_Instances->Update(all.data(), static_cast<uint32_t>(all.size() * sizeof(LineInstance)), 0)) return;
 
-        cmd->SetRenderTarget(ctx.targets.output, ctx.targets.depth);
+        cmd->SetRenderTarget(output, depth);
         RHI::ViewportDesc vp;
-        vp.width = static_cast<float>(ctx.targets.output->GetWidth());
-        vp.height = static_cast<float>(ctx.targets.output->GetHeight());
+        vp.width = static_cast<float>(output->GetWidth());
+        vp.height = static_cast<float>(output->GetHeight());
         vp.minDepth = 0.0f;
         vp.maxDepth = 1.0f;
         cmd->SetViewport(vp);
@@ -110,6 +123,6 @@ namespace DXEngine
         }
         cmd->SetBuffer(nullptr, SRV_LinePoints, RHI::ShaderStage::Vertex);
         cmd->SetBuffer(nullptr, SRV_LineInstances, RHI::ShaderStage::Vertex);
-        cmd->SetRenderTarget(ctx.targets.output, nullptr);
+        cmd->SetRenderTarget(output, nullptr);
     }
 }

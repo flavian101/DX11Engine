@@ -62,21 +62,26 @@ static void AveragesFollowButMoveSlowly()
     CHECK(Near(t.scopes[1].avgMs, 4.0f));                // a steady scope stays put
 }
 
-static void ADifferentSetOfScopesStartsTheAverageOver()
+static void WhoStaysKeepsItsAverageWhenAnotherComesOrGoes()
 {
     GpuTimingCollector c(3);
     RecordTwoScopes(c, 0);
     auto r = Result(10'000'000, { 0, 20000, 20000, 60000 });
     c.Resolve(0, r.data(), r.size());
 
-    c.BeginRecording(1);                                  // a pass was removed: one scope now
+    c.BeginRecording(1);                                  // a pass had nothing to do: one scope now
     c.AddScope(1, "shadow");
     c.EndRecording(1);
     r = Result(10'000'000, { 0, 100000 });                // 10 ms
     c.Resolve(1, r.data(), r.size());
 
     const GpuFrameTimings& t = c.Timings();
-    CHECK(t.scopes.size() == 1 && Near(t.scopes[0].avgMs, 10.0f));    // not blended with the old 2 ms
+    CHECK(t.scopes.size() == 1 && Near(t.scopes[0].ms, 10.0f) && Near(t.scopes[0].avgMs, 2.8f));      // 2 ms before
+
+    RecordTwoScopes(c, 2, "motion", "shadow");            // one that is new, and before it in the order
+    r = Result(10'000'000, { 0, 50000, 50000, 78000 });   // 5 ms, 2.8 ms
+    c.Resolve(2, r.data(), r.size());
+    CHECK(t.scopes.size() == 2 && Near(t.scopes[0].avgMs, 5.0f) && Near(t.scopes[1].avgMs, 2.8f));       // its first number, not another's
 }
 
 static void BadResultsKeepTheOldNumbers()
@@ -165,7 +170,7 @@ int main()
 {
     TicksBecomeMilliseconds();
     AveragesFollowButMoveSlowly();
-    ADifferentSetOfScopesStartsTheAverageOver();
+    WhoStaysKeepsItsAverageWhenAnotherComesOrGoes();
     BadResultsKeepTheOldNumbers();
     ASlotThatNeverArrivedIsAbandonedNotBlockedOn();
     AFullFrameCountsWhatDidNotFit();

@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "PictureDepthPass.h"
 #include "../Cache/ResourceCache.h"
+#include "../Core/TexturePool.h"
 #include "../ShaderCache.h"
 #include "RHI/GraphicsDevice.h"
 #include "renderer/ConstantBufferTypes.h"
@@ -13,15 +14,26 @@ namespace DXEngine
         return m_Constants != nullptr;
     }
 
+    void PictureDepthPass::Declare(const FrameContext& ctx, PassUse& use) const
+    {
+        if (ctx.sceneSize != ctx.outputSize) use.Changes(FramePicture::SceneDepth);
+    }
+
     void PictureDepthPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;
-        RHI::ITexture* scene = ctx.targets.depth;
-        RHI::ITexture* picture = ctx.targets.pictureDepth;
-        const bool wanted = (ctx.lines && !ctx.lines->empty()) || !ctx.batches.highlighted.empty();
-        if (!cmd || !m_Constants || !scene || !picture || !wanted) return;
-
-        ctx.targets.depth = picture;                         // (also when it cannot be filled: one of another size cannot be drawn against)
+        RHI::ITexture* scene = ctx.pictures[FramePicture::SceneDepth];
+        if (!cmd || !m_Constants || !scene) return;
+        RHI::TextureDesc desc;
+        desc.width = ctx.outputSize.width;
+        desc.height = ctx.outputSize.height;
+        desc.format = RHI::TextureFormat::D24_UNORM_S8_UINT;
+        desc.isDepthStencil = true;
+        desc.debugName = "Post.PictureDepth";
+        const std::shared_ptr<RHI::ITexture> held = ctx.services->textures->Take(desc);
+        ctx.pictures.Put(FramePicture::SceneDepth, held);         // (also when it cannot be filled, or made: one of another size cannot be drawn against)
+        RHI::ITexture* picture = held.get();
+        if (!picture) return;
         cmd->ClearDepthStencil(picture, 1.0f, 0);
         const std::shared_ptr<RHI::IPipeline> pipeline =
             ctx.services->resources->GetFullscreenDepthPipeline(ctx.services->shaders->GetPostProcessShader("PictureDepth.ps.hlsl"));

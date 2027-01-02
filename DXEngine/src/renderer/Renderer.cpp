@@ -8,6 +8,7 @@
 #include "Core/RenderGraph.h"
 #include "Core/RenderView.h"
 #include "Core/TemporalState.h"
+#include "Core/TexturePool.h"
 #include "Core/AutoExposure.h"
 #include "Cache/ResourceCache.h"
 #include "MaterialSystem.h"
@@ -172,6 +173,7 @@ namespace DXEngine
         s.resources = std::make_shared<ResourceCache>(s.device);
         s.shaders   = std::make_shared<ShaderCache>(s.device);
         s.materials = std::make_shared<MaterialSystem>(s.device, s.shaders);
+        s.textures  = std::make_shared<TexturePool>(s.device);
         if (!s.resources->Initialize() || !s.shaders->Initialize() || !s.materials->Initialize() ||
             !g.shadows.Initialize(s) || !g.instances.Initialize(s) || !g.impostors.Initialize(s) || !g.lights.Initialize(s) || !g.probes.Initialize(s) || !g.ibl.Initialize(s))
         {
@@ -188,7 +190,8 @@ namespace DXEngine
         if (!s.profiler->Initialize(s.device))
             Say("WARNING: Renderer::Init - GPU timing queries are not available\n");
 
-        // 3) the frame: passes run in the order they are added
+        // 3) the frame: passes run in the order they are added. What each needs of the others it says itself (RenderPass::Declare); a place where
+        //    something it needs is not there yet is an error at the first picture.
         g.graph.AddPass<ShadowPass>("shadow");          // first: every lit draw below samples the atlas it fills
         g.graph.AddPass<ClearPass>("clear");
         g.graph.AddPass<DepthPrepass>("depth prepass"); // after the clear (it needs the cleared depth), before every colour pass
@@ -202,7 +205,7 @@ namespace DXEngine
         g.graph.AddPass<ExposurePass>("exposure");       // how bright the scene is: the three passes that follow need to know
         g.graph.AddPass<TemporalPass>("temporal anti-aliasing");   // the scene, smoothed over the pictures: before the bloom, so its glow does not flicker
         g.graph.AddPass<BloomPass>("bloom");             // the glow, from the finished HDR scene (particles included), for the tone mapping to mix in
-        g.graph.AddPass<TonemapPass>("tonemap");         // last: HDR scene -> exposure, tone mapping, display encoding -> the view's output
+        g.graph.AddPass<TonemapPass>("tonemap");         // HDR scene -> exposure, tone mapping, display encoding -> the view's output
         g.graph.AddPass<FxaaPass>("fxaa");               // the other anti-aliasing: over the finished picture, before the editor's lines
         g.graph.AddPass<PictureDepthPass>("picture depth");   // only where the scene is drawn smaller than the picture and something is drawn over it
         g.screen = g.graph.AddPass<ScreenPass>("screen");   // a game's text and pictures: sharp, whatever smoothed the scene, and under what an editor draws
@@ -211,7 +214,7 @@ namespace DXEngine
 
         g.graph.AddPass<CoverPass>("cover");             // over everything: a fade, a loading picture
 
-        if (!g.graph.Compile() || !g.graph.Initialize(g.frame))
+        if (!g.graph.Initialize(g.frame))
         {
             Say("ERROR: Renderer::Init - render graph setup failed\n");
             m_Impl.reset();
@@ -236,6 +239,7 @@ namespace DXEngine
         g.probes.Shutdown();
         g.ibl.Shutdown();                  // the environment's textures are GPU objects
         g.services.profiler.reset();
+        g.services.textures.reset();
         g.services.resources->Clear();
         g.cmd.reset();
         g.services.materials.reset();
@@ -397,29 +401,18 @@ namespace DXEngine
             f.camera.reset();
             return;
         }
-        f.targets.color = view.GetHdrTexture();                 // every pass draws the scene here, as linear HDR light
-        if (view.DrawsToTexture())
-        {
-            f.targets.depth  = view.m_Depth.get();
-            f.targets.output = view.m_Color.get();              // the tone-mapping pass writes the finished picture here
-        }
-        else
-        {
-            f.targets.depth  = g.services.device->GetDepthBuffer();
-            f.targets.output = g.services.device->GetBackBuffer();
-        }
+        // what the passes find: the scene is drawn into the first two as linear HDR light, the finished picture lands in the last
+        RHI::IGraphicsDevice& device = *g.services.device;
+        f.pictures.Put(FramePicture::SceneColor, view.GetHdrTexture());
+        f.pictures.Put(FramePicture::SceneDepth, view.m_Depth ? view.m_Depth.get() : device.GetDepthBuffer());
+        f.pictures.Put(FramePicture::Output, view.DrawsToTexture() ? view.m_Color.get() : device.GetBackBuffer());
+        f.sceneSize = view.m_HdrSize;
+        f.outputSize = view.m_PictureSize;
+        if (f.sceneSize != f.outputSize)
+            f.textureBias = std::log2(static_cast<float>(f.sceneSize.width) / static_cast<float>(f.outputSize.width));
 
-        if (view.m_SceneDepth)
-        {
-            f.targets.pictureDepth = f.targets.depth;
-            f.targets.depth = view.m_SceneDepth.get();
-            f.textureBias = std::log2(static_cast<float>(view.m_HdrSize.width) / static_cast<float>(view.m_PictureSize.width));
-        }
-        else f.targets.pictureDepth = nullptr;
-
-        const SceneAmbientOcclusion& occlusion = f.environment.ambientOcclusion;
-        view.ApplyAmbientOcclusion(*g.services.device, occlusion.enabled && occlusion.strength > 0.0f && !g.wireframe);
-        f.targets.ambient = view.m_Ambient.get();
+        SceneAmbientOcclusion& occlusion = f.environment.ambientOcclusion;
+        occlusion.enabled = occlusion.enabled && occlusion.strength > 0.0f && !g.wireframe;
 
         // ---- does this picture go on from the last one, or is it another place?
         const bool cut = view.m_Cut || view.m_LastScene != scene || view.m_LastCamera != camera.get() || view.m_LastCuts != camera->GetCuts();
@@ -428,8 +421,8 @@ namespace DXEngine
         view.m_LastCamera = camera.get();
         view.m_LastCuts = camera->GetCuts();
 
-        view.ApplyAntiAliasing(*g.services.device, smoothing);
-        f.targets.toneMapped = view.m_ToneMapped.get();
+        view.ApplyAntiAliasing(smoothing);
+        f.environment.antiAliasing.method = smoothing;
         if (view.m_Temporal)
         {
             TemporalState& t = *view.m_Temporal;
@@ -511,10 +504,11 @@ namespace DXEngine
         g.probes.Upload(f);                                                 // the Reflection probes in view -> f.ibl
         g.ibl.Upload(f);                                                    // the environment map + BRDF table -> f.ibl
 
-        // ---- GPU passes: read the blackboard
+        // ---- GPU passes: read the blackboard. Of a view that is light, nobody looks at the finished picture.
+        if (f.shadows.HasWork()) f.pictures.Put(FramePicture::ShadowAtlas, f.shadows.atlas);
         GpuProfiler& gpu = *g.services.profiler;
         if (firstView) gpu.BeginFrame(*g.cmd);      // one timed picture per frame; scopes of the other views are no-ops
-        { DX_CPU_SCOPE("Record GPU passes"); g.graph.Execute(f); }
+        { DX_CPU_SCOPE("Record GPU passes"); g.graph.Execute(f, view.IsForLight() ? FramePicture::SceneColor : FramePicture::Output); }
         if (firstView) gpu.EndFrame(*g.cmd);
 
         g.cmd->End();
@@ -527,7 +521,7 @@ namespace DXEngine
         f.hidden = nullptr;
         f.temporal = nullptr;
         f.exposureState = nullptr;
-        f.exposure = nullptr;
+        f.pictures.Drop(~0u);
         f.camera.reset();
 
         if (g.debugInfo && firstView) Say(GetDebugInfo());
@@ -631,7 +625,6 @@ namespace DXEngine
     {
         if (!m_Impl || width <= 0 || height <= 0) return;
         m_Impl->services.device->Resize(width, height);
-        m_Impl->graph.OnResize(width, height);
     }
 
     void Renderer::ClearWindow()
@@ -648,6 +641,8 @@ namespace DXEngine
         ClearWindow();                                  // (nobody drew an interface)
         m_Impl->services.device->Present();
         if (!m_Impl->services.device->IsLost()) TextureStreaming::Update(m_Impl->services.device);        // pictures that arrived, between two frames
+        m_Impl->services.textures->EndFrame();
+        m_Impl->graph.EndFrame();
         m_Impl->viewsThisFrame = 0;
     }
 

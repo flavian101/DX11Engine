@@ -19,10 +19,16 @@ namespace DXEngine
         programs.push_back("Cover.ps.hlsl");
     }
 
+    void CoverPass::Declare(const FrameContext& ctx, PassUse& use) const
+    {
+        if (ctx.cover && ctx.cover->amount > 0.0f) use.Changes(FramePicture::Output);
+    }
+
     void CoverPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;
-        if (!ctx.cover || ctx.cover->amount <= 0.0f || !cmd || !m_Constants || !ctx.targets.output) return;
+        RHI::ITexture* output = ctx.pictures[FramePicture::Output];
+        if (!cmd || !m_Constants || !output) return;
         const std::shared_ptr<RHI::IPipeline> pipeline =
             ctx.services->resources->GetFullscreenPipeline(ctx.services->shaders->GetPostProcessShader("Cover.ps.hlsl"), RHI::BlendMode::AlphaBlend);
         RHI::ISampler* clamp = ctx.services->resources->GetLinearClampSampler();
@@ -32,8 +38,8 @@ namespace DXEngine
         CoverConstants c{};
         std::copy(cover.colour, cover.colour + 3, c.colour);
         c.amount = std::min(cover.amount, 1.0f);
-        c.size[0] = static_cast<float>(ctx.targets.output->GetWidth());
-        c.size[1] = static_cast<float>(ctx.targets.output->GetHeight());
+        c.size[0] = static_cast<float>(output->GetWidth());
+        c.size[1] = static_cast<float>(output->GetHeight());
         if (cover.picture)
         {
             c.picture[0] = static_cast<float>(cover.picture->GetWidth());
@@ -41,7 +47,7 @@ namespace DXEngine
         }
         if (!m_Constants->Update(&c, sizeof(c), 0)) return;
 
-        cmd->SetRenderTarget(ctx.targets.output, nullptr);
+        cmd->SetRenderTarget(output, nullptr);
         RHI::ViewportDesc vp;
         vp.width = c.size[0];
         vp.height = c.size[1];

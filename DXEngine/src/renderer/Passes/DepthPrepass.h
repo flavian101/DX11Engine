@@ -18,17 +18,15 @@ namespace DXEngine
     // it drew (DrawItem::depthPrepassed); the colour pass trusts the depth buffer ONLY for marked items, so an item the
     // pre-pass could not draw still renders correctly (normal depth test, writes depth).
     //
-    // Reads:  ctx.batches.opaque, ctx.camera, ctx.targets, ctx.environment.depthPrepass
-    // Writes: the scene depth buffer (GPU), DrawItem::depthPrepassed, ctx.stats.depthPrepassDraws
-    //
-    // Runs AFTER ClearPass (it needs the cleared depth) and BEFORE every forward pass.
+    // Reads:  ctx.batches.opaque, ctx.camera, ctx.environment.depthPrepass
+    // Writes: DrawItem::depthPrepassed, ctx.stats.depthPrepassDraws
     // ==================================================================
     class DepthPrepass final : public RenderPass
     {
     public:
         bool Initialize(FrameContext& ctx) override { return m_Drawer.Initialize(ctx); }
+        void Declare(const FrameContext& ctx, PassUse& use) const override;
         void Execute(FrameContext& ctx) override;
-        std::string GetName() const override { return "DepthPrepass"; }
 
     private:
         MeshDrawer m_Drawer;

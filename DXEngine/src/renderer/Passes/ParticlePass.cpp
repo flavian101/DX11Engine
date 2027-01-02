@@ -52,11 +52,21 @@ namespace DXEngine
         programs.push_back(ShaderCache::kParticlePixelShader);
     }
 
+    void ParticlePass::Declare(const FrameContext& ctx, PassUse& use) const
+    {
+        if (ctx.particles.Empty()) return;
+        use.Changes(FramePicture::SceneColor);
+        use.Reads(FramePicture::SceneDepth);                  // tested against, and read by what has soft edges
+        use.MayRead(FramePicture::ShadowAtlas);
+    }
+
     void ParticlePass::Execute(FrameContext& ctx)
     {
         const ParticleBatch& batch = ctx.particles;
         RHI::ICommandBuffer* cmd = ctx.cmd;
-        if (batch.Empty() || !cmd || !m_Constants || !ctx.targets.color) return;      // nothing to draw: no state changes either
+        RHI::ITexture* color = ctx.pictures[FramePicture::SceneColor];
+        RHI::ITexture* depth = ctx.pictures[FramePicture::SceneDepth];
+        if (!cmd || !m_Constants || !color) return;
 
         // From the cache that survives hot reload: a particle shader that stops compiling keeps the old program.
         std::shared_ptr<ShaderProgram> program = ctx.services->shaders->GetParticleShader();
@@ -79,11 +89,11 @@ namespace DXEngine
 
         // 2. WHERE we draw: the HDR scene, with the scene's depth bound for the depth TEST (the pipeline never writes it).
         //    An effect with soft edges reads that depth as well, at the same time: nobody writes it.
-        cmd->SetRenderTargetReadingDepth(ctx.targets.color, ctx.targets.depth);
-        cmd->SetTexture(ctx.targets.depth, SRV_SceneDepth, RHI::ShaderStage::Pixel);
+        cmd->SetRenderTargetReadingDepth(color, depth);
+        cmd->SetTexture(depth, SRV_SceneDepth, RHI::ShaderStage::Pixel);
         RHI::ViewportDesc vp;
-        vp.width    = static_cast<float>(ctx.targets.color->GetWidth());
-        vp.height   = static_cast<float>(ctx.targets.color->GetHeight());
+        vp.width    = static_cast<float>(color->GetWidth());
+        vp.height   = static_cast<float>(color->GetHeight());
         vp.minDepth = 0.0f;
         vp.maxDepth = 1.0f;
         cmd->SetViewport(vp);
@@ -127,7 +137,7 @@ namespace DXEngine
         // 5. Leave nothing bound that the next picture draws into or over.
         if (lit) m_Drawer.UnbindLights(RHI::ShaderStage::Vertex);
         cmd->SetTexture(nullptr, SRV_SceneDepth, RHI::ShaderStage::Pixel);
-        cmd->SetRenderTarget(ctx.targets.color, ctx.targets.depth);
+        cmd->SetRenderTarget(color, depth);
         cmd->SetBuffer(nullptr, SRV_ParticleInstances, RHI::ShaderStage::Vertex);
         cmd->SetTexture(nullptr, static_cast<uint32_t>(TextureSlot::Diffuse), RHI::ShaderStage::Pixel);
     }

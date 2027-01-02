@@ -121,7 +121,6 @@ namespace DXEngine
         m_Cmd->SetTexture(ctx.ibl.sky,      SRV_EnvSky,      stage);
         m_Cmd->SetTexture(ctx.ibl.skyNoise, SRV_SkyNoise,    stage);
         m_Cmd->SetTexture(ctx.ibl.skyBillows, SRV_SkyBillows, stage);
-        m_Cmd->SetTexture(ctx.clouds,       SRV_DrawnClouds, stage);
         m_Cmd->SetBuffer(ctx.ibl.probes,      SRV_Probes,     stage);
         m_Cmd->SetTexture(ctx.ibl.probeCubes, SRV_ProbeCubes, stage);
         m_Cmd->SetTexture(ctx.ibl.probeLight, SRV_ProbeLight, stage);
@@ -130,7 +129,7 @@ namespace DXEngine
 
         // Shadows. The atlas and the views are bound unconditionally for the same reason as the lights: null UNBINDS, so
         // a frame without shadows can never read last frame's atlas (and the shadow pass can always bind it as a target).
-        m_Cmd->SetTexture(ctx.shadows.atlas,       SRV_ShadowAtlas, stage);
+        m_Cmd->SetTexture(ctx.pictures[FramePicture::ShadowAtlas], SRV_ShadowAtlas, stage);
         m_Cmd->SetBuffer(ctx.shadows.viewBuffer,   SRV_ShadowViews, stage);
         if (ctx.shadows.constantBuffer)
             m_Cmd->SetConstantBuffer(ctx.shadows.constantBuffer, CB_Shadow_Data, stage);
@@ -141,7 +140,7 @@ namespace DXEngine
     void MeshDrawer::UnbindLights(RHI::ShaderStage stage)
     {
         for (const uint32_t slot : { SRV_Lights, SRV_ClusterRanges, SRV_LightIndices, SRV_ShadowViews, SRV_Probes }) m_Cmd->SetBuffer(nullptr, slot, stage);
-        for (const uint32_t slot : { SRV_ShadowAtlas, SRV_EnvSpecular, SRV_EnvBrdfLut, SRV_EnvSky, SRV_SkyNoise, SRV_SkyBillows, SRV_DrawnClouds, SRV_ProbeCubes, SRV_ProbeLight }) m_Cmd->SetTexture(nullptr, slot, stage);
+        for (const uint32_t slot : { SRV_ShadowAtlas, SRV_EnvSpecular, SRV_EnvBrdfLut, SRV_EnvSky, SRV_SkyNoise, SRV_SkyBillows, SRV_ProbeCubes, SRV_ProbeLight }) m_Cmd->SetTexture(nullptr, slot, stage);
     }
 
     // ------------------------------------------------------------------
@@ -429,7 +428,7 @@ namespace DXEngine
         auto& svc = *ctx.services;
         const VertexLayout& layout = resource->GetVertexData()->GetLayout();
         // (null: it is being made and nothing can stand in for it, or not even the fallback compiles. Every pass leaves the draw out then)
-        const uint32_t features = PassFeatures(material, ctx.targets.ambient != nullptr, solidPart, m_Ripples, m_Waves, m_Impostor, m_GivesWay);
+        const uint32_t features = PassFeatures(material, ctx.environment.ambientOcclusion.enabled, solidPart, m_Ripples, m_Waves, m_Impostor, m_GivesWay);
         return svc.shaders->GetShaderForMaterial(layout, &material, features);
     }
 

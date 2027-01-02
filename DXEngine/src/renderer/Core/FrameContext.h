@@ -1,6 +1,8 @@
 #pragma once
+#include "FramePictures.h"
 #include "ParticleBatch.h"
 #include "RenderTypes.h"
+#include "SceneTarget.h"
 #include "ShadowTypes.h"
 #include <DirectXCollision.h>
 #include <DirectXMath.h>
@@ -17,6 +19,7 @@ namespace DXEngine
     class ShaderCache;
     class MaterialSystem;
     class GpuProfiler;
+    class TexturePool;
     struct TemporalState;
     struct ExposureState;
     struct ScreenDrawList;
@@ -41,13 +44,14 @@ namespace DXEngine
         std::shared_ptr<ShaderCache>          shaders;
         std::shared_ptr<MaterialSystem>       materials;
         std::shared_ptr<GpuProfiler>          profiler;    // GPU time per pass; null or unavailable = no timing
+        std::shared_ptr<TexturePool>          textures;    // what is needed for a part of one picture only
     };
 
     // ==================================================================
     // FrameContext: the blackboard for ONE frame.
     //
     //  WHO WRITES WHAT (this table is the contract):
-    //   Renderer::Render            -> camera, cmd, targets, clear colour, scene, environment (one view at a time)
+    //   Renderer::Render            -> camera, cmd, sizes, clear colour, scene, environment, the pictures the view has (one view at a time)
     //   SceneExtraction             -> batches (culling + material resolution + sorting)
     //   ParticleExtraction          -> particles (every visible emitter's living particles, packed for the GPU)
     //   ShadowSystem                -> shadows (casters, views, atlas + buffers), shadow stats
@@ -55,7 +59,7 @@ namespace DXEngine
     //   LightSystem                 -> lightBuffer, localLightBuffer, clusterBuffer, clusterRangeBuffer, lightIndexBuffer, stats
     //   ReflectionProbeSystem       -> ibl's probes (what the places in view reflect instead of the sky)
     //   EnvironmentSystem           -> ibl (the scene's image based lighting: constants, reflections, sky, BRDF table)
-    //   Passes                      -> stats (and the GPU targets, as side effects)
+    //   Passes                      -> stats, and the pictures each says it makes (RenderPass::Declare)
     //
     //  RULES
     //   1. Systems (CPU) fill the blackboard. Passes (GPU) read it.
@@ -85,32 +89,16 @@ namespace DXEngine
             void Clear() { world = nullptr; }
         } scene;
 
-        RenderEnvironment environment;                            // ambient / tone mapping / IBL strength (copied in by Renderer)
+        // ambient / tone mapping / IBL strength: the renderer's, as it is for THIS view (its own anti-aliasing and exposure are in it, and what
+        // the view does without is off)
+        RenderEnvironment environment;
 
-        // ---- render targets: raw, NON-owning, re-fetched EVERY frame ----
-        // (the device recreates the back buffer on resize, and a view's textures are replaced when its size changes,
-        //  so caching any of them is a dangling-pointer bug)
-        //   color   the HDR SCENE target (RGBA16F): every pass draws the 3D scene into it, shaders write LINEAR light that may
-        //           exceed 1.0. It is owned by the RenderView and has the size of the picture, or less (AntiAliasingSettings::renderScale):
-        //           go by ITS size, or the output's, never by one for the other.
-        //   depth   the scene's depth buffer (the device's, or the view's own), as big as 'color' while the scene is drawn
-        //   pictureDepth   null, or a depth buffer as big as the output when 'depth' is smaller: PictureDepthPass fills it for what is drawn over
-        //           the finished picture and puts it in 'depth's place
-        //   output  where the finished picture lands: the window's back buffer, or the texture of the view being drawn when it
-        //           has one (RenderView::SetSize). Only TonemapPass writes it: it reads 'color', applies exposure + tone mapping +
-        //           the display encoding. Passes never need to know which kind of output it is.
-        //   toneMapped   null, or a texture between: the tone mapping writes there and FxaaPass from there to 'output'
-        //   ambient      null, or where the opaque things write the light from all around once more, for AmbientOcclusionPass
-        //  TemporalPass puts its smoothed picture in 'color's place: what comes after reads that.
-        struct RenderTargets
-        {
-            RHI::ITexture* color  = nullptr;
-            RHI::ITexture* depth  = nullptr;
-            RHI::ITexture* pictureDepth = nullptr;
-            RHI::ITexture* output = nullptr;
-            RHI::ITexture* toneMapped = nullptr;
-            RHI::ITexture* ambient = nullptr;
-        } targets;
+        // ---- the pictures this view is made of, and what the passes hand to each other: see FramePicture ----
+        // Put in anew for EVERY view (the device recreates the back buffer on resize, and a view's textures are replaced when its size changes,
+        // so caching one of them is a dangling-pointer bug). A pass gets those it declared.
+        FramePictures pictures;
+        SceneTargetSize sceneSize;             // how big the scene is drawn: the size of the output, or less (AntiAliasingSettings::renderScale)
+        SceneTargetSize outputSize;            // ... and the finished picture
         ExposureState* exposureState = nullptr;   // the view's; null = its exposure is the one set by hand
         TemporalState* temporal = nullptr;     // the view's; null = this view is not drawn with temporal anti-aliasing
         DirectX::XMFLOAT2 jitter{ 0.0f, 0.0f };   // what the scene's passes move the picture by, in clip space (MeshDrawer): 0 without it
@@ -167,13 +155,8 @@ namespace DXEngine
         // ---- produced by ParticleExtraction (after SceneExtraction: it needs the same camera) ----
         ParticleBatch particles;                    // the living, visible particles of every emitter, drawn by ParticlePass
 
-        // ---- produced by passes ----
-        RHI::ITexture* clouds = nullptr;            // CloudPass: the procedural sky's clouds, for the dome; null = it draws them itself
-        RHI::ITexture* ambient = nullptr;           // ForwardPass(opaque): targets.ambient, filled; null = there is none
-        RHI::ITexture* motion = nullptr;            // MotionPass: how far moving things went; null = nothing moved
-        RHI::ITexture* exposure = nullptr;          // ExposurePass: how far the eye is open, one texel (exposure.hlsli); null = no automatic exposure
+        // ---- produced by passes, besides their pictures ----
         bool smoothed = false;                      // TemporalPass mixed this picture with earlier ones (TonemapPass then sharpens)
-        RHI::ITexture* bloom = nullptr;             // BloomPass: the finished glow (half size), read by TonemapPass; null = no bloom
         RenderStatistics stats;
 
         void BeginFrame(float dt, float total, float world)
@@ -194,12 +177,9 @@ namespace DXEngine
             clusterRangeBuffer = nullptr;
             lightIndexBuffer = nullptr;
             ibl = {};
-            clouds = nullptr;
-            bloom = nullptr;
-            motion = nullptr;
-            ambient = nullptr;
+            pictures.Drop(~0u);
+            sceneSize = outputSize = {};
             smoothed = false;
-            exposure = nullptr;
             exposureState = nullptr;
             temporal = nullptr;
             jitter = { 0.0f, 0.0f };

@@ -17,24 +17,19 @@ namespace DXEngine
     // The result is a half size texture holding as much light as the scene (a mix at every step, never a sum), which TonemapPass mixes
     // into the picture by the bloom's intensity. Costs nothing when the bloom is off.
     //
-    // The chain of textures is kept per picture size: the editor draws several views of different sizes every frame (the viewport, a
-    // second view, thumbnails) and must not recreate textures for each.
-    //
-    // Reads:  ctx.targets.color (the HDR scene), ctx.environment.bloom, ctx.environment.exposureEV and ctx.exposure (the threshold is in exposed light)
-    // Writes: ctx.bloom (the finished glow, or null), the chain's textures (GPU)
+    // Reads:  ctx.environment.bloom, ctx.environment.exposureEV (the threshold is in exposed light)
     // ==================================================================
     class BloomPass final : public RenderPass
     {
     public:
         bool Initialize(FrameContext& ctx) override;
+        void Declare(const FrameContext& ctx, PassUse& use) const override;
         void Execute(FrameContext& ctx) override;
-        void Shutdown() override { m_Chains.clear(); m_Constants.reset(); }
-        std::string GetName() const override { return "BloomPass"; }
+        void Shutdown() override { m_Constants.reset(); }
         void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
 
         static constexpr uint32_t kMaxLevels = 7;       // 1080p: 540 .. 8 pixels high
         static constexpr uint32_t kMinLevelSize = 8;    // no level smaller than this on its shorter side
-        static constexpr size_t   kMaxChains = 4;       // picture sizes kept at once
 
         // The sizes of the levels for a scene of width x height: each half the one before (rounded up), starting at half size. Empty
         // when the picture is too small for a bloom. Pure arithmetic (render_tests checks it).
@@ -42,17 +37,6 @@ namespace DXEngine
         static std::vector<LevelSize> LevelSizes(uint32_t width, uint32_t height);
 
     private:
-        struct Chain
-        {
-            uint32_t width = 0, height = 0;             // the scene's size it was made for
-            uint64_t lastUsed = 0;
-            std::vector<std::shared_ptr<RHI::ITexture>> down;   // kMaxLevels at most
-            std::vector<std::shared_ptr<RHI::ITexture>> up;     // one fewer: up[i] has down[i]'s size
-        };
-        Chain* ChainFor(FrameContext& ctx, uint32_t width, uint32_t height);
-
-        std::vector<Chain> m_Chains;
         std::shared_ptr<RHI::IBuffer> m_Constants;      // b6: BloomConstants
-        uint64_t m_Uses = 0;
     };
 }

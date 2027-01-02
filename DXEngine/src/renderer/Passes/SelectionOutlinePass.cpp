@@ -2,6 +2,7 @@
 #include "SelectionOutlinePass.h"
 #include "../Cache/ResourceCache.h"
 #include "../Core/SeeThrough.h"
+#include "../Core/TexturePool.h"
 #include "../ShaderCache.h"
 #include "camera/Camera.h"
 #include "RHI/GraphicsDevice.h"
@@ -15,27 +16,30 @@ namespace DXEngine
         return m_Constants != nullptr && m_Drawer.Initialize(ctx);
     }
 
-    bool SelectionOutlinePass::EnsureMask(FrameContext& ctx, uint32_t width, uint32_t height)
+    void SelectionOutlinePass::Declare(const FrameContext& ctx, PassUse& use) const
     {
-        if (m_Mask && m_Mask->GetWidth() == width && m_Mask->GetHeight() == height) return true;
-        RHI::TextureDesc desc;
-        desc.format = RHI::TextureFormat::RGBA8_UNORM;
-        desc.width = width;
-        desc.height = height;
-        desc.isRenderTarget = true;
-        desc.debugName = "SelectionOutline.Mask";
-        m_Mask = ctx.services->device->CreateTexture(desc);
-        return m_Mask != nullptr;
+        if (ctx.batches.highlighted.empty()) return;
+        use.Reads(FramePicture::SceneDepth);
+        use.Changes(FramePicture::Output);
     }
 
     void SelectionOutlinePass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;
         const std::vector<DrawItem>& items = ctx.batches.highlighted;
-        if (items.empty() || !cmd || !m_Constants || !ctx.targets.output || !ctx.targets.depth || !ctx.targets.color) return;
+        RHI::ITexture* output = ctx.pictures[FramePicture::Output];
+        RHI::ITexture* depth = ctx.pictures[FramePicture::SceneDepth];
+        if (!cmd || !m_Constants || !output || !depth) return;
 
-        const uint32_t width = ctx.targets.color->GetWidth(), height = ctx.targets.color->GetHeight();
-        if (width == 0 || height == 0 || !EnsureMask(ctx, width, height)) return;
+        const uint32_t width = output->GetWidth(), height = output->GetHeight();
+        RHI::TextureDesc desc;
+        desc.format = RHI::TextureFormat::RGBA8_UNORM;
+        desc.width = width;
+        desc.height = height;
+        desc.isRenderTarget = true;
+        desc.debugName = "SelectionOutline.Mask";
+        const std::shared_ptr<RHI::ITexture> covered = ctx.services->textures->Take(desc);
+        if (!covered) return;
 
         ShaderCache& shaders = *ctx.services->shaders;
         const std::shared_ptr<ShaderProgram> mask = shaders.GetPostProcessShader("SelectionMask.ps.hlsl");
@@ -51,8 +55,8 @@ namespace DXEngine
 
         // ---- 1. the mask: covered (no depth test), then in front (depth tested; the scene's depth is only read)
         cmd->SetTexture(nullptr, SRV_HighlightMask, RHI::ShaderStage::Pixel);
-        cmd->SetRenderTarget(m_Mask.get(), ctx.targets.depth);
-        cmd->ClearRenderTarget(m_Mask.get(), 0.0f, 0.0f, 0.0f, 0.0f);
+        cmd->SetRenderTarget(covered.get(), depth);
+        cmd->ClearRenderTarget(covered.get(), 0.0f, 0.0f, 0.0f, 0.0f);
         cmd->SetViewport(vp);
         m_Drawer.BeginPrepass(ctx, true);        // steady: the outline must not tremble with the temporal anti-aliasing's jitter
         cmd->SetConstantBuffer(m_Constants.get(), CB_Post_Process, RHI::ShaderStage::Pixel);
@@ -93,13 +97,13 @@ namespace DXEngine
             const SeeThrough::Rect r = ctx.camera ? SeeThrough::OnScreen(item.bounds, viewProjection) : SeeThrough::Rect{};
             where = { std::min(where.x0, r.x0), std::min(where.y0, r.y0), std::max(where.x1, r.x1), std::max(where.y1, r.y1) };
         }
-        const float outWidth = static_cast<float>(ctx.targets.output->GetWidth()), outHeight = static_cast<float>(ctx.targets.output->GetHeight());
+        const float outWidth = vp.width, outHeight = vp.height;
         const float around = std::ceil(constants.width) + 2.0f;
         const float left = std::max(0.0f, std::floor(where.x0 * outWidth - around)), top = std::max(0.0f, std::floor(where.y0 * outHeight - around));
         const float right = std::min(outWidth, std::ceil(where.x1 * outWidth + around)), bottom = std::min(outHeight, std::ceil(where.y1 * outHeight + around));
         if (right <= left || bottom <= top) return;
 
-        cmd->SetRenderTarget(ctx.targets.output, nullptr);
+        cmd->SetRenderTarget(output, nullptr);
         RHI::ViewportDesc out = vp;                      // (the shader goes by the pixel's place in the picture, not in the viewport)
         out.x = left;
         out.y = top;
@@ -108,7 +112,7 @@ namespace DXEngine
         cmd->SetViewport(out);
         cmd->SetPipeline(outlinePipeline.get());
         cmd->SetConstantBuffer(m_Constants.get(), CB_Post_Process, RHI::ShaderStage::Pixel);
-        cmd->SetTexture(m_Mask.get(), SRV_HighlightMask, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(covered.get(), SRV_HighlightMask, RHI::ShaderStage::Pixel);
         cmd->Draw(3);
         cmd->SetTexture(nullptr, SRV_HighlightMask, RHI::ShaderStage::Pixel);
     }

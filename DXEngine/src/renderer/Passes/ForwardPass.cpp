@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "ForwardPass.h"
 #include "../Core/SeeThrough.h"
+#include "../Core/TexturePool.h"
 #include "../Cache/ResourceCache.h"
 #include "../ConstantBufferTypes.h"
 #include "RHI/GraphicsDevice.h"
@@ -21,21 +22,18 @@ namespace DXEngine
         }
     }
 
-    std::string ForwardPass::GetName() const
+    void ForwardPass::Declare(const FrameContext& ctx, PassUse& use) const
     {
-        switch (m_Queue)
-        {
-        case Queue::Background:  return "ForwardPass(background)";
-        case Queue::Transparent: return "ForwardPass(transparent)";
-        default:                 return "ForwardPass(opaque)";
-        }
+        if (Items(ctx).empty()) return;
+        use.Changes(FramePicture::SceneColor);
+        use.Changes(FramePicture::SceneDepth);
+        use.MayRead(FramePicture::ShadowAtlas);                // (MeshDrawer binds it for all three)
+        if (m_Queue == Queue::Background) use.MayRead(FramePicture::Clouds);
+        if (m_Queue == Queue::Opaque && ctx.environment.ambientOcclusion.enabled) use.Makes(FramePicture::AmbientLight);
     }
 
-    RHI::ITexture* ForwardPass::CopyFor(FrameContext& ctx, Copies& kept, const RHI::ITexture& of, bool depth, const char* name)
+    std::shared_ptr<RHI::ITexture> ForwardPass::CopyFor(FrameContext& ctx, const RHI::ITexture& of, bool depth, const char* name)
     {
-        for (const auto& copy : kept)
-            if (copy->GetWidth() == of.GetWidth() && copy->GetHeight() == of.GetHeight() && copy->GetFormat() == of.GetFormat()) return copy.get();
-
         RHI::TextureDesc desc;
         desc.width = of.GetWidth();
         desc.height = of.GetHeight();
@@ -47,13 +45,7 @@ namespace DXEngine
             desc.generateMips = true;
             for (uint32_t size = std::max(desc.width, desc.height); size > 1; size /= 2) ++desc.mipLevels;
         }
-        std::shared_ptr<RHI::ITexture> copy;
-        try { copy = ctx.services->device->CreateTexture(desc); }
-        catch (const std::exception&) { return nullptr; }
-        if (!copy) return nullptr;
-        if (kept.size() >= 4) kept.erase(kept.begin());  // a view being resized must not pile them up
-        kept.push_back(copy);
-        return copy.get();
+        return ctx.services->textures->Take(desc);
     }
 
     void ForwardPass::DrawOpaque(FrameContext& ctx)
@@ -78,6 +70,8 @@ namespace DXEngine
     void ForwardPass::DrawTransparent(FrameContext& ctx)
     {
         const std::vector<DrawItem>& items = ctx.batches.transparent;
+        RHI::ITexture* const sceneColor = ctx.pictures[FramePicture::SceneColor];
+        RHI::ITexture* const sceneDepth = ctx.pictures[FramePicture::SceneDepth];
         // First what is solid in the blended things (the inside of a leaf), nearest first: it hides what is behind it, also in its own mesh.
         for (auto item = items.rbegin(); item != items.rend(); ++item)
             m_Drawer.DrawSolidPart(ctx, *item);
@@ -85,7 +79,7 @@ namespace DXEngine
         const auto reads = [](const DrawItem& i) { return i.material && i.material->ReadsWhatIsBehind(); };
         const auto fades = [](const DrawItem& i) { return i.material && i.material->FadesInOnePiece(); };
         const bool anyReads = std::any_of(items.begin(), items.end(), reads);
-        const bool anyFades = ctx.targets.depth && std::any_of(items.begin(), items.end(), fades);
+        const bool anyFades = sceneDepth && std::any_of(items.begin(), items.end(), fades);
         if (!ctx.services || !ctx.services->device || (!anyReads && !anyFades))
         {
             for (const DrawItem& item : items) m_Drawer.Draw(ctx, item);
@@ -93,8 +87,8 @@ namespace DXEngine
         }
 
         // the depth of everything solid: how deep the water is, and what must not be bent into a glass because it stands before it
-        RHI::ITexture* depth = ctx.targets.depth ? CopyFor(ctx, m_DepthCopies, *ctx.targets.depth, true, "Scene.DepthCopy") : nullptr;
-        if (depth) ctx.cmd->CopyTexture(ctx.targets.depth, depth);
+        const std::shared_ptr<RHI::ITexture> depth = sceneDepth ? CopyFor(ctx, *sceneDepth, true, "Scene.DepthCopy") : nullptr;
+        if (depth) ctx.cmd->CopyTexture(sceneDepth, depth.get());
 
         // Something solid that fades: its own depth just before it, so that its inside and its far side do not show through its front
         const bool pieces = anyFades && depth && !ctx.services->resources->GetWireframeMode();
@@ -108,12 +102,12 @@ namespace DXEngine
         if (!anyReads)
         {
             for (const DrawItem& item : items) draw(item);
-            if (pieces) ctx.targets.depth = depth;       // (what comes after goes by the solid things: see the end)
+            if (pieces) ctx.pictures.Put(FramePicture::SceneDepth, depth);       // (what comes after goes by the solid things: see the end)
             return;
         }
 
-        ctx.cmd->SetTexture(depth, SRV_SceneDepth, RHI::ShaderStage::Pixel);
-        RHI::ITexture* behind = CopyFor(ctx, m_PictureCopies, *ctx.targets.color, false, "Scene.Behind");
+        ctx.cmd->SetTexture(depth.get(), SRV_SceneDepth, RHI::ShaderStage::Pixel);
+        const std::shared_ptr<RHI::ITexture> behind = CopyFor(ctx, *sceneColor, false, "Scene.Behind");
 
         DirectX::XMFLOAT4X4 viewProjection;
         DirectX::XMStoreFloat4x4(&viewProjection, ctx.camera ? DirectX::XMMatrixMultiply(ctx.camera->GetViewMatrix(), ctx.camera->GetProjectionMatrix())
@@ -133,29 +127,30 @@ namespace DXEngine
         // the water's surface. For that the water's depth is taken away, and given back before the next water or fall.
         const auto wet = [](const DrawItem& i) { return i.material && (i.material->GetShadingModel() == ShadingModel::Water || i.material->GetShadingModel() == ShadingModel::Waterfall); };
         std::vector<size_t> waters;                      // that are drawn
-        RHI::ITexture* withWater = nullptr;              // the depth with them in it, while it is taken away
+        std::shared_ptr<RHI::ITexture> withWater;        // the depth with them in it, while it is taken away
         bool away = false;
         for (size_t i = 0; i < items.size(); ++i)
         {
             if (behind && plan[i] != SeeThrough::Copy::No)
             {
                 ctx.cmd->SetTexture(nullptr, SRV_SceneBehind, RHI::ShaderStage::Pixel);
-                ctx.cmd->CopyTexture(ctx.targets.color, behind);
+                ctx.cmd->CopyTexture(sceneColor, behind.get());
                 if (plan[i] == SeeThrough::Copy::Blurred) behind->GenerateMips();
-                ctx.cmd->SetTexture(behind, SRV_SceneBehind, RHI::ShaderStage::Pixel);
+                ctx.cmd->SetTexture(behind.get(), SRV_SceneBehind, RHI::ShaderStage::Pixel);
             }
             if (depth && wet(items[i]))
             {
-                if (away && withWater) ctx.cmd->CopyTexture(withWater, ctx.targets.depth);
+                if (away && withWater) ctx.cmd->CopyTexture(withWater.get(), sceneDepth);
                 else if (away) waters.clear();
                 away = false;
             }
             else if (depth && !away && std::any_of(waters.begin(), waters.end(), [&](size_t w) { return drawn[w].rect.Overlaps(drawn[i].rect); }))
             {
                 const bool needed = std::any_of(items.begin() + i + 1, items.end(), wet);
-                withWater = needed ? CopyFor(ctx, m_WaterDepthCopies, *ctx.targets.depth, true, "Scene.WaterDepth") : nullptr;
-                if (withWater) ctx.cmd->CopyTexture(ctx.targets.depth, withWater);
-                ctx.cmd->CopyTexture(depth, ctx.targets.depth);
+                if (!needed) withWater.reset();
+                else if (!withWater) withWater = CopyFor(ctx, *sceneDepth, true, "Scene.WaterDepth");
+                if (withWater) ctx.cmd->CopyTexture(sceneDepth, withWater.get());
+                ctx.cmd->CopyTexture(depth.get(), sceneDepth);
                 away = true;
             }
             draw(items[i]);
@@ -165,28 +160,40 @@ namespace DXEngine
         ctx.cmd->SetTexture(nullptr, SRV_SceneDepth, RHI::ShaderStage::Pixel);
         // Glass and water wrote theirs. What comes after (particles in a glass, the outline, anti-aliasing) goes by the solid things: the copy
         // holds them, so from here on it IS the picture's depth. (Copying it back would be one more whole picture.)
-        if (depth) ctx.targets.depth = depth;
+        if (depth) ctx.pictures.Put(FramePicture::SceneDepth, depth);
     }
 
     void ForwardPass::Execute(FrameContext& ctx)
     {
-        const std::vector<DrawItem>& items = Items(ctx);
-        if (items.empty() || !ctx.cmd || !ctx.targets.color) return;     // nothing to draw: no state changes either
+        RHI::ITexture* color = ctx.pictures[FramePicture::SceneColor];
+        RHI::ITexture* depth = ctx.pictures[FramePicture::SceneDepth];
+        if (!ctx.cmd || !color) return;
 
         // WHERE we draw (the pass's job)
-        if (m_Queue == Queue::Opaque && ctx.targets.ambient)
+        std::shared_ptr<RHI::ITexture> ambient;
+        if (m_Queue == Queue::Opaque && ctx.environment.ambientOcclusion.enabled)
         {
-            RHI::ITexture* both[] = { ctx.targets.color, ctx.targets.ambient };       // SV_Target1: the light from all around, once more
-            ctx.cmd->ClearRenderTarget(ctx.targets.ambient, 0.0f, 0.0f, 0.0f, 0.0f);
-            ctx.cmd->SetRenderTargets(both, 2, ctx.targets.depth);
-            ctx.ambient = ctx.targets.ambient;
+            RHI::TextureDesc desc;
+            desc.width = color->GetWidth();
+            desc.height = color->GetHeight();
+            desc.format = RHI::TextureFormat::R11G11B10_FLOAT;
+            desc.isRenderTarget = true;
+            desc.debugName = "Scene.Ambient";
+            ambient = ctx.services->textures->Take(desc);        // (null: the scene without ambient occlusion)
+        }
+        if (ambient)
+        {
+            RHI::ITexture* both[] = { color, ambient.get() };    // SV_Target1: the light from all around, once more
+            ctx.cmd->ClearRenderTarget(ambient.get(), 0.0f, 0.0f, 0.0f, 0.0f);
+            ctx.cmd->SetRenderTargets(both, 2, depth);
+            ctx.pictures.Put(FramePicture::AmbientLight, ambient);
         }
         else
-            ctx.cmd->SetRenderTarget(ctx.targets.color, ctx.targets.depth);
+            ctx.cmd->SetRenderTarget(color, depth);
 
         RHI::ViewportDesc vp;
-        vp.width    = static_cast<float>(ctx.targets.color->GetWidth());
-        vp.height   = static_cast<float>(ctx.targets.color->GetHeight());
+        vp.width    = static_cast<float>(color->GetWidth());
+        vp.height   = static_cast<float>(color->GetHeight());
         vp.minDepth = 0.0f;
         vp.maxDepth = 1.0f;
         ctx.cmd->SetViewport(vp);
@@ -195,7 +202,10 @@ namespace DXEngine
         m_Drawer.BeginPass(ctx);
         if (m_Queue == Queue::Transparent) { DrawTransparent(ctx); return; }
         if (m_Queue == Queue::Opaque) { DrawOpaque(ctx); return; }
-        for (const DrawItem& item : items)
+        if (m_Queue == Queue::Background)                         // (none: the dome draws them itself)
+            ctx.cmd->SetTexture(ctx.pictures[FramePicture::Clouds], SRV_DrawnClouds, RHI::ShaderStage::Pixel);
+        for (const DrawItem& item : Items(ctx))
             m_Drawer.Draw(ctx, item);
+        ctx.cmd->SetTexture(nullptr, SRV_DrawnClouds, RHI::ShaderStage::Pixel);
     }
 }

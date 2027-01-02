@@ -16,15 +16,16 @@ namespace DXEngine
     // The letters of a font are one texture, sent again when it has new ones. Pictures are read by name when they are first in a list, and kept; one that
     // cannot be read is said once and drawn as a plain colour.
     //
-    // Reads:  ctx.screen     Writes: ctx.targets.output (Screen.vs/ps.hlsl, laid over it, premultiplied)
+    // Reads:  ctx.screen     (Screen.vs/ps.hlsl, laid over the picture, premultiplied)
     // ==================================================================
     class ScreenPass final : public RenderPass
     {
     public:
         bool Initialize(FrameContext& ctx) override;
+        void Declare(const FrameContext& ctx, PassUse& use) const override;
         void Execute(FrameContext& ctx) override;
+        void EndFrame() override;
         void Shutdown() override;
-        std::string GetName() const override { return "ScreenPass"; }
         void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
 
         // Files were changed, renamed or deleted: read again.

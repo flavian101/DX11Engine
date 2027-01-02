@@ -89,28 +89,18 @@ namespace DXEngine
             }
             const float total = last >= first ? static_cast<float>(static_cast<double>(last - first) * toMs) : 0.0f;
 
-            // the same scopes as before -> keep averaging; a different set (a pass was added or removed) starts over
-            bool sameScopes = m_Timings.valid && m_Timings.scopes.size() == scopes;
-            for (size_t i = 0; sameScopes && i < scopes; ++i)
-                sameScopes = m_Timings.scopes[i].name == s.names[i];
-
-            if (!sameScopes)
+            // A scope that was there before goes on with its average, by name: passes come and go (RenderGraph leaves out what a picture does not need),
+            // and the others' numbers must not start over for it.
+            std::vector<GpuScopeTiming> now(scopes);
+            for (size_t i = 0; i < scopes; ++i)
             {
-                m_Timings.scopes.assign(scopes, GpuScopeTiming{});
-                for (size_t i = 0; i < scopes; ++i)
-                    m_Timings.scopes[i] = { s.names[i], ms[i], ms[i] };
-                m_Timings.totalMs = m_Timings.avgTotalMs = total;
+                now[i] = { s.names[i], ms[i], ms[i] };
+                for (const GpuScopeTiming& before : m_Timings.scopes)
+                    if (before.name == s.names[i]) { now[i].avgMs = before.avgMs + (ms[i] - before.avgMs) * kAverageWeight; break; }
             }
-            else
-            {
-                for (size_t i = 0; i < scopes; ++i)
-                {
-                    m_Timings.scopes[i].ms = ms[i];
-                    m_Timings.scopes[i].avgMs += (ms[i] - m_Timings.scopes[i].avgMs) * kAverageWeight;
-                }
-                m_Timings.totalMs = total;
-                m_Timings.avgTotalMs += (total - m_Timings.avgTotalMs) * kAverageWeight;
-            }
+            m_Timings.scopes = std::move(now);
+            m_Timings.totalMs = total;
+            m_Timings.avgTotalMs = m_Timings.valid ? m_Timings.avgTotalMs + (total - m_Timings.avgTotalMs) * kAverageWeight : total;
             m_Timings.valid = true;
             m_Timings.droppedScopes = s.dropped;
         }

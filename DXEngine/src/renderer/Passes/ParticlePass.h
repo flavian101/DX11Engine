@@ -20,16 +20,16 @@ namespace DXEngine
     // and kept by path. A file that cannot be read is reported once and drawn as the built-in soft round sprite instead: never a crash,
     // never an invisible effect.
     //
-    // Reads:  ctx.particles, ctx.targets.color / depth
-    // Writes: the HDR scene target (blended into), ctx.stats (draw calls, triangles)
+    // Reads:  ctx.particles
+    // Writes: ctx.stats (draw calls, triangles)
     // ==================================================================
     class ParticlePass final : public RenderPass
     {
     public:
         bool Initialize(FrameContext& ctx) override;
+        void Declare(const FrameContext& ctx, PassUse& use) const override;
         void Execute(FrameContext& ctx) override;
         void Shutdown() override;
-        std::string GetName() const override { return "ParticlePass"; }
         void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
 
         // Files were renamed or deleted: a path may be another picture now, so each is read again when it is next drawn.

@@ -122,12 +122,10 @@ namespace DXEngine
         friend class Renderer;
         RenderView(Renderer* owner, std::string name);
 
-        // Makes the texture pair match the request. Renderer::Render calls it at the start of every draw.
+        // Makes the textures match the request. Renderer::Render calls it at the start of every draw.
         void ApplySize(RHI::IGraphicsDevice& device, float renderScale);
-        // Makes what 'method' needs besides, and lets go of what it does not (after ApplySize)
-        void ApplyAntiAliasing(RHI::IGraphicsDevice& device, AntiAliasing method);
-        // The same for the ambient occlusion
-        void ApplyAmbientOcclusion(RHI::IGraphicsDevice& device, bool wanted);
+        // What it keeps from one picture to the next, made and thrown away with the setting
+        void ApplyAntiAliasing(AntiAliasing method);
         void ApplyAutoExposure(bool wanted);
         void ReleaseTargets();
 
@@ -142,11 +140,8 @@ namespace DXEngine
         SceneTargetSize m_HdrSize;              // what exists of the HDR target: the picture's size, or less (renderScale)
 
         std::shared_ptr<RHI::ITexture> m_Color;   // the output texture (only when the view has a size)
-        std::shared_ptr<RHI::ITexture> m_Depth;   // its depth (same)
         std::shared_ptr<RHI::ITexture> m_Hdr;     // the HDR scene target (always)
-        std::shared_ptr<RHI::ITexture> m_SceneDepth;   // the scene's depth, only when it is drawn smaller than the picture
-        std::shared_ptr<RHI::ITexture> m_ToneMapped;   // FXAA only: the finished picture before its edges are smoothed
-        std::shared_ptr<RHI::ITexture> m_Ambient;      // ambient occlusion only: the light from all around, besides the scene
+        std::shared_ptr<RHI::ITexture> m_Depth;   // ... and its depth. Null while the device's own fits: in the window, drawn at full size
         std::unique_ptr<TemporalState> m_Temporal;     // temporal anti-aliasing only: what is kept from picture to picture
         std::optional<AntiAliasing>    m_AntiAliasing;
         bool          m_Cut = false;

@@ -13,21 +13,21 @@ namespace DXEngine
     ToneMapConstants MakeToneMapConstants(const RenderEnvironment& env, bool hasBloom, uint32_t width, uint32_t height, float time);
 
     // ==================================================================
-    // TonemapPass: the LAST pass of every picture. One fullscreen triangle whose pixel shader (Tonemap.ps.hlsl) reads the HDR
+    // TonemapPass: one fullscreen triangle whose pixel shader (Tonemap.ps.hlsl) reads the HDR
     // scene target, multiplies it by 2^exposureEV, applies the tone mapping curve and encodes the result for the display.
     // This is where linear HDR light becomes a picture; no other shader tone maps or applies a gamma.
     //
-    // Reads:  ctx.targets.color (the HDR scene), ctx.bloom (BloomPass's glow, or null), ctx.exposure (or null), ctx.environment (tone mapper, exposure, gamma,
-    //         colour grading, bloom)
-    // Writes: ctx.targets.output (the back buffer, or the view's texture), or ctx.targets.toneMapped when FxaaPass follows
+    // It writes the output, or with AntiAliasing::Fxaa the picture between that FxaaPass reads.
+    //
+    // Reads:  ctx.environment (tone mapper, exposure, gamma, colour grading, bloom, anti-aliasing), ctx.smoothed, ctx.totalTime
     // ==================================================================
     class TonemapPass final : public RenderPass
     {
     public:
         bool Initialize(FrameContext& ctx) override;
+        void Declare(const FrameContext& ctx, PassUse& use) const override;
         void Execute(FrameContext& ctx) override;
         void Shutdown() override { m_Constants.reset(); }
-        std::string GetName() const override { return "TonemapPass"; }
         void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
 
     private:

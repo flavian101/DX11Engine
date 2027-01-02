@@ -16,8 +16,10 @@ namespace DXEngine
     // Does nothing unless the view is drawn with AntiAliasing::Temporal. The first picture (a new view, another size or scene, a cut) is not
     // jittered and passes through as it is.
     //
-    // Reads:  ctx.temporal, ctx.targets.color, ctx.targets.depth, ctx.targets.output (its size), ctx.motion (or null), ctx.exposure (or null)
-    // Writes: ctx.targets.color (now the smoothed picture, as big as the output), ctx.smoothed, ctx.temporal
+    // Puts the smoothed picture, as big as the output, in the scene's place.
+    //
+    // Reads:  ctx.temporal, ctx.outputSize, ctx.camera, ctx.jitter
+    // Writes: ctx.smoothed, ctx.temporal
     // ==================================================================
     class TemporalPass final : public RenderPass
     {
@@ -32,9 +34,9 @@ namespace DXEngine
         static float Enough(float renderScale);
 
         bool Initialize(FrameContext& ctx) override;
+        void Declare(const FrameContext& ctx, PassUse& use) const override;
         void Execute(FrameContext& ctx) override;
         void Shutdown() override { m_Constants.reset(); }
-        std::string GetName() const override { return "TemporalPass"; }
         void Programs(const FrameContext& ctx, std::vector<const char*>& programs) const override;
 
     private:

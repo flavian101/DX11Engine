@@ -74,16 +74,31 @@ CPU systems (fill the FrameContext)
   ShadowSystem      which lights cast, atlas tiles, casters per view (grouped into instanced draws)   (before LightSystem: light buffers point at its views)
   InstanceSystem    the world matrices of every draw -> the instance buffers (after extraction and shadows)
   LightSystem       lights + the light cluster grid
-GPU passes (read the FrameContext), in insertion order
-  ShadowPass -> ClearPass -> DepthPrepass -> ForwardPass(background) -> ForwardPass(opaque) -> AmbientOcclusionPass -> MotionPass -> ForwardPass(transparent) -> ParticlePass
-  -> ExposurePass -> TemporalPass -> BloomPass -> TonemapPass -> FxaaPass -> PictureDepthPass -> LinesPass -> SelectionOutlinePass
+GPU passes (read the FrameContext), in the order they were added; what a picture does not need is left out
+  ShadowPass -> ClearPass -> DepthPrepass -> CloudPass -> ForwardPass(background) -> ForwardPass(opaque) -> AmbientOcclusionPass -> MotionPass
+  -> ForwardPass(transparent) -> ParticlePass -> ExposurePass -> TemporalPass -> BloomPass -> TonemapPass -> FxaaPass -> PictureDepthPass
+  -> ScreenPass -> LinesPass -> SelectionOutlinePass -> CoverPass
 ```
 
-The scene is drawn as **linear HDR light** into `targets.color`, a floating point (RGBA16F) texture owned by the `RenderView` (the size
+**The render graph** (`Core/RenderGraph.h`) knows what every pass needs. For each picture it asks each pass (`RenderPass::Declare`) what it would
+read, change and make, of the pictures that go from one pass to the next (`FramePicture`, `Core/FramePictures.h`: the shadows, the scene and its depth, the
+clouds, the glow, the finished picture ...). From that it works out, before anything is drawn:
+
+* **who runs.** A pass with nothing to do runs nothing, and neither does one whose output nobody looks at: no clouds without a sky in view, no tone
+  mapping for a reflection probe, which wants the scene's light and not the finished picture (`graph.Execute(ctx, wanted)`).
+* **whether the order is right.** The order is the one in `Renderer::Init`; the graph does not change it. A pass that needs what only a later one makes is
+  an error in the log, with both names, once.
+* **how long a picture is needed.** A pass gets only the pictures it named (`ctx.pictures[FramePicture::Bloom]`; for any other null and an error), and after
+  the last pass that named it a picture is let go of. Its texture goes back to the `TexturePool`, where the next pass or the next view that asks for one
+  of that kind gets it. One nobody has asked for in 4 frames is freed.
+
+`Renderer::GetDebugInfo` has the plan of the last picture in words: who ran with what, who was left out and why.
+
+The scene is drawn as **linear HDR light** into `FramePicture::SceneColor`, a floating point (RGBA16F) texture owned by the `RenderView` (the size
 of the picture: the output's, or the back buffer's; with a render scale below 1 it and the depth are smaller, up to `TemporalPass`, which hands on a
-picture of the full size: docs/LIGHTING.md, "Drawing the scene smaller"). Shaders write linear light and never tone map or encode. `TonemapPass`, the last
-pass, reads it, multiplies by 2^`exposureEV`, applies the `ToneMapper` curve (Linear, Reinhard, ACES Filmic, ACES Fitted, Uncharted 2:
-`renderer/Core/ToneMapping.h` + `tonemap.hlsli`) and encodes for the display into `targets.output`: the back buffer, or the 8-bit
+picture of the full size: docs/LIGHTING.md, "Drawing the scene smaller"). Shaders write linear light and never tone map or encode. `TonemapPass`
+reads it, multiplies by 2^`exposureEV`, applies the `ToneMapper` curve (Linear, Reinhard, ACES Filmic, ACES Fitted, Uncharted 2:
+`renderer/Core/ToneMapping.h` + `tonemap.hlsli`) and encodes for the display into `FramePicture::Output`: the back buffer, or the 8-bit
 texture of the `RenderView` when it was given a size (`RenderView::SetSize`; the editor's Viewport sizes the main view with
 `Renderer::SetSceneTargetSize`). A view's clear colour is linear light. A size
 request is applied at the start of the next `Render`, never mid-frame. Views are drawn one after the other, each recorded and
@@ -115,7 +130,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | t42 | `StructuredBuffer<ParticleInstance>`: every particle of the frame, 48 bytes each, VERTEX stage only; the particle quad is built from `SV_VertexID` and `SV_InstanceID` (no vertex buffer, no input layout) | `ParticlePass` |
 | t43 | `Texture2D<float>`: a copy of the depth of everything drawn before the transparent things, read by glass and water. Bound only while the transparent list holds one; while they run, the scene's own depth for `PictureDepthPass` and for particles with soft edges | `ForwardPass`, `PictureDepthPass`, `ParticlePass` |
 | t73, t74 | where the procedural sky's clouds are (`Texture2D<float>`, `EnvBake::SkyNoiseMap`) and their puffs (`Texture3D<float>`, `EnvBake::SkyBillowMap`); unbound without such a sky | `EnvironmentSystem` makes them, `sky.hlsli` and `common.hlsli` (shadows) read them |
-| t75 | those clouds, drawn (`Texture2D<float4>`; unbound = the dome draws them itself) | `CloudPass` fills it, `sky.hlsli` reads it |
+| t75 | those clouds, drawn (`Texture2D<float4>`; unbound = the dome draws them itself) | `CloudPass` fills it, `ForwardPass` (background) binds it, `sky.hlsli` reads it |
 | t50 / t51 | the bloom: the level read (the first step reads the HDR scene here) / while upsampling, the finer level the wider glow is mixed into. The tone-mapping pass reads the finished glow at t50 | `BloomPass`, `TonemapPass` |
 | t55 / t56 | temporal anti-aliasing: the smoothed picture before / the motion of the objects that moved (`Texture2D<float2>`, uv) | `TemporalPass` |
 | t57 / t58 | ambient occlusion: the half size depth, then the occlusion / the part of the scene's light that came from all around (the opaque shaders' `SV_Target1`) | `AmbientOcclusionPass` |
@@ -136,8 +151,10 @@ declared twice (`renderer/ConstantBufferTypes.h`, `common.hlsli`); the C++ side 
 | Renderer (device, ResourceCache, ShaderCache, MaterialSystem, systems, graph) | `Application` (`GetRenderer()`; `Renderer::Get()` is the primary instance) | whole run |
 | Pipelines, shared constant + structured buffers, default sampler | `ResourceCache` | whole run (a structured buffer may be replaced by a bigger one) |
 | Back buffer, depth buffer | the device | recreated on resize, which waits for the next frame to begin (`Application::TakeWindowSize`): re-fetch every frame, never cache. There is none while the graphics card is lost |
-| A view's HDR scene target | the `RenderView` | replaced when the output's size (or the window's) changes; released by `Renderer::Shutdown` |
+| A view's HDR scene target, and its depth where the output's does not fit | the `RenderView` | replaced when the output's size (or the window's) changes; released by `Renderer::Shutdown` |
 | A view's output texture + its depth (only when it has a size) | the `RenderView` (the main one: the `Renderer`) | replaced when the requested size changes; released by `Renderer::Shutdown` |
+| Textures between passes (clouds, light from all around, motion, glow, copies for glass, the outline's mask) | `TexturePool`, shared by all views | from the pass that makes one to the last that reads it, then used again; freed after 4 frames without a user |
+| What a view keeps from picture to picture (smoothed pictures, exposure) | the `RenderView` (`TemporalState`, `ExposureState`) | as long as the view |
 | Camera, batches, stats, pointers to the buffers above | `FrameContext` | one frame |
 | Meshes, materials, textures | whoever holds the `shared_ptr` | until the last holder lets go |
 
@@ -372,8 +389,9 @@ the local transform, so the editor reparents through `SceneEditing::Reparent`.
   culled by the camera, but found by each shadow view for itself.
 
 **Checklists**
-* *Add a pass:* GPU commands -> pass, data preparation -> system. Write `Reads:` / `Writes:` in its comment. If it writes
-  something others read, add one typed `FrameContext` field. `graph.AddPass<>` in `Renderer::Init` at the position it runs.
+* *Add a pass:* GPU commands -> pass, data preparation -> system. Say in `Declare` which pictures it reads, changes and makes, and nothing at all when
+  it has nothing to do (that is the place for "is it switched on"). Something new that others read is one more `FramePicture`. Take its textures from
+  `ctx.services->textures` each time and keep none. `graph.AddPass<>` in `Renderer::Init` at the position it runs; a wrong one is said in the log.
 * *A game's own code:* one function, `RegisterGameCode` (`game/GameCode.h`), which describes the game's components and adds its systems. The editor and `Game.exe` call
   the same one as they start (`GameSystems::RegisterWithGame`), so Play and the game run the same systems in the same order; the stock programs have an empty one
   (`Game/src/NoGameCode.cpp`). A system has one of two places: `BeforeMovement` (the keys are read, nothing has moved) or `AfterTriggers` (who entered is known; doors,

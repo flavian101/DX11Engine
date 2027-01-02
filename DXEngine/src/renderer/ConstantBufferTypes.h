@@ -491,7 +491,7 @@ namespace DXEngine {
         DirectX::XMFLOAT4 skyClouds2;     // xy = how far they have drifted, metres (EnvironmentSystem, every frame), zw = EnvBake::CloudEdge
         DirectX::XMFLOAT4 skyCloudFrom;   // xyz = towards what lights them, w = how tall they are
         DirectX::XMFLOAT4 skyCloudLight;  // rgb = that light on them, w = how much their puffs eat into them
-        DirectX::XMFLOAT4 skyCloudShade;  // rgb = the light on them from all around, w = pixels for one texel of ctx.clouds (EnvironmentSystem)
+        DirectX::XMFLOAT4 skyCloudShade;  // rgb = the light on them from all around, w = pixels for one texel of FramePicture::Clouds (EnvironmentSystem)
     };
     static_assert(sizeof(EnvironmentConstants) == 9 * 16 + 16 + 3 * 16 + 12 * 16, "EnvironmentConstants must match the HLSL cbuffer");
 
