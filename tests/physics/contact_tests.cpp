@@ -500,6 +500,12 @@ static void TestCharacters()
         CHECK(all.size() == 2 && all[0].c.what == C::Ended && all[1].c.what == C::Began && Touches(w, me, other));
     }
 
+    // (not the whole struct as bytes: between its members are some that nobody writes)
+    const auto same = [](const CharacterState& x, const CharacterState& y)
+    {
+        return std::memcmp(&x.feet, &y.feet, sizeof x.feet) == 0 && std::memcmp(&x.velocity, &y.velocity, sizeof x.velocity) == 0
+            && x.verticalSpeed == y.verticalSpeed && x.stepped == y.stepped && x.grounded == y.grounded;
+    };
     // stairs, slopes and borders between floors, with and without somebody listening: the same way; and it never strikes the ground it walks on
     std::vector<CharacterState> ways[2];
     for (const bool listens : { false, true })
@@ -519,7 +525,7 @@ static void TestCharacters()
         }
         CHECK(hardest < 1.0f);
     }
-    CHECK(std::memcmp(ways[0].data(), ways[1].data(), ways[0].size() * sizeof(CharacterState)) == 0 && ways[0].back().feet.z > 15);
+    CHECK(std::equal(ways[0].begin(), ways[0].end(), ways[1].begin(), ways[1].end(), same) && ways[0].back().feet.z > 15);
 }
 
 // ---- only layers that meet; and a world that nobody asks notes nothing

@@ -121,7 +121,9 @@ static void TestWhatFallsPassesThem()
         CHECK(!w.Overlaps(boxes[0]));
         if (there) { w.PlaceBody(boxes[0], { 0, 1, 0 }, { 0, 0, 0, 1 }); CHECK(!w.Overlaps(boxes[0]) && !w.Overlaps(boxes[0], true)); }
     }
-    CHECK(ways[0].size() == ways[1].size() && std::memcmp(ways[0].data(), ways[1].data(), ways[0].size() * sizeof(BodyState)) == 0);
+    // (not the whole struct as bytes: behind its last member are some that nobody writes)
+    const auto same = [](const BodyState& x, const BodyState& y) { return std::memcmp(&x, &y, offsetof(BodyState, resting)) == 0 && x.resting == y.resting; };
+    CHECK(std::equal(ways[0].begin(), ways[0].end(), ways[1].begin(), ways[1].end(), same));
 }
 
 // Alone it goes to a hair as it went when characters did not meet: its own capsule is in the way of none of its searches

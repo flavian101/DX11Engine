@@ -543,16 +543,19 @@ static void Pictures()
             w.Same(before, w.Draw(), when);
         };
 
-        // the next one can be taken away again
+        // The next one can be taken away again. Windows gives out the dead one as long as anybody has it, and a thread that is at a shader has it until it
+        // is through: seconds, on a busy computer. So this asks again until there is one, as Application does. Returns how often it asked.
         const auto another = [&]
         {
-            for (const bool removable : { false, true })                          // (the first lets go of the dead one)
-            {
-                g_Devices.removable = removable;
-                device.AssumeLost();
-                CHECK(renderer.KeepDevice());
-            }
-            CHECK(g_Devices.below != nullptr);
+            g_Devices.removable = false;                                          // (the first lets go of the dead one)
+            device.AssumeLost();
+            CHECK(renderer.KeepDevice());
+            g_Devices.removable = true;
+            device.AssumeLost();
+            int asked = 1;
+            for (; !renderer.KeepDevice() && asked < 600; ++asked) Sleep(100);
+            CHECK(!renderer.DeviceLost() && g_Devices.below != nullptr);
+            return asked;
         };
 
         // between two frames
@@ -622,6 +625,22 @@ static void Pictures()
         renderer.Present();
         CHECK(renderer.KeepDevice());
         w.Same(changed, w.Draw(), "and again");
+
+        // somebody has the dead one for a while yet: there is none until they let go of it, and then there is
+        {
+            another();
+            ID3D11Device* dead = device.GetD3D11Device();
+            dead->AddRef();
+            TakeAway(device);
+            renderer.Present();
+            CHECK(renderer.KeepDevice());
+            std::thread busy([dead] { Sleep(1500); dead->Release(); });
+            const int asked = another();
+            busy.join();
+            std::printf("asked %d times while somebody had the dead one\n", asked);
+            CHECK(asked > 1);
+            w.Same(changed, w.Draw(), "once it was let go of");
+        }
 
         // again and again, a frame or none in between: nothing is lost and nothing piles up
         const size_t textures = RHI::D3D11Texture::LiveBytes();

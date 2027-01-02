@@ -48,12 +48,13 @@ function(dx_add_test path)
     set_target_properties(${name} PROPERTIES FOLDER "Tests/${group}")
 
     add_test(NAME ${name} COMMAND ${name})
+    # a hung test fails after a while instead of blocking ctest. Those that draw compile shaders, on threads of a low priority: beside a build seven of
+    # them took two to four minutes and had nothing wrong.
     if(ARG_GPU)
-        set_tests_properties(${name} PROPERTIES LABELS gpu)
+        set_tests_properties(${name} PROPERTIES LABELS gpu TIMEOUT 400)
     else()
-        set_tests_properties(${name} PROPERTIES LABELS unit)
+        set_tests_properties(${name} PROPERTIES LABELS unit TIMEOUT 120)
     endif()
-    set_tests_properties(${name} PROPERTIES TIMEOUT 120)      # a hung test fails after two minutes instead of blocking ctest
 
     set_property(GLOBAL APPEND PROPERTY DXENGINE_ALL_TESTS ${name})
 endfunction()
@@ -176,7 +177,6 @@ dx_add_test(renderer/environment_sync_tests)    # scene environment -> sky / lig
 dx_add_test(renderer/impostor_tests)            # things far away as pictures of themselves: the views, what can be one, which of a scatter are
 dx_add_test(app/window_size_tests GPU)            # a window that changes its size in the middle of a frame: the frame ends as it began, the next one has the new size
 dx_add_test(renderer/impostor_render_tests GPU)      # ... in rendered pictures: the picture of a thing against its mesh, from all sides; --look
-set_tests_properties(impostor_render_tests PROPERTIES TIMEOUT 300)      # half a minute, most of it compiling shaders; more than one beside a build
 dx_add_test(renderer/instance_tests)            # GPU instancing: struct layouts, buffer growth, clipping, the C++ <-> HLSL binding contract
 dx_add_test(renderer/shadow_tests)              # cascade fitting, spot / point views, the atlas allocator, which lights get shadows
 dx_add_test(renderer/gpu_timings_tests)         # the GPU profiler's bookkeeping (header only)
@@ -254,7 +254,6 @@ dx_add_test(renderer/terrain_gpu_render_tests GPU)     # the GPU terrain draws t
 dx_add_test(renderer/lines_tests GPU)                   # lines over the picture (collision shapes): in front, faint behind, whole on a surface
 dx_add_test(ui/screen_render_tests GPU)                # text and pictures over the finished picture: exact colours, sharp letters, bars, pictures; --look <folder>
 dx_add_test(renderer/render_graph_gpu_tests GPU)       # every setting drawn with every pass where it belongs; textures between passes shared, freed, not piled up
-set_tests_properties(render_graph_gpu_tests PROPERTIES TIMEOUT 240)     # (it makes the shaders of every setting)
 dx_add_test(renderer/cover_tests GPU)                   # a colour and a picture over the finished picture: a fade, a loading picture
 dx_add_test(renderer/selection_outline_tests GPU)       # the outline around a selection: on the edge, fainter behind a wall, nothing elsewhere
 dx_add_test(renderer/anti_aliasing_tests GPU)          # the edges against a picture eight times as fine: still, moving camera, moving things; no trembling, no trails
@@ -272,14 +271,13 @@ dx_add_test(renderer/light_grid_render_tests GPU)       # lamps near and far lig
 dx_add_test(renderer/water_bodies_render_tests GPU)     # rivers, falls and lakes in a landscape: --look, --film, --cost
 dx_add_test(renderer/particle_picture_tests GPU)       # particles in the picture: soft edges, lit by lamps and shadowed, trails; as before without them; --look
 dx_add_test(renderer/device_lost_tests GPU)            # the graphics card is taken away and given back: everything is there again, at any moment; --look
-set_tests_properties(device_lost_tests PROPERTIES TIMEOUT 240)          # (it makes every shader of a landscape the first time)
 dx_add_test(editor/device_lost_editor_tests EDITOR GPU)    # ... under the editor's interface and the application's loop
 dx_add_test(renderer/texture_streaming_tests GPU)      # only the levels of a picture that are seen: the same frame, less memory; its size setting, in place
 dx_add_test(renderer/water_waves_render_tests GPU)      # waves on seas, lakes and rivers: they move, run downstream, calm far away and with no strength; --look, --cost
 dx_add_test(renderer/material_graph_render_tests GPU)   # node graphs of materials: nothing changed is no pixel changed; glow over time, values without shaders, a dissolve and its shadow
 add_test(NAME material_graph_render_tests_glass COMMAND material_graph_render_tests --holes-and-glass)      # its other two parts: each makes many shaders
 add_test(NAME material_graph_render_tests_dissolve COMMAND material_graph_render_tests --dissolve)
-set_tests_properties(material_graph_render_tests_glass material_graph_render_tests_dissolve PROPERTIES LABELS gpu TIMEOUT 120)
+set_tests_properties(material_graph_render_tests_glass material_graph_render_tests_dissolve PROPERTIES LABELS gpu TIMEOUT 400)
 dx_add_test(renderer/reflection_probe_tests GPU)        # Reflection probes: the right wall at the right place, blurred and summed as the exact sums say; no sky in a closed room; when they are taken
 dx_add_test(renderer/frame_benchmark GPU)      # not a test: where a big outdoor frame's time goes, CPU and GPU, printed (frame_benchmark [frames] [samples])
 dx_add_test(renderer/cliffs_render_tests GPU)      # the rock of steep ground in the picture: all over the wall, uneven, the ground beside it as it was
