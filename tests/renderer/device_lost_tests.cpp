@@ -165,7 +165,7 @@ static bool DeviceAlone()
             auto levels = texture("levels of an array", [](TextureDesc& d) { d.type = TextureType::Texture2DArray; d.arraySize = 3; d.mipLevels = 3; }, data.data());
             const size_t slice = (16 * 8 + 8 * 4 + 4 * 2) * 4;
             expect.push_back({ when + ": an array's last level", [=, &device] { return Read(device, levels.get(), 2, 2) == std::vector<uint8_t>(data.begin() + 3 * slice - 32, data.begin() + 3 * slice); } });
-            auto written = texture("written later", [](TextureDesc& d) { d.type = TextureType::Texture2DArray; d.arraySize = 2; d.mipLevels = 2; d.format = TextureFormat::RG8_UNORM; }, nullptr);
+            auto written = texture("written later", [](TextureDesc& d) { d.type = TextureType::Texture2DArray; d.arraySize = 2; d.mipLevels = 2; d.format = TextureFormat::R16_FLOAT; }, nullptr);
             CHECK(written->Update(data.data() + 11, 1, 1) && written->Update(data.data() + 50, 0, 0));
             CHECK(written->UpdateRegion(data.data() + 900, 3, 2, 5, 4));
             auto patched = std::vector<uint8_t>(data.begin() + 50, data.begin() + 50 + 16 * 8 * 2);
@@ -206,18 +206,14 @@ static bool DeviceAlone()
             SamplerDesc s;
             auto sampler = device.CreateSampler(s);
             keep.push_back(sampler);
-            expect.push_back({ when + ": a sampler", [=] { return sampler && sampler->GetNativeHandle(); } });
+            expect.push_back({ when + ": a sampler", [=] { return sampler && sampler->IsValid(); } });
         };
         fill("before", 1);
-        FenceDesc fenceDesc;
-        auto fence = device.CreateFence(fenceDesc);
-        fence->Signal(5);
         QueryDesc queryDesc;
-        queryDesc.type = QueryType::Timestamp;
         auto query = device.CreateQuery(queryDesc);
         auto readback = device.CreateTextureReadback();
         readback->Request(static_cast<ITexture*>(device.GetBackBuffer()));
-        CHECK(fence && query);
+        CHECK(query && readback);
 
         ID3D11Device* old = device.GetD3D11Device();
         old->AddRef();
@@ -230,10 +226,6 @@ static bool DeviceAlone()
         fill("while there was none", 2);                                           // does not throw
         device.Present();
         device.Resize(400, 300);
-        fence->Wait(5, 2'000'000'000ull);
-        CHECK(fence->GetCompletedValue() >= 5);
-        fence->Signal(6);
-        fence->Wait(6);
         g_Devices.refuse = 2;
         CHECK(!device.Renew() && device.IsLost());
         CHECK(!device.Renew() && device.IsLost());
@@ -284,9 +276,6 @@ static bool DeviceAlone()
         for (const Expect& e : expect) if (!e.there()) { std::printf("FAIL (%s) %s\n", removable ? "taken away" : "as if", e.what.c_str()); ++fails; }
         CHECK(device.GetBackBuffer() && device.GetBackBuffer()->GetWidth() == 400 && device.GetBackBuffer()->GetHeight() == 300 && device.GetDepthBuffer());
         CHECK(query->IsValid() && query->IsReady());                                // (nobody waits for what was measured on the old one)
-        fence->Signal(7);
-        fence->Wait(7, 5'000'000'000ull);
-        CHECK(fence->GetCompletedValue() == 7);
         std::vector<uint8_t> pixels;
         for (int i = 0; i < 200 && pixels.empty(); ++i) { readback->Request(device.GetBackBuffer()); device.Present(); readback->Latest(pixels); Sleep(1); }
         CHECK(pixels.size() == 400u * 300u * 4u);

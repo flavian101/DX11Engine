@@ -356,7 +356,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Decals (moss, cracks, footprints, painted signs) (importance 3, medium)
 
-- **What is there:** No decal code; only a TODO comment (sc/RHI/D3D11/D3D11Pipeline.cpp:169). Terrain has painted layers, not single pictures.
+- **What is there:** No decal code. Terrain has painted layers, not single pictures.
 - **Today:** A thin quad with a cut-out or blended material a centimetre above a flat surface; painted terrain layers.
 - **Others:** Unreal: Decal Actor/materials. Unity URP: Decal renderer feature. Godot: Decal node.
 - **Proposal:** DecalComponent {material, size, depth, fades with angle, order}. Forward renderer: put boxes into the existing light clusters and blend them from one atlas/array into the Surface before ShadeSurface, in one function that both EvaluateSurface (rocks, models) and Terrain.ps.hlsl (which builds its own Surface) call, so everything gets them and the lighting is right.

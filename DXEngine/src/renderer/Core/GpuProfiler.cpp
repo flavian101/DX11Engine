@@ -11,7 +11,6 @@ namespace DXEngine
         for (uint32_t i = 0; i < kFramesInFlight; ++i)
         {
             RHI::QueryDesc desc;
-            desc.type = RHI::QueryType::Timestamp;
             desc.count = 2 * GpuTimingCollector::kMaxScopes;               // begin + end per scope
             desc.debugName = "GpuProfiler frame " + std::to_string(i);
             std::shared_ptr<RHI::IQuery> query = device->CreateQuery(desc);
@@ -64,7 +63,7 @@ namespace DXEngine
         }
 
         m_Collector.BeginRecording(m_Slot);
-        cmd.BeginQuery(&query, 0);
+        cmd.BeginQuery(&query);
         m_InFrame = true;
     }
 
@@ -73,14 +72,14 @@ namespace DXEngine
         if (!m_InFrame || m_OpenScope >= 0) return;
         const int index = m_Collector.AddScope(m_Slot, name);
         if (index < 0) return;                             // the frame is full: counted as dropped
-        cmd.WriteTimestamp(m_Queries[m_Slot].get(), RHI::PipelineStage::Top, static_cast<uint32_t>(2 * index));
+        cmd.WriteTimestamp(m_Queries[m_Slot].get(), static_cast<uint32_t>(2 * index));
         m_OpenScope = index;
     }
 
     void GpuProfiler::EndScope(RHI::ICommandBuffer& cmd)
     {
         if (!m_InFrame || m_OpenScope < 0) return;
-        cmd.WriteTimestamp(m_Queries[m_Slot].get(), RHI::PipelineStage::Bottom, static_cast<uint32_t>(2 * m_OpenScope + 1));
+        cmd.WriteTimestamp(m_Queries[m_Slot].get(), static_cast<uint32_t>(2 * m_OpenScope + 1));
         m_OpenScope = -1;
     }
 
@@ -88,7 +87,7 @@ namespace DXEngine
     {
         if (!m_InFrame) return;
         EndScope(cmd);
-        cmd.EndQuery(m_Queries[m_Slot].get(), 0);
+        cmd.EndQuery(m_Queries[m_Slot].get());
         m_Collector.EndRecording(m_Slot);
         m_InFrame = false;
     }

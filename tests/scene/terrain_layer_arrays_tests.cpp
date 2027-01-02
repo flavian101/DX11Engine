@@ -26,20 +26,14 @@ struct NamedTexture : RHI::ITexture
     uint32_t size;
     const std::string& GetDebugName() const override { return name; }
     void SetDebugName(const std::string& n) override { name = n; }
-    uint64_t GetGPUHandle() const override { return 0; }
     size_t GetMemoryUsage() const override { return 0; }
     bool IsValid() const override { return true; }
-    RHI::TextureType GetType() const override { return RHI::TextureType::Texture2D; }
     RHI::TextureFormat GetFormat() const override { return RHI::TextureFormat::RGBA8_UNORM; }
     uint32_t GetWidth() const override { return size; }
     uint32_t GetHeight() const override { return size; }
-    uint32_t GetDepth() const override { return 1; }
     uint32_t GetMipLevels() const override { return 1; }
-    uint32_t GetArraySize() const override { return 1; }
-    uint32_t GetSampleCount() const override { return 1; }
     bool Update(const void*, uint32_t, uint32_t) override { return true; }
     bool GenerateMips() override { return true; }
-    bool ReadPixels(void*, uint32_t, uint32_t) override { return false; }
     void* GetNativeHandle() const override { return nullptr; }
 };
 

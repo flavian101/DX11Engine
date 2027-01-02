@@ -285,8 +285,7 @@ namespace DXEngine
             desc.addressU   = RHI::AddressMode::Clamp;
             desc.addressV   = RHI::AddressMode::Clamp;
             desc.addressW   = RHI::AddressMode::Clamp;
-            desc.enableComparison = true;
-            desc.comparisonFunc   = RHI::ComparisonFunc::LessEqual;   // lit when  reference depth <= stored depth
+            desc.comparison = true;                          // lit when  reference depth <= stored depth
             desc.debugName  = "ShadowComparison";
             m_ShadowSampler = m_Device->CreateSampler(desc);
         }

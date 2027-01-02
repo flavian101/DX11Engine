@@ -181,7 +181,7 @@ namespace DXEngine
             return;
         }
 
-        cmd->SetIndexBuffer(m_IndexBuffer->buffer.get(), 0, 0);
+        cmd->SetIndexBuffer(m_IndexBuffer->buffer.get());
     }
 
     void MeshBuffers::Release()

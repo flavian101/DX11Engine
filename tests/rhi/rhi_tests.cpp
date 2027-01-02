@@ -34,18 +34,6 @@ static void TestStructuredBufferNeedsAGoodStride()
     d.stride = 64; d.size = 64 * 10 + 4;                    CHECK(!ValidateBufferDesc(d).empty());   // not a whole number of elements
 }
 
-static void TestUnorderedAccessIsForStorageOnly()
-{
-    BufferDesc d = LightBuffer();
-    d.allowUnorderedAccess = true;
-    CHECK(ValidateBufferDesc(d).empty());
-
-    BufferDesc v;
-    v.type = BufferType::Vertex; v.usage = BufferUsage::Dynamic; v.size = 128;
-    v.allowUnorderedAccess = true;
-    CHECK(!ValidateBufferDesc(v).empty());
-}
-
 static void TestStaticBuffersNeedData()
 {
     const float data[4] = { 0, 1, 2, 3 };
@@ -54,10 +42,6 @@ static void TestStaticBuffersNeedData()
     CHECK(!ValidateBufferDesc(v).empty());
     v.initialData = data;
     CHECK(ValidateBufferDesc(v).empty());
-
-    BufferDesc gpu = LightBuffer();      // a GPU-written structured buffer is never "static"
-    gpu.usage = BufferUsage::Static; gpu.allowUnorderedAccess = true;
-    CHECK(ValidateBufferDesc(gpu).empty());
 }
 
 static void TestZeroSizeAndNaming()
@@ -74,7 +58,6 @@ int main()
     struct { const char* name; void (*fn)(); } tests[] = {
         { "buffers: dynamic structured buffer is valid",   TestDynamicStructuredBufferIsValid },
         { "buffers: structured buffer stride rules",       TestStructuredBufferNeedsAGoodStride },
-        { "buffers: unordered access is Storage-only",     TestUnorderedAccessIsForStorageOnly },
         { "buffers: static buffers need initial data",     TestStaticBuffersNeedData },
         { "buffers: zero size, message names the buffer",  TestZeroSizeAndNaming },
     };

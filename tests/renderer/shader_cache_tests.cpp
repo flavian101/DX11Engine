@@ -40,17 +40,11 @@ void operator delete(void* p, size_t) noexcept { std::free(p); }
 struct FakeShader : RHI::IShader
 {
     explicit FakeShader(RHI::ShaderStage s, std::string n) : stage(s), name(std::move(n)) {}
-    RHI::ShaderStage stage; std::string name; RHI::IShader::ReflectionData reflection;
+    RHI::ShaderStage stage; std::string name;
     const std::string& GetDebugName() const override { return name; }
     void SetDebugName(const std::string& n) override { name = n; }
-    uint64_t GetGPUHandle() const override { return 0; }
-    size_t GetMemoryUsage() const override { return 0; }
     bool IsValid() const override { return true; }
-    RHI::ShaderStage GetStage() const override { return stage; }
-    const void* GetBytecode() const override { return nullptr; }
-    size_t GetBytecodeSize() const override { return 0; }
     bool IsCompiled() const override { return true; }
-    const ReflectionData& GetReflection() const override { return reflection; }
 };
 
 struct FakeTexture : RHI::ITexture
@@ -58,20 +52,14 @@ struct FakeTexture : RHI::ITexture
     std::string name = "t";
     const std::string& GetDebugName() const override { return name; }
     void SetDebugName(const std::string& n) override { name = n; }
-    uint64_t GetGPUHandle() const override { return 0; }
     size_t GetMemoryUsage() const override { return 0; }
     bool IsValid() const override { return true; }
-    RHI::TextureType GetType() const override { return RHI::TextureType{}; }
     RHI::TextureFormat GetFormat() const override { return RHI::TextureFormat{}; }
     uint32_t GetWidth() const override { return 1; }
     uint32_t GetHeight() const override { return 1; }
-    uint32_t GetDepth() const override { return 1; }
     uint32_t GetMipLevels() const override { return 1; }
-    uint32_t GetArraySize() const override { return 1; }
-    uint32_t GetSampleCount() const override { return 1; }
     bool Update(const void*, uint32_t, uint32_t) override { return true; }
     bool GenerateMips() override { return true; }
-    bool ReadPixels(void*, uint32_t, uint32_t) override { return true; }
     void* GetNativeHandle() const override { return nullptr; }
 };
 
@@ -106,14 +94,10 @@ struct FakeDevice : RHI::IGraphicsDevice
     }
     std::shared_ptr<RHI::IPipeline> CreatePipeline(const RHI::PipelineDesc&) override { return nullptr; }
     std::shared_ptr<RHI::ISampler> CreateSampler(const RHI::SamplerDesc&) override { return nullptr; }
-    std::shared_ptr<RHI::IRenderPass> CreateRenderPass(const RHI::RenderPassDesc&) override { return nullptr; }
-    std::shared_ptr<RHI::IFence> CreateFence(const RHI::FenceDesc&) override { return nullptr; }
     std::shared_ptr<RHI::IQuery> CreateQuery(const RHI::QueryDesc&) override { return nullptr; }
     std::shared_ptr<RHI::ICommandBuffer> CreateCommandBuffer() override { return nullptr; }
     void Submit(RHI::ICommandBuffer*) override {}
-    void Submit(RHI::ICommandBuffer**, uint32_t, RHI::IFence*) override {}
     void Present() override {}
-    void WaitIdle() override {}
     RHI::GraphicsAPI GetAPI() const override { return RHI::GraphicsAPI::DirectX11; }
     const RHI::DeviceCapability& GetCapabilities() const override { return capability; }
     void* GetnativeDevice() const override { return nullptr; }
@@ -122,9 +106,7 @@ struct FakeDevice : RHI::IGraphicsDevice
     RHI::ITexture* GetDepthBuffer() override { return nullptr; }
     uint32_t GetBackBufferWidth() const override { return 0; }
     uint32_t GetBackBufferHeight() const override { return 0; }
-    uint32_t GetCurrentBackBufferIndex() const override { return 0; }
     MemoryStats GetMemoryStats() const override { return MemoryStats{}; }
-    uint64_t GetTimestampFrequency() const override { return 1; }
     void SetVSync(bool) override {}
     bool IsVSync() const override { return false; }
     std::shared_ptr<RHI::ITextureReadback> CreateTextureReadback() override { return nullptr; }

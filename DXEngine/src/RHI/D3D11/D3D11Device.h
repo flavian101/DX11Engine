@@ -24,21 +24,17 @@ namespace DXEngine::RHI
 
 		std::shared_ptr<IBuffer> CreateBuffer(const BufferDesc& desc) override;
 		std::shared_ptr<ITexture> CreateTexture(const TextureDesc& desc) override;
-		std::shared_ptr<IShader> CreateShader(const ShaderDesc& desc) override;			///Fix The memory stat calculation 
+		std::shared_ptr<IShader> CreateShader(const ShaderDesc& desc) override;
 		std::shared_ptr<IPipeline> CreatePipeline(const PipelineDesc& desc) override;
 		std::shared_ptr<ISampler> CreateSampler(const SamplerDesc& desc) override;
 
 		std::shared_ptr<ICommandBuffer> CreateCommandBuffer() override;
-		std::shared_ptr<IRenderPass> CreateRenderPass(const RenderPassDesc& desc) override;
-		std::shared_ptr<IFence> CreateFence(const FenceDesc& desc) override;
 		std::shared_ptr<IQuery> CreateQuery(const QueryDesc& desc) override;
 		std::shared_ptr<ITextureReadback> CreateTextureReadback() override;
 
 		void Submit(ICommandBuffer* cmd) override;
-		void Submit(ICommandBuffer** cmds, uint32_t count, IFence* signalFence = nullptr) override;
 
 		void Present() override;
-		void WaitIdle() override;
 
 		GraphicsAPI GetAPI()const override { return GraphicsAPI::DirectX11; }
 		const DeviceCapability& GetCapabilities()const override { return m_Capabilities; }
@@ -55,9 +51,7 @@ namespace DXEngine::RHI
 
 		//Device info
 		void* GetnativeDevice() const override { return m_Device.Get(); }
-		uint32_t GetCurrentBackBufferIndex() const override { return 0; } //D3D11 does not expose this
 		MemoryStats GetMemoryStats() const override;
-		uint64_t GetTimestampFrequency() const override;
 
 		void SetVSync(bool enabled) override { m_VSync = enabled; }
 		bool IsVSync() const override { return m_VSync; }

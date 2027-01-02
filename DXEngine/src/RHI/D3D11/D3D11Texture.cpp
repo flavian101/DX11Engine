@@ -19,36 +19,22 @@ namespace DXEngine::RHI
         g_LiveBytes -= m_CountedBytes;
         if (m_CountedBytes) --g_LiveCount;
     }
-	static bool IsDepthFormat(TextureFormat format) {
-		return format == TextureFormat::D24_UNORM_S8_UINT ||
-			format == TextureFormat::D32_FLOAT ||
-			format == TextureFormat::D16_UNORM;
-	}
-
 	// The DXGI format of a COLOUR view (and of colour resources). Every TextureFormat is mapped here:
 	// the old table silently turned anything it did not know into RGBA8_UNORM.
 	static DXGI_FORMAT GetDXGIFormat(TextureFormat format) {
 		switch (format) {
 		case TextureFormat::RGBA8_UNORM: return DXGI_FORMAT_R8G8B8A8_UNORM;
 		case TextureFormat::RGBA8_SRGB: return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-		case TextureFormat::BGRA8_UNORM: return DXGI_FORMAT_B8G8R8A8_UNORM;
 		case TextureFormat::RGBA16_FLOAT: return DXGI_FORMAT_R16G16B16A16_FLOAT;
 		case TextureFormat::RGBA32_FLOAT: return DXGI_FORMAT_R32G32B32A32_FLOAT;
 		case TextureFormat::R8_UNORM: return DXGI_FORMAT_R8_UNORM;
-		case TextureFormat::RG8_UNORM: return DXGI_FORMAT_R8G8_UNORM;
 		case TextureFormat::R16_FLOAT: return DXGI_FORMAT_R16_FLOAT;
 		case TextureFormat::RG16_FLOAT: return DXGI_FORMAT_R16G16_FLOAT;
 		case TextureFormat::R32_FLOAT: return DXGI_FORMAT_R32_FLOAT;
 		case TextureFormat::RG32_FLOAT: return DXGI_FORMAT_R32G32_FLOAT;
-		case TextureFormat::RGB32_FLOAT: return DXGI_FORMAT_R32G32B32_FLOAT;
 		case TextureFormat::R11G11B10_FLOAT: return DXGI_FORMAT_R11G11B10_FLOAT;
 		case TextureFormat::D24_UNORM_S8_UINT: return DXGI_FORMAT_D24_UNORM_S8_UINT;
 		case TextureFormat::D32_FLOAT: return DXGI_FORMAT_D32_FLOAT;
-		case TextureFormat::D16_UNORM: return DXGI_FORMAT_D16_UNORM;
-		case TextureFormat::BC1_UNORM: return DXGI_FORMAT_BC1_UNORM;
-		case TextureFormat::BC3_UNORM: return DXGI_FORMAT_BC3_UNORM;
-		case TextureFormat::BC5_UNORM: return DXGI_FORMAT_BC5_UNORM;
-		case TextureFormat::BC6H_UFLOAT: return DXGI_FORMAT_BC6H_UF16;
 		case TextureFormat::BC7_UNORM: return DXGI_FORMAT_BC7_UNORM;
 		case TextureFormat::BC7_SRGB: return DXGI_FORMAT_BC7_UNORM_SRGB;
 		default: return DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -66,20 +52,18 @@ namespace DXEngine::RHI
 		switch (format) {
 		case TextureFormat::D24_UNORM_S8_UINT: return DXGI_FORMAT_R24G8_TYPELESS;
 		case TextureFormat::D32_FLOAT:         return DXGI_FORMAT_R32_TYPELESS;
-		case TextureFormat::D16_UNORM:         return DXGI_FORMAT_R16_TYPELESS;
 		default:                               return GetDXGIFormat(format);
 		}
 	}
 
 	static DXGI_FORMAT GetDSVFormat(TextureFormat format) {
-		return GetDXGIFormat(format);   // D24_UNORM_S8_UINT / D32_FLOAT / D16_UNORM
+		return GetDXGIFormat(format);   // D24_UNORM_S8_UINT / D32_FLOAT
 	}
 
 	static DXGI_FORMAT GetSRVFormat(TextureFormat format) {
 		switch (format) {
 		case TextureFormat::D24_UNORM_S8_UINT: return DXGI_FORMAT_R24_UNORM_X8_TYPELESS;   // depth bits
 		case TextureFormat::D32_FLOAT:         return DXGI_FORMAT_R32_FLOAT;
-		case TextureFormat::D16_UNORM:         return DXGI_FORMAT_R16_UNORM;
 		default:                               return GetDXGIFormat(format);
 		}
 	}
@@ -90,36 +74,23 @@ namespace DXEngine::RHI
 		case TextureFormat::RGBA16_FLOAT:       return 8;
 		case TextureFormat::RGBA32_FLOAT:       return 16;
 		case TextureFormat::R8_UNORM:           return 1;
-		case TextureFormat::RG8_UNORM:          return 2;
 		case TextureFormat::D24_UNORM_S8_UINT:  return 4;  // 3 bytes depth + 1 byte stencil
 		case TextureFormat::D32_FLOAT:          return 4;
-		case TextureFormat::D16_UNORM:          return 2;
 		case TextureFormat::RGBA8_SRGB:         return 4;
-		case TextureFormat::BGRA8_UNORM:        return 4;
 		case TextureFormat::R16_FLOAT:          return 2;
 		case TextureFormat::RG16_FLOAT:         return 4;
 		case TextureFormat::R32_FLOAT:          return 4;
 		case TextureFormat::RG32_FLOAT:         return 8;
-		case TextureFormat::RGB32_FLOAT:        return 12;
 		case TextureFormat::R11G11B10_FLOAT:    return 4;
-		case TextureFormat::BC6H_UFLOAT:        return 16; // Compressed: 16 bytes per 4x4 block
 		case TextureFormat::BC7_UNORM:          return 16; // Compressed: 16 bytes per 4x4 block
 		case TextureFormat::BC7_SRGB:           return 16;
-		case TextureFormat::BC1_UNORM:          return 8;  // Compressed: 8 bytes per 4x4 block
-		case TextureFormat::BC3_UNORM:          return 16;  // Compressed: 16 bytes per 4x4 block
-		case TextureFormat::BC5_UNORM:          return 16;  // Compressed: 16 bytes per 4x4 block
 		default:                                return -1; // Unknown format
 		}
 	}
 
     static bool IsCompressedFormat(TextureFormat format)
     {
-        return format == TextureFormat::BC1_UNORM ||
-            format == TextureFormat::BC3_UNORM ||
-            format == TextureFormat::BC5_UNORM ||
-            format == TextureFormat::BC6H_UFLOAT ||
-            format == TextureFormat::BC7_UNORM ||
-            format == TextureFormat::BC7_SRGB;
+        return format == TextureFormat::BC7_UNORM || format == TextureFormat::BC7_SRGB;
     }
 
     D3D11Texture::D3D11Texture(ID3D11Device* device, const TextureDesc& desc)
@@ -469,29 +440,9 @@ namespace DXEngine::RHI
         return mipLevel < 32 ? std::max(1u, baseDimension >> mipLevel) : 1u;
     }
 
-    size_t D3D11Texture::CalculateCompressedSize(TextureFormat format, uint32_t width, uint32_t height)
+    size_t D3D11Texture::CalculateCompressedSize(uint32_t width, uint32_t height)
     {
-        uint32_t blocksWide = (width + 3) / 4;
-        uint32_t blocksHigh = (height + 3) / 4;
-        uint32_t blockCount = blocksWide * blocksHigh;
-
-        size_t bytesPerBlock = 0;
-        switch (format) {
-        case TextureFormat::BC1_UNORM:
-            bytesPerBlock = 8;
-            break;
-        case TextureFormat::BC3_UNORM:
-        case TextureFormat::BC5_UNORM:
-        case TextureFormat::BC6H_UFLOAT:
-        case TextureFormat::BC7_UNORM:
-        case TextureFormat::BC7_SRGB:
-            bytesPerBlock = 16;
-            break;
-        default:
-            return 0;
-        }
-
-        return blockCount * bytesPerBlock;
+        return static_cast<size_t>((width + 3) / 4) * ((height + 3) / 4) * 16;      // BC7: 16 bytes for 4x4 pixels
     }
 
     bool D3D11Texture::TakeLevels(ITexture& other)
@@ -572,7 +523,7 @@ namespace DXEngine::RHI
         const auto bytes = [&](uint32_t mip)
         {
             const uint32_t width = CalculateMipSize(m_Desc.width, mip), height = CalculateMipSize(m_Desc.height, mip);
-            const size_t plane = IsCompressedFormat(m_Desc.format) ? CalculateCompressedSize(m_Desc.format, width, height)
+            const size_t plane = IsCompressedFormat(m_Desc.format) ? CalculateCompressedSize(width, height)
                                                                    : static_cast<size_t>(width) * height * GetBytesPerPixel(m_Desc.format);
             return plane * (volume ? CalculateMipSize(m_Desc.depth, mip) : 1u);
         };
@@ -600,72 +551,6 @@ namespace DXEngine::RHI
         const D3D11_BOX box{ x, y, 0, x + width, y + height, 1 };
         m_Context->UpdateSubresource(m_Texture2D.Get(), 0, &box, data, width * GetBytesPerPixel(m_Desc.format), 0);
         return true;
-    }
-
-    bool D3D11Texture::ReadPixels(void* outData, uint32_t mipLevel, uint32_t arraySlice)
-    {
-        if (!outData || !m_Texture2D)
-        {
-            Log::Warning("RHI", "D3D11Texture: Cannot Read pixles as either outData or m_Texture2D in null");
-            return false;
-        }
-        if (mipLevel < m_Desc.firstLevel) return false;
-        mipLevel -= m_Desc.firstLevel;
-
-        // Create staging texture
-        D3D11_TEXTURE2D_DESC texDesc;
-        m_Texture2D->GetDesc(&texDesc);
-
-        texDesc.Usage = D3D11_USAGE_STAGING;
-        texDesc.BindFlags = 0;
-        texDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        texDesc.MiscFlags = 0;
-
-        ComPtr<ID3D11Texture2D> stagingTexture;
-        HRESULT hr = m_Device->CreateTexture2D(&texDesc, nullptr, stagingTexture.GetAddressOf());
-        if (FAILED(hr))
-            return false;
-
-        // Copy texture to staging
-        uint32_t subresource = D3D11CalcSubresource(mipLevel, arraySlice, m_Desc.mipLevels);
-        m_Context->CopySubresourceRegion(
-            stagingTexture.Get(), subresource,
-            0, 0, 0,
-            m_Texture2D.Get(), subresource,
-            nullptr
-        );
-
-        // Map and read
-        D3D11_MAPPED_SUBRESOURCE mapped;
-        hr = m_Context->Map(stagingTexture.Get(), subresource, D3D11_MAP_READ, 0, &mapped);
-        if (FAILED(hr))
-            return false;
-
-        // Calculate size and copy
-        uint32_t width = CalculateMipSize(m_Desc.width, mipLevel);
-        uint32_t height = CalculateMipSize(m_Desc.height, mipLevel);
-
-        if (IsCompressedFormat(m_Desc.format)) {
-            size_t size = CalculateCompressedSize(m_Desc.format, width, height);
-            memcpy(outData, mapped.pData, size);
-        }
-        else {
-            uint32_t bytesPerPixel = GetBytesPerPixel(m_Desc.format);
-            uint32_t rowSize = width * bytesPerPixel;
-
-            for (uint32_t row = 0; row < height; ++row) {
-                memcpy(
-                    static_cast<uint8_t*>(outData) + row * rowSize,
-                    static_cast<const uint8_t*>(mapped.pData) + row * mapped.RowPitch,
-                    rowSize
-                );
-            }
-        }
-
-        m_Context->Unmap(stagingTexture.Get(), subresource);
-        return true;
-
-        return false;
     }
 
     bool D3D11Texture::GenerateMips() {
@@ -697,7 +582,7 @@ namespace DXEngine::RHI
 
             for (uint32_t mip = 0; mip < m_Desc.mipLevels; ++mip) {
                 if (IsCompressedFormat(m_Desc.format)) {
-                    totalSize += CalculateCompressedSize(m_Desc.format, width, height) * depth;
+                    totalSize += CalculateCompressedSize(width, height) * depth;
                 }
                 else {
                     totalSize += width * height * depth * GetBytesPerPixel(m_Desc.format);
@@ -713,7 +598,7 @@ namespace DXEngine::RHI
 
             for (uint32_t mip = 0; mip < m_Desc.mipLevels; ++mip) {
                 if (IsCompressedFormat(m_Desc.format)) {
-                    totalSize += CalculateCompressedSize(m_Desc.format, width, height);
+                    totalSize += CalculateCompressedSize(width, height);
                 }
                 else {
                     totalSize += width * height * GetBytesPerPixel(m_Desc.format);

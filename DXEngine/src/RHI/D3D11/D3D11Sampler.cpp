@@ -27,13 +27,8 @@ namespace DXEngine::RHI
         samplerDesc.AddressW = GetD3DAddressMode(desc.addressW);
         samplerDesc.MipLODBias = desc.mipLODBias;
         samplerDesc.MaxAnisotropy = desc.maxAnisotropy;
-        samplerDesc.ComparisonFunc = GetD3DComparisonFunc(desc.comparisonFunc);
-        samplerDesc.BorderColor[0] = desc.borderColor[0];
-        samplerDesc.BorderColor[1] = desc.borderColor[1];
-        samplerDesc.BorderColor[2] = desc.borderColor[2];
-        samplerDesc.BorderColor[3] = desc.borderColor[3];
-        samplerDesc.MinLOD = desc.minLOD;
-        samplerDesc.MaxLOD = desc.maxLOD;
+        samplerDesc.ComparisonFunc = desc.comparison ? D3D11_COMPARISON_LESS_EQUAL : D3D11_COMPARISON_NEVER;
+        samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;              // every level there is
 
         HRESULT hr = device->CreateSamplerState(&samplerDesc, m_Sampler.GetAddressOf());
         if (FAILED(hr)) return false;
@@ -61,7 +56,7 @@ namespace DXEngine::RHI
         if (desc.minFilter == FilterMode::Anisotropic ||
             desc.magFilter == FilterMode::Anisotropic)
         {
-            return desc.enableComparison ?
+            return desc.comparison ?
                 D3D11_FILTER_COMPARISON_ANISOTROPIC :
                 D3D11_FILTER_ANISOTROPIC;
         }
@@ -70,7 +65,7 @@ namespace DXEngine::RHI
         bool magPoint = (desc.magFilter == FilterMode::Point);
         bool mipPoint = (desc.mipFilter == FilterMode::Point);
 
-        if (desc.enableComparison)
+        if (desc.comparison)
         {
             if (minPoint && magPoint && mipPoint)
                 return D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
@@ -110,30 +105,6 @@ namespace DXEngine::RHI
 
     D3D11_TEXTURE_ADDRESS_MODE D3D11Sampler::GetD3DAddressMode(AddressMode mode)
     {
-        switch (mode)
-        {
-        case AddressMode::Wrap:   return D3D11_TEXTURE_ADDRESS_WRAP;
-        case AddressMode::Mirror: return D3D11_TEXTURE_ADDRESS_MIRROR;
-        case AddressMode::Clamp:  return D3D11_TEXTURE_ADDRESS_CLAMP;
-        case AddressMode::Border: return D3D11_TEXTURE_ADDRESS_BORDER;
-        default:                  return D3D11_TEXTURE_ADDRESS_WRAP;
-        }
+        return mode == AddressMode::Clamp ? D3D11_TEXTURE_ADDRESS_CLAMP : D3D11_TEXTURE_ADDRESS_WRAP;
     }
-
-    D3D11_COMPARISON_FUNC D3D11Sampler::GetD3DComparisonFunc(ComparisonFunc func)
-    {
-        switch (func)
-        {
-        case ComparisonFunc::Never:        return D3D11_COMPARISON_NEVER;
-        case ComparisonFunc::Less:         return D3D11_COMPARISON_LESS;
-        case ComparisonFunc::Equal:        return D3D11_COMPARISON_EQUAL;
-        case ComparisonFunc::LessEqual:    return D3D11_COMPARISON_LESS_EQUAL;
-        case ComparisonFunc::Greater:      return D3D11_COMPARISON_GREATER;
-        case ComparisonFunc::NotEqual:     return D3D11_COMPARISON_NOT_EQUAL;
-        case ComparisonFunc::GreaterEqual: return D3D11_COMPARISON_GREATER_EQUAL;
-        case ComparisonFunc::Always:       return D3D11_COMPARISON_ALWAYS;
-        default:                           return D3D11_COMPARISON_NEVER;
-        }
-    }
-
 }

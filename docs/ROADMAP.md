@@ -150,6 +150,10 @@ declared twice (`renderer/ConstantBufferTypes.h`, `common.hlsli`); the C++ side 
 3. Commands take raw pointers: the resource must outlive command execution (until `Submit` returns).
 4. No long-term raw pointers in application code.
 
+The layer holds what something draws with, and no more: textures, buffers, vertex and pixel shaders, pipelines, samplers, draws, copies, timestamps, and reading a
+texture back. Compute and geometry shaders, render passes, fences, indirect draws and other graphics APIs were once declared there, mostly as empty functions, and
+were taken out: each comes back together with the first thing that needs it, shaped by that. Direct3D 11 draws at once, so `Begin`, `End` and `Submit` do nothing.
+
 ### When the graphics card is lost
 
 Windows takes the device away when the driver is updated, or when it hung and was started again. Everything on the card is gone then. The engine starts again on the

@@ -184,13 +184,6 @@ namespace DXEngine::RHI
 		return Made<D3D11CommandBuffer>();
 	}
 
-	std::shared_ptr<IRenderPass> D3D11Device::CreateRenderPass(const RenderPassDesc& desc)
-	{
-		//D3D11 does not have explicit render passes, so we return an empty implementation
-		Log::Trace("RHI", "D3D11Device::CreateRenderPass - Render passes are implicit in D3D11");
-		return nullptr;
-	}
-
 	bool D3D11Device::ReadTexture(ITexture* texture, uint32_t mipLevel, uint32_t arraySlice, std::vector<uint8_t>& outPixels)
 	{
 		outPixels.clear();
@@ -238,13 +231,6 @@ namespace DXEngine::RHI
 		return true;
 	}
 
-	std::shared_ptr<IFence> D3D11Device::CreateFence(const FenceDesc& desc)
-	{
-		// D3D11 has no fences: an EVENT query is the equivalent (see D3D11Fence)
-		auto fence = Made<D3D11Fence>(desc);
-		return fence->IsValid() ? fence : nullptr;
-	}
-
 	std::shared_ptr<ITextureReadback> D3D11Device::CreateTextureReadback()
 	{
 		return Made<D3D11Readback>();
@@ -267,20 +253,6 @@ namespace DXEngine::RHI
 		// In D3D11, commands are immediately executed, so nothing to do here
 	}
 
-	void D3D11Device::Submit(ICommandBuffer** cmds, uint32_t count, IFence* signalFence)
-	{
-		//D3D11 note: commands execute immediately, so this is mostly a no-op
-		// we process them for API compatibility
-		for (uint32_t i = 0; i < count; i++)
-		{
-			Submit(cmds[i]); //call single submit for each command buffer
-		}
-
-		// the fence reaches its next value when the GPU has finished everything submitted so far
-		if (signalFence)
-			signalFence->Signal(signalFence->GetLastSignaledValue() + 1);
-	}
-
 	// Three, not two: with V-Sync a frame that takes a little longer than a refresh then goes on to the next one while the finished one waits
 	// for the screen. With two there is nothing to draw into until the screen lets one go: a 20 ms frame came out at 30 a second, and the
 	// graphics card stood idle for the rest of the time.
@@ -294,11 +266,6 @@ namespace DXEngine::RHI
 		if (m_Lost || !m_SwapChain) return;
 		CheckLost(m_SwapChain->Present(m_VSync ? 1 : 0, flags));
 		CheckLost(m_Device->GetDeviceRemovedReason());   // (Present may go on answering that all is well)
-	}
-
-	void D3D11Device::WaitIdle()
-	{
-		// D3D11 doesn't need explicit synchronization
 	}
 
 	void D3D11Device::Resize(uint32_t width, uint32_t height)
@@ -350,10 +317,6 @@ namespace DXEngine::RHI
 
 			if (adapter)
 			{
-				DXGI_ADAPTER_DESC adapterDesc;
-				adapter->GetDesc(&adapterDesc);
-
-				stats.totalAllocated = adapterDesc.DedicatedVideoMemory;
 				ComPtr<IDXGIAdapter3> adapter3;
 				DXGI_QUERY_VIDEO_MEMORY_INFO info{};
 				if (SUCCEEDED(adapter.As(&adapter3)) && SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)))
@@ -365,38 +328,7 @@ namespace DXEngine::RHI
 		}
 		stats.textureMemory = D3D11Texture::LiveBytes();
 		stats.textureCount = D3D11Texture::LiveCount();
-		stats.totalUsed = stats.textureMemory;
 		return stats;
-	}
-
-	uint64_t D3D11Device::GetTimestampFrequency() const
-	{
-		// D3D11 timestamp frequency
-			// Query using ID3D11Query with D3D11_QUERY_TIMESTAMP_DISJOINT
-
-		D3D11_QUERY_DESC queryDesc = {};
-		queryDesc.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
-
-		ComPtr<ID3D11Query> query;
-		HRESULT hr = m_Device->CreateQuery(&queryDesc, &query);
-
-		if (SUCCEEDED(hr))
-		{
-			m_Context->Begin(query.Get());
-			m_Context->End(query.Get());
-
-			D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjointData;
-			while (m_Context->GetData(query.Get(), &disjointData, sizeof(disjointData), 0) == S_FALSE)
-			{
-				// Wait for data
-			}
-
-			if (!disjointData.Disjoint && disjointData.Frequency != 0)
-				return disjointData.Frequency;
-		}
-
-		// Fallback: typical value is 10MHz
-		return 10000000;
 	}
 
 	namespace
@@ -580,10 +512,6 @@ namespace DXEngine::RHI
 	void D3D11Device::QueryCapabilities()
 	{
 		m_Capabilities.maxTextureSize = 16384;
-		m_Capabilities.maxAnisotropy = 16;
-		m_Capabilities.supportsCompute = true;
-		m_Capabilities.supportsGeometryShaders = true;
-		m_Capabilities.supportsTessellation = true;
 		m_Capabilities.deviceName = m_AdapterName.empty() ? std::string("D3D11 Device") : m_AdapterName;
 	}
 

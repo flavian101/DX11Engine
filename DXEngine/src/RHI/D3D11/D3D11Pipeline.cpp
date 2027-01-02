@@ -69,9 +69,6 @@ namespace DXEngine::RHI
 		          CreateBlendState(device, m_Desc);
 		return m_Valid;
 	}
-	void D3D11Pipeline::Apply(ID3D11DeviceContext* context) const
-	{
-	}
 	bool D3D11Pipeline::CreateInputLayout(ID3D11Device* device, const PipelineDesc& desc)
 	{
 		if (desc.inputLayout.empty())
@@ -116,30 +113,22 @@ namespace DXEngine::RHI
 		D3D11_RASTERIZER_DESC rasterizerDesc = {};
 		rasterizerDesc.FillMode = desc.rasterizer.wireframe? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID;
 		rasterizerDesc.CullMode = GetD3DCullMode(desc.rasterizer.cullMode);
-		rasterizerDesc.FrontCounterClockwise = static_cast<BOOL>(desc.rasterizer.frontCounterClockwise);
-		// These used to be hard-coded (0 / TRUE / FALSE) even though RasterizerState has the fields: a pipeline that
-		// asked for a depth bias silently got none. The defaults of RasterizerState are the old hard-coded values,
-		// so every existing pipeline is unchanged.
 		rasterizerDesc.DepthBias = desc.rasterizer.depthBias;
-		rasterizerDesc.DepthBiasClamp = desc.rasterizer.depthBiasClamp;
 		rasterizerDesc.SlopeScaledDepthBias = desc.rasterizer.slopeScaledDepthBias;
-		rasterizerDesc.DepthClipEnable = static_cast<BOOL>(desc.rasterizer.depthClipEnable);
+		rasterizerDesc.DepthClipEnable = TRUE;
 		rasterizerDesc.ScissorEnable = static_cast<BOOL>(desc.rasterizer.scissorEnable);
-		rasterizerDesc.MultisampleEnable = static_cast<BOOL>(desc.rasterizer.multisampleEnable);
-		rasterizerDesc.AntialiasedLineEnable = static_cast<BOOL>(desc.rasterizer.antialiasedLineEnable);
 
 		HRESULT hr = device->CreateRasterizerState(&rasterizerDesc, m_RasterizerState.GetAddressOf());
 		return SUCCEEDED(hr);
 	}
 	bool D3D11Pipeline::CreateDepthStencilState(ID3D11Device* device, const PipelineDesc& desc)
 	{
-		//The stencil is Off So improvement of Description is required to turn on On request 
 		D3D11_DEPTH_STENCIL_DESC depthStencilDesc = {};
 		depthStencilDesc.DepthEnable = (desc.depthTest != DepthTestMode::None);
 		depthStencilDesc.DepthWriteMask = desc.depthWrite ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
 		depthStencilDesc.DepthFunc = GetD3DComparisonFunc(desc.depthTest);
 
-		depthStencilDesc.StencilEnable = FALSE;
+		depthStencilDesc.StencilEnable = FALSE;           // (nothing here draws with a stencil; what follows is D3D11's own default)
 		depthStencilDesc.StencilReadMask = 0xFF;
 		depthStencilDesc.StencilWriteMask = 0xFF;
 
@@ -160,7 +149,6 @@ namespace DXEngine::RHI
 	}
 	bool D3D11Pipeline::CreateBlendState(ID3D11Device* device, const PipelineDesc& desc)
 	{
-		//To add Support for Multiple RenderTargets later for (particles,lighting,decals,and post-processing and others)
 		D3D11_BLEND_DESC blendDesc = {};
 		blendDesc.AlphaToCoverageEnable = FALSE;
 		blendDesc.IndependentBlendEnable = FALSE;
@@ -253,28 +241,4 @@ namespace DXEngine::RHI
 		default: return D3D11_COMPARISON_LESS;
 		}
 	}
-	D3D11_BLEND D3D11Pipeline::GetD3DBlendFactor(BlendMode mode, bool isSrc) const
-	{
-		switch (mode) {
-		case BlendMode::Opaque:
-			return D3D11_BLEND_ONE;
-
-		case BlendMode::AlphaBlend:
-			return isSrc ? D3D11_BLEND_SRC_ALPHA : D3D11_BLEND_INV_SRC_ALPHA;
-
-		case BlendMode::Additive:
-			return D3D11_BLEND_ONE;
-
-		case BlendMode::AdditiveByAlpha:
-			return isSrc ? D3D11_BLEND_SRC_ALPHA : D3D11_BLEND_ONE;
-
-		case BlendMode::Multiply:
-			return isSrc ? D3D11_BLEND_ZERO : D3D11_BLEND_SRC_COLOR;
-
-		default:
-			return D3D11_BLEND_ONE;
-		}
-	}
-
-	
 }

@@ -26,9 +26,6 @@ namespace DXEngine::RHI
         // IGraphicsResource
         const std::string& GetDebugName() const override { return m_DebugName; }
         void SetDebugName(const std::string& name) override;
-        uint64_t GetGPUHandle() const override {
-            return reinterpret_cast<uint64_t>(m_SRV.Get());
-        }
         size_t GetMemoryUsage() const override;
         bool IsValid() const override;
         bool ContentsLost() const override { return m_ContentsLost; }
@@ -38,19 +35,14 @@ namespace DXEngine::RHI
         bool Make(ID3D11Device* device) override;
 
         // ITexture
-        TextureType GetType() const override { return m_Desc.type; }
         TextureFormat GetFormat() const override { return m_Desc.format; }
         uint32_t GetWidth() const override { return m_Desc.firstLevel ? m_Desc.wholeWidth : m_Desc.width; }
         uint32_t GetHeight() const override { return m_Desc.firstLevel ? m_Desc.wholeHeight : m_Desc.height; }
-        uint32_t GetDepth() const override { return m_Desc.depth; }
         uint32_t GetMipLevels() const override { return m_Desc.mipLevels + m_Desc.firstLevel; }
-        uint32_t GetArraySize() const override { return m_Desc.arraySize; }
-        uint32_t GetSampleCount() const override { return m_Desc.sampleCount; }
 
 
         bool Update(const void* data, uint32_t mipLevel, uint32_t arraySlice) override;
         bool UpdateRegion(const void* data, uint32_t x, uint32_t y, uint32_t width, uint32_t height) override;
-        bool ReadPixels(void* outData, uint32_t mipLevel = 0, uint32_t arraySlice = 0) override;
 
         bool TakeLevels(ITexture& other) override;
         uint32_t GetFirstLevel() const override { return m_Desc.firstLevel; }
@@ -60,7 +52,6 @@ namespace DXEngine::RHI
 
         // D3D11-specific
         ID3D11Texture2D* GetD3D11Texture2D() const { return m_Texture2D.Get(); }
-        ID3D11Texture3D* GetD3D11Texture3D() const { return m_Texture3D.Get(); }
         ID3D11ShaderResourceView* GetSRV() const { return m_SRV.Get(); }
         ID3D11RenderTargetView* GetRTV() const { return m_RTV.Get(); }
         ID3D11DepthStencilView* GetDSV() const { return m_DSV.Get(); }
@@ -79,7 +70,7 @@ namespace DXEngine::RHI
         bool CreateTexture3D(const TextureDesc& desc);
         bool CreateViews(const TextureDesc& desc, DXGI_FORMAT format);
         uint32_t CalculateMipSize(uint32_t baseDimension, uint32_t mipLevel) const;
-        static size_t CalculateCompressedSize(TextureFormat format, uint32_t width, uint32_t height);
+        static size_t CalculateCompressedSize(uint32_t width, uint32_t height);
 
 
         ComPtr<ID3D11Texture2D> m_Texture2D;

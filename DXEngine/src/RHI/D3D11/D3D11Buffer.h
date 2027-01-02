@@ -18,9 +18,6 @@ namespace DXEngine::RHI
 		//IGraphicsResource
 		const std::string& GetDebugName() const override { return m_DebugName; }
 		void SetDebugName(const std::string& name) override;
-		uint64_t GetGPUHandle()const override {
-			return reinterpret_cast<uint64_t>(m_Buffer.Get());
-		}
 		size_t GetMemoryUsage() const override { return m_Desc.size; }
 		bool IsValid()const override { return m_Buffer || !m_Device; }
 		bool ContentsLost() const override { return m_ContentsLost; }
@@ -30,15 +27,9 @@ namespace DXEngine::RHI
 		bool Make(ID3D11Device* device) override;
 
 		//Buffer
-		BufferType GetType() const override { return m_Desc.type; }
-		uint32_t GetSize()const override { return m_Desc.size; }
 		uint32_t GetStride()const override { return m_Desc.stride; }
 
 		bool Update(const void* data, uint32_t size, uint32_t offset) override;
-		bool Read(void* outData, uint32_t size, uint32_t offset) override;
-		void* Map() override;
-		void UnMap() override;
-		void* MapRange(uint32_t offset, uint32_t size) override;   // pair with UnMap()
 
 
 		//D3D11-Specific
@@ -49,12 +40,10 @@ namespace DXEngine::RHI
 	private:
 		bool Create(ID3D11Device* device, const void* data);
 		void Keep(const void* data, uint32_t size, uint32_t offset);
-		void Mapped() { m_Kept = {}; m_ContentsLost = false; }      // (what is written there is not seen here)
 
 		ComPtr<ID3D11Buffer> m_Buffer;
 		ComPtr<ID3D11ShaderResourceView> m_SRV;
-		D3D11_USAGE m_D3DUsage = D3D11_USAGE_DEFAULT;   // what was actually created (can differ from m_Desc.usage)
-		uint32_t    m_ByteWidth = 0;                    // real size in bytes (constant buffers are rounded up to 16)
+				uint32_t    m_ByteWidth = 0;                    // real size in bytes (constant buffers are rounded up to 16)
 		ComPtr<ID3D11Device> m_Device;
 		ComPtr<ID3D11DeviceContext> m_Context;
 		BufferDesc  m_Desc;
