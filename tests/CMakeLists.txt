@@ -240,6 +240,7 @@ set_tests_properties(editor_ui_tests PROPERTIES TIMEOUT 240)      # the largest 
 
 # ---- need a real D3D11 device (run by hand after touching src/RHI, the profiler or the importer) ------------------------
 dx_add_test(rhi/d3d11_device_tests GPU)         # queries, fences, V-Sync, the GPU profiler end to end
+dx_add_test(rhi/depth_test_mode_tests GPU)    # every depth test draws what its name says: nearer, as far and farther than what is there
 dx_add_test(renderer/terrain_paint_render_tests GPU)   # a painted layer shows in the rendered picture
 dx_add_test(renderer/terrain_gpu_render_tests GPU)     # the GPU terrain draws the picture the chunk meshes draw (full detail, LOD, shadows, sculpt, holes)
 dx_add_test(renderer/lines_tests GPU)                   # lines over the picture (collision shapes): in front, faint behind, whole on a surface

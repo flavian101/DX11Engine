@@ -230,6 +230,10 @@ namespace DXEngine::RHI
 		default: return D3D11_CULL_BACK;
 		}
 	}
+	// No default: three of the modes once fell into one and were drawn as Less, and nothing said so. A mode without a line here does not compile
+	// (warning 4062, which is off unless asked for).
+#pragma warning(push)
+#pragma warning(error: 4062)
 	D3D11_COMPARISON_FUNC D3D11Pipeline::GetD3DComparisonFunc(DepthTestMode mode) const
 	{
 		switch (mode) {
@@ -237,8 +241,13 @@ namespace DXEngine::RHI
 		case DepthTestMode::Less: return D3D11_COMPARISON_LESS;
 		case DepthTestMode::LessEqual: return D3D11_COMPARISON_LESS_EQUAL;
 		case DepthTestMode::Greater: return D3D11_COMPARISON_GREATER;
+		case DepthTestMode::GreaterEqual: return D3D11_COMPARISON_GREATER_EQUAL;
 		case DepthTestMode::Equal: return D3D11_COMPARISON_EQUAL;
-		default: return D3D11_COMPARISON_LESS;
+		case DepthTestMode::NotEqual: return D3D11_COMPARISON_NOT_EQUAL;
+		case DepthTestMode::Always: return D3D11_COMPARISON_ALWAYS;
 		}
+		Log::Error("RHI", "D3D11Pipeline: there is no depth test number " + std::to_string(static_cast<int>(mode)) + ", Less is used");
+		return D3D11_COMPARISON_LESS;
 	}
+#pragma warning(pop)
 }
