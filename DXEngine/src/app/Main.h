@@ -41,7 +41,7 @@ int main(int argc, char** argv)
     }
     catch (const std::exception& e)
     {
-        MessageBoxA(nullptr, e.what(), "DXEngine", MB_OK | MB_ICONERROR);
+        MessageBoxA(nullptr, e.what(), "Somnium Engine", MB_OK | MB_ICONERROR);
         return -1;
     }
 }

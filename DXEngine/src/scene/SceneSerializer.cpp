@@ -694,7 +694,7 @@ namespace DXEngine
             if (!parsed.ok) { result.error = "not a valid scene file: " + parsed.error; return result; }
 
             const Value& root = parsed.value;
-            if (!root.IsObject() || root["format"].AsString() != kFormat) { result.error = "not a DXEngine scene file (the 'format' key is missing or different)"; return result; }
+            if (!root.IsObject() || root["format"].AsString() != kFormat) { result.error = "not a Somnium Engine scene file (the 'format' key is missing or different)"; return result; }
             const int version = root["version"].AsInt(0);
             if (version < 1) { result.error = "the scene file has no valid version"; return result; }
             if (version > kVersion) { result.error = "the scene file is version " + std::to_string(version) + ", this build reads up to version " + std::to_string(kVersion) + ": update the engine"; return result; }

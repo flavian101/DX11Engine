@@ -762,7 +762,7 @@ static void TestGameProject()
     CHECK(!GameProject::FromJson("not json", untouched).ok);
     CHECK(untouched.startScene.empty());
     const GameProject::ParseResult empty = GameProject::FromJson("{}", untouched);
-    CHECK(empty.ok && !empty.warnings.empty() && untouched.title == "DXEngine Game");
+    CHECK(empty.ok && !empty.warnings.empty() && untouched.title == "Somnium Engine Game");
 
     // found in the first folder that has one
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "dx_game_project_test";

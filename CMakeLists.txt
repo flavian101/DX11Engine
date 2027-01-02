@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(DX11Engine)
+project(SomniumEngine)
 
 if(NOT WIN32)
-    message(FATAL_ERROR "DX11Engine needs Windows: the renderer is Direct3D 11 and the window is Win32.")
+    message(FATAL_ERROR "Somnium Engine needs Windows: the renderer is Direct3D 11 and the window is Win32.")
 endif()
 if(MSVC)
     enable_language(RC)     # engine.rc: the window icon, compiled into the applications

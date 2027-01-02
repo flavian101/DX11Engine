@@ -95,7 +95,7 @@ namespace DXEngine
             const Json::ParseResult parsed = Json::Parse(text);
             if (!parsed.ok) return fail("not valid JSON: " + parsed.error);
             const Json::Value& j = parsed.value;
-            if (!j.IsObject() || j["format"].AsString() != kFormat) return fail("not a DXEngine project file (the 'format' key is missing or different)");
+            if (!j.IsObject() || j["format"].AsString() != kFormat) return fail("not a Somnium Engine project file (the 'format' key is missing or different)");
             const int version = j["version"].AsInt(0);
             if (version < 1) return fail("the project file has no valid version");
             if (version > kVersion) return fail("the project was made by a newer version of the engine (version " + std::to_string(version) + ")");

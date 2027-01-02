@@ -53,9 +53,10 @@ namespace DXEngine {
 		wc.cbClsExtra = 0;
 		wc.cbWndExtra = 0;
 		wc.hInstance = hInstance;
+		const UINT dpi = GetDpiForSystem();      // (the sizes Windows draws: it takes the nearest one in the icon)
 		wc.hIcon = static_cast<HICON>(LoadImage(
 			hInstance, MAKEINTRESOURCE(IDI_ICON2),
-			IMAGE_ICON, 256, 201, 0
+			IMAGE_ICON, GetSystemMetricsForDpi(SM_CXICON, dpi), GetSystemMetricsForDpi(SM_CYICON, dpi), 0
 		));
 		wc.hCursor = LoadCursor(NULL, IDC_ARROW);
 
@@ -64,7 +65,7 @@ namespace DXEngine {
 		wc.lpszClassName = windowClass;
 		wc.hIconSm = static_cast<HICON>(LoadImage(
 			hInstance, MAKEINTRESOURCE(IDI_ICON2),
-			IMAGE_ICON, 256, 201, 0
+			IMAGE_ICON, GetSystemMetricsForDpi(SM_CXSMICON, dpi), GetSystemMetricsForDpi(SM_CYSMICON, dpi), 0
 		));
 
 

@@ -1,4 +1,4 @@
-# DXEngine: open issues of the renderer
+# Somnium Engine: open issues of the renderer
 
 What a review of the shaders, materials, lights and shadows found in November 2025 and what of it is still so. Each entry was held against the code on
 2027-01-02. The numbers stay, so a comment or a commit that names one can be followed; what was wrong with a fixed one is in the history of this file.

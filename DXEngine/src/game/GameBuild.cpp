@@ -190,7 +190,7 @@ namespace DXEngine
                     }
 
                     GameProject project;
-                    project.title = m_Options.title.empty() ? std::string("DXEngine Game") : m_Options.title;
+                    project.title = m_Options.title.empty() ? std::string("Somnium Engine Game") : m_Options.title;
                     project.startScene = startScene;
                     project.width = m_Options.width;
                     project.height = m_Options.height;

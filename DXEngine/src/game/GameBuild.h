@@ -51,7 +51,7 @@ namespace DXEngine
             std::filesystem::path engineRoot;       // the engine's folder (EngineRoot): its shaders and content come along; empty = projectRoot
             std::filesystem::path shaders;          // the shader folder; empty = <engineRoot>/assets/shaders
             std::filesystem::path textureCache;     // the cooked textures (TextureCache); empty = <projectRoot>/.cache/textures
-            std::string title = "DXEngine Game";
+            std::string title = "Somnium Engine Game";
             std::string programName;                // the game's .exe is called this ("My Game", without .exe); empty = as the executable is
             std::filesystem::path icon;             // an .ico or a picture (ProgramIcon); empty = the engine's
             std::string loadingPicture;             // as the project stores it; empty = none (GameProject)

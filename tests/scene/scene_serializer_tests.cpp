@@ -398,8 +398,8 @@ static void TestLoadFailsLeavesSceneAlone()
     const struct { const char* text; const char* part; } cases[] = {
         { "", "not a valid scene file" },
         { "{ this is not json", "1:" },
-        { "[1,2,3]", "not a DXEngine scene file" },
-        { "{\"format\":\"something.else\",\"version\":1,\"entities\":[]}", "not a DXEngine scene file" },
+        { "[1,2,3]", "not a Somnium Engine scene file" },
+        { "{\"format\":\"something.else\",\"version\":1,\"entities\":[]}", "not a Somnium Engine scene file" },
         { "{\"format\":\"dxengine.scene\",\"entities\":[]}", "version" },
         { "{\"format\":\"dxengine.scene\",\"version\":0,\"entities\":[]}", "version" },
         { "{\"format\":\"dxengine.scene\",\"version\":999,\"entities\":[]}", "update the engine" },

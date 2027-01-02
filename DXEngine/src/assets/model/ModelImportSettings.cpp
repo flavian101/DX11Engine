@@ -101,7 +101,7 @@ namespace DXEngine
     std::string ModelImportSettings::Format() const
     {
         std::ostringstream out;
-        out << "# DXEngine model import settings (written by the editor; see ModelImportSettings.h)\n";
+        out << "# Somnium Engine model import settings (written by the editor; see ModelImportSettings.h)\n";
         out << "unit=" << ToString(unit) << "\n";
         if (unit == Unit::Custom) out << "scale=" << customScale << "\n";
         out << "up=" << ToString(up) << "\n";

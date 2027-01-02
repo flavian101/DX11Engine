@@ -24,7 +24,7 @@ namespace DXEngine {
 		// What its window is like from its first moment.
 		struct WindowSettings
 		{
-			std::wstring title = L"DXEngine";
+			std::wstring title = L"Somnium Engine";
 			int width = 1270, height = 720;       // of the picture; never larger than the screen has room for
 			bool fullScreen = false;              // Window::SetFullScreen
 			bool shown = true;                    // false: no window to be seen (tests)

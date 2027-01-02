@@ -40,7 +40,7 @@ namespace DXEngine {
 		{
 			wchar_t exe[MAX_PATH];
 			const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-			const std::string program = length > 0 && length < MAX_PATH ? std::filesystem::path(exe).stem().string() : std::string("DXEngine");
+			const std::string program = length > 0 && length < MAX_PATH ? std::filesystem::path(exe).stem().string() : std::string("SomniumEngine");
 			std::error_code cwd;
 			if (!Log::OpenFile((std::filesystem::current_path(cwd) / ".cache" / "logs" / (program + ".log")).string()))
 				Log::Warning("Engine", "the log file could not be written: messages go to the debugger only");

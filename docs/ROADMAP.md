@@ -1,4 +1,4 @@
-# DXEngine: source of truth
+# Somnium Engine: source of truth
 
 This is the only design document. It says what the engine is, which rules the code follows, what is known to be wrong,
 and what is built next, in that order. If the code and this file disagree, one of them is a bug: fix it in the same commit.
@@ -8,6 +8,10 @@ criterion, and anything a test or a header comment already states better.
 
 Scope: a Windows, Direct3D 11 engine with a scene editor. One build system is supported: CMake (see the README).
 There are no Visual Studio files in the repository: CMake makes them.
+
+The name: the engine is called Somnium Engine (it was DX11Engine). Its code and its files keep the short name they always had: the namespace `DXEngine`, the
+folder `DXEngine/`, the libraries `DXEngineCore` and `DXEngineEditor`, the options `DXENGINE_...`, `.dxproject`, `.dxscene` and the `dxengine.` formats in them.
+Projects and the code of games name those, and would stop working.
 
 ---
 

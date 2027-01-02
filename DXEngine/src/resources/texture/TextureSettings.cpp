@@ -18,7 +18,7 @@ namespace DXEngine
 
     std::string TextureSettings::Format() const
     {
-        return "# DXEngine texture settings (written by the editor; see TextureSettings.h)\nmax_size=" + std::to_string(maxSize) + "\n";
+        return "# Somnium Engine texture settings (written by the editor; see TextureSettings.h)\nmax_size=" + std::to_string(maxSize) + "\n";
     }
 
     TextureSettings TextureSettings::Parse(const std::string& text, std::vector<std::string>* problems)

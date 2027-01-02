@@ -108,6 +108,12 @@ namespace DXEngine::ProjectStartup
     fs::path RecentFile()
     {
         const fs::path local = KnownFolder(FOLDERID_LocalAppData);
+        return local.empty() ? fs::path() : local / "Somnium Engine" / "recent_projects.txt";
+    }
+
+    fs::path OldRecentFile()
+    {
+        const fs::path local = KnownFolder(FOLDERID_LocalAppData);
         return local.empty() ? fs::path() : local / "DXEngine" / "recent_projects.txt";
     }
 
@@ -151,7 +157,8 @@ namespace DXEngine::ProjectStartup
     {
         fs::path documents = KnownFolder(FOLDERID_Documents);
         if (documents.empty()) documents = fs::temp_directory_path();
-        return documents / "DXEngine Projects" / "My Project";
+        const fs::path folder = documents / "Somnium Engine Projects" / "My Project", old = documents / "DXEngine Projects" / "My Project";
+        return !Project::IsProject(folder) && Project::IsProject(old) ? old : folder;
     }
 
     Choice Choose(const fs::path& argument, const std::vector<fs::path>& recent, const fs::path& fallback)
@@ -208,7 +215,8 @@ namespace DXEngine::ProjectStartup
 
         WaitFor(AfterArgument(args));
         const fs::path recentFile = RecentFile();
-        std::vector<fs::path> recent = LoadRecent(recentFile);
+        std::error_code ec;
+        std::vector<fs::path> recent = LoadRecent(fs::exists(recentFile, ec) ? recentFile : OldRecentFile());
         const Choice choice = Choose(ProjectArgument(args), recent, DefaultProjectFolder());
         if (!choice.error.empty()) Log::Warning("Project", choice.error);
         if (!choice.folder.empty() && !StayArgument(args) && !IsDebuggerPresent())

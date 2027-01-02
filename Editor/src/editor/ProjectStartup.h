@@ -5,8 +5,9 @@
 // At start-up (CreateApplication, before the engine makes anything: the texture cache, the log file and the layout are the
 // project's), in this order:
 //   1. the command line:  Editor.exe --project <folder or .dxproject>   (or the .dxproject itself, as a file association passes it)
-//   2. the most recent project that still exists (recent_projects.txt in %LOCALAPPDATA%\DXEngine)
-//   3. "Documents\DXEngine Projects\My Project", made when it is not there yet
+//   2. the most recent project that still exists (recent_projects.txt in %LOCALAPPDATA%\Somnium Engine)
+//   3. "Documents\Somnium Engine Projects\My Project", made when it is not there yet
+// (Before the engine was called Somnium Engine both folders were named DXEngine. What is in those is still found.)
 // The project becomes the working directory and goes to the front of the recent list. The first time a project is opened by this
 // editor, the window layout and the editor settings kept in the engine's folder (where editors before projects kept them) are
 // copied into its .editor folder, so nobody loses their layout.
@@ -38,13 +39,14 @@ namespace DXEngine::ProjectStartup
     std::wstring CommandLine(const std::filesystem::path& editor, const std::filesystem::path& project, unsigned long after = 0);
 
     // ---- the recent projects, newest first (one folder per line)
-    std::filesystem::path RecentFile();                                   // %LOCALAPPDATA%\DXEngine\recent_projects.txt
+    std::filesystem::path RecentFile();                                   // %LOCALAPPDATA%\Somnium Engine\recent_projects.txt
+    std::filesystem::path OldRecentFile();                                // ... and under the name the engine had before: read while there is no new one
     std::vector<std::filesystem::path> LoadRecent(const std::filesystem::path& file);
     bool SaveRecent(const std::filesystem::path& file, const std::vector<std::filesystem::path>& folders);
     // 'folder' to the front; the same folder (any case, any spelling) once; at most kMaxRecent.
     void PushRecent(std::vector<std::filesystem::path>& folders, const std::filesystem::path& folder);
 
-    // Documents\DXEngine Projects\My Project
+    // Documents\Somnium Engine Projects\My Project; the one in "DXEngine Projects" when only that is there
     std::filesystem::path DefaultProjectFolder();
 
     struct Choice

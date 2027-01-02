@@ -1,5 +1,5 @@
 #!/bin/sh
-# DXEngine pre-commit: refuse large binary files.
+# Somnium Engine pre-commit: refuse large binary files.
 #
 # Why: the repository already holds ~450 MB of sample assets and every blob stays in the history for good (a 40 MB texture
 # edited three times is 120 MB for everybody who clones). The decision (docs/ROADMAP.md, C6) is to stop the growth rather

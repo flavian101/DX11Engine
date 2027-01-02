@@ -37,7 +37,7 @@ namespace DXEngine
         static constexpr int kDefaultWidth = 1280, kDefaultHeight = 720;
         static constexpr int kLeastWidth = 960, kLeastHeight = 600, kMostSize = 16384;       // (a window cannot be made smaller, see Window)
 
-        std::string title = "DXEngine Game";
+        std::string title = "Somnium Engine Game";
         std::string startScene;
         int width = kDefaultWidth, height = kDefaultHeight;
         bool fullScreen = false;
