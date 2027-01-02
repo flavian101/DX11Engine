@@ -175,6 +175,7 @@ dx_add_test(renderer/environment_sync_tests)    # scene environment -> sky / lig
 dx_add_test(renderer/impostor_tests)            # things far away as pictures of themselves: the views, what can be one, which of a scatter are
 dx_add_test(app/window_size_tests GPU)            # a window that changes its size in the middle of a frame: the frame ends as it began, the next one has the new size
 dx_add_test(renderer/impostor_render_tests GPU)      # ... in rendered pictures: the picture of a thing against its mesh, from all sides; --look
+set_tests_properties(impostor_render_tests PROPERTIES TIMEOUT 300)      # half a minute, most of it compiling shaders; more than one beside a build
 dx_add_test(renderer/instance_tests)            # GPU instancing: struct layouts, buffer growth, clipping, the C++ <-> HLSL binding contract
 dx_add_test(renderer/shadow_tests)              # cascade fitting, spot / point views, the atlas allocator, which lights get shadows
 dx_add_test(renderer/gpu_timings_tests)         # the GPU profiler's bookkeeping (header only)

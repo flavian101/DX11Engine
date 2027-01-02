@@ -386,11 +386,11 @@ int main(int argc, char** argv)
         half->SetRenderState(RenderState::Blended());
         CHECK(!half->HasSolidPart());
         CHECK(std::abs(s.Draw().Linear(mid - 60, mid, 0) - 0.5f * bare.Linear(mid - 60, mid, 0)) < 0.02f);
-        // metal is never glass
+        // metal is never glass (a black pixel is 0, or 1 where the dither of the finished picture lifts it: one in eight)
         half->SetRenderState(RenderState::Opaque());
         half->SetDiffuseColor({ 1, 1, 1, 1 });
         half->SetMetallic(1.0f);
-        CHECK(s.Draw()(mid - 60, mid, 0) == 0);
+        CHECK(s.Draw()(mid - 60, mid, 0) <= 1);
     }
     // ---- a picture says where it is glass
     {
@@ -403,7 +403,7 @@ int main(int argc, char** argv)
         s.Add(pane, partly, { 0, 0, 2 });
         const Picture p = s.Draw();
         const int a = p(mid - 60, mid - 60, 0), b = p(mid - 60, mid + 60, 0);
-        CHECK(std::min(a, b) == 0 && std::max(a, b) == bare(mid - 60, mid, 0));
+        CHECK(std::min(a, b) <= 1 && std::abs(std::max(a, b) - bare(mid - 60, mid, 0)) <= 2);       // (the dither: a step at each of the two places)
     }
 
     // ---- a filled ball: the left of it shows what is on the right. What stands before it is not seen in it

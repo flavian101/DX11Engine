@@ -51,11 +51,16 @@ static const float  kMiddleGrey = 0.18;
 static float exposure;           // both together (main)
 
 // A cheap hash: a number in [0, 1) for a pixel and a seed. No texture, no pattern visible at this scale.
+//
+// 'precise', here and in the seeds: worked out as it is written. A driver may make a second version of this shader with the constants built in
+// and go back and forth between the two (NVIDIA's does, from one frame to the next). Left to themselves they round the last bit of the seed
+// another way, and a hash makes a whole other number of that: the same scene at the same time was then not the same picture.
 float Hash(float2 p, float seed)
 {
-    p = frac(p * float2(0.1031, 0.1030) + seed * 0.0137);
-    p += dot(p, p.yx + 33.33);
-    return frac((p.x + p.y) * p.x);
+    precise float2 q = frac(p * float2(0.1031, 0.1030) + seed * 0.0137);
+    q += dot(q, q.yx + 33.33);
+    precise float n = frac((q.x + q.y) * q.x);
+    return n;
 }
 
 // Sharpens as AMD's RCAS (FidelityFX Super Resolution 1) does: the four neighbours are taken away from the pixel, as strongly as they can be
@@ -137,13 +142,15 @@ float4 main(float4 position : SV_POSITION) : SV_Target
     //    bands without it, because a gentle gradient spans only a few of the 256 values.
     if (grain > 0.0)
     {
-        const float n = Hash(position.xy, floor(time * 24.0)) - 0.5;
+        precise float seed = floor(time * 24.0);
+        const float n = Hash(position.xy, seed) - 0.5;
         const float weight = 1.0 - saturate(dot(display, kLuma));
         display += n * grain * 0.25 * (0.25 + 0.75 * weight);
     }
     if (dither > 0.0)
     {
-        const float n = Hash(position.xy, 7.0 + frac(time) * 61.0) + Hash(position.yx + 17.0, 3.0) - 1.0;   // triangular, -1..1
+        precise float seed = 7.0 + frac(time) * 61.0;
+        const float n = Hash(position.xy, seed) + Hash(position.yx + 17.0, 3.0) - 1.0;   // triangular, -1..1
         display += n / 255.0;
     }
     return float4(saturate(display), 1.0);

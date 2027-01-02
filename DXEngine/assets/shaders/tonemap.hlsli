@@ -162,7 +162,8 @@ float3 LinearToSRGB(float3 c)
 // as it was in the file; any other value bends the curve (a brightness knob: higher = brighter midtones).
 float3 ApplyGamma(float3 color, float gamma)
 {
-    return pow(LinearToSRGB(color), 2.2 / gamma);
+    const float3 encoded = LinearToSRGB(color);
+    return gamma == 2.2 ? encoded : pow(encoded, 2.2 / gamma);       // (x to the power of 1 is not quite x on a GPU)
 }
 
 #endif // TONEMAP_HLSLI

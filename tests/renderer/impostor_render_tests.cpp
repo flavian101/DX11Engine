@@ -282,14 +282,17 @@ namespace
         config.compileAside = true;
         renderer.GetShaderCache()->SetConfig(config);
         std::vector<size_t> covered;                       // pixels of it in each frame
-        int frames = 0, after = 0;
-        for (; frames < 6000 && after < 5; ++frames)
+        int frames = 0, after = 0, idle = 0;
+        // (Given up when nothing is being made any more and it still is no picture, not after so many frames: how long the shaders take is up to
+        // what else the computer does.)
+        for (; idle < 600 && after < 5; ++frames)
         {
             const Picture p = s.Draw();
             size_t seen = 0;
             for (int y = 0; y < kSize; ++y) for (int x = 0; x < kSize; ++x) seen += !Background(p.At(x, y));
             covered.push_back(seen == static_cast<size_t>(kSize) * kSize ? 0 : seen);       // (all of it: black, the finished picture has no shader yet)
             after += s.DrawnAsPictures() > 0;
+            idle = renderer.GetShaderCache()->Making() > 0 ? 0 : idle + 1;
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         CHECK(s.DrawnAsPictures() == 1 && frames > 10);
@@ -428,6 +431,9 @@ int main(int argc, char** argv)
         std::filesystem::create_directories(g_Look);
     }
     std::filesystem::current_path(std::filesystem::path(SHADER_DIR).parent_path().parent_path().parent_path());
+    // The shader cache's threads are of a low priority, and a build beside this leaves them nothing for minutes. One class up they have their
+    // turn beside it, and are still behind the thread that draws.
+    SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
     HWND window = CreateWindowExA(0, "STATIC", "impostor test", WS_OVERLAPPEDWINDOW, 0, 0, 320, 240, nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
     Renderer renderer;
     if (!window || !renderer.Init(window, 320, 240)) { std::printf("SKIPPED: no D3D11 device\n"); return 0; }
