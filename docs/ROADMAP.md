@@ -513,7 +513,7 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 | E1 | Three overlapping design documents, a README describing a Premake build and a `shaders/` folder that do not exist, and an ownership note that contradicted itself. | Fixed (this file replaces them; README rewritten) |
 | E2 | No way to see a shader edit without restarting. | Fixed (A4: a saved file is compiled again, errors are shown) |
 | E4 | Nothing was built or tested but on the author's computer, by hand, and the documents fell behind the code. | Fixed: GitHub builds every push from nothing and runs the tests that need no graphics card (`.github/workflows/build.yml`, `tools/build_and_test.ps1`); `docs_tests` fails when a document names a file or a test that is not there |
-| E3 | `LICENSE.txt` is the BSD-3-Clause text with the copyright line of the Premake project (left over from the Premake build), not this project's author. Choosing the copyright holder is the owner's call; the file is untouched. | Open (owner) |
+| E3 | `LICENSE.txt` was the BSD-3-Clause text with the copyright line of the Premake project (left over from the Premake build), not this project's author. | Fixed: the MIT License, in the name of Flavian Mwaura |
 
 ---
 

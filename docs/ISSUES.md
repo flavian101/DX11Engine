@@ -74,9 +74,6 @@ entry moves it to the list at the end in the same commit.
 - **Where:** `EditorApp.cpp`. It asks about unsaved changes, gives the mouse back first while playing, and closes menus and leaves a mode first. Left is whether it should
   close the editor at all.
 
-### I-39, I-48: the licence names the wrong author (ROADMAP E3)
-- **Where:** `LICENSE.txt` still has the copyright line of Premake, from when that built the project. Only the owner can say who holds it. Before anything is released.
-
 ### I-41: View 2 beside the viewport while the window changes its size
 - **Where:** the panels are tested without a graphics card (`viewport_ui_tests`) and a changing window with one (`window_size_tests`); both views at once, by hand, is not
   written down anywhere.
@@ -101,6 +98,7 @@ entry moves it to the list at the end in the same commit.
 | I-35 | No `Renderer::Get()` or anything like it (ROADMAP, "What is global") |
 | I-36 | `utils/` is gone |
 | I-37 | `CameraComponent`; the editor and the game each have a small controller |
+| I-39, I-48 | `LICENSE.txt` is the MIT License in the owner's name (it was Premake's) |
 | I-40, I-45 | Play and Stop, and starting with any project, scene or folder: tested, and in daily use |
 | I-43 | Undo, redo and several things selected |
 | I-46 | `docs_tests` holds the documents against the files they name |

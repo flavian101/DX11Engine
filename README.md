@@ -156,9 +156,9 @@ Each folder of `DXEngine/src` includes only the ones below it in a fixed order (
 
 ## License
 
-The engine's own code has no license chosen for it yet. [LICENSE.txt](LICENSE.txt) is the one of Premake, which built earlier versions of the engine.
+Somnium Engine is released under the [MIT License](LICENSE.txt), copyright (c) 2023-2027 Flavian Mwaura.
 
-Somnium Engine stands on [Assimp](https://github.com/assimp/assimp), [Dear ImGui](https://github.com/ocornut/imgui), [DirectXTex](https://github.com/microsoft/DirectXTex),
+It stands on [Assimp](https://github.com/assimp/assimp), [Dear ImGui](https://github.com/ocornut/imgui), [DirectXTex](https://github.com/microsoft/DirectXTex),
 [EnTT](https://github.com/skypjack/entt), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo), [Jolt Physics](https://github.com/jrouwe/JoltPhysics),
 [meshoptimizer](https://github.com/zeux/meshoptimizer), [miniaudio](https://github.com/mackron/miniaudio), [stb](https://github.com/nothings/stb) and
 [TinyEXR](https://github.com/syoyo/tinyexr), each under its own license.
