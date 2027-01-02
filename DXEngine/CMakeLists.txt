@@ -50,7 +50,7 @@ target_link_libraries(DXEngineCore PRIVATE miniaudio)
 # The D3D11 backend and the texture loader need these. Visual Studio takes them from the #pragma comment(lib) lines in
 # dxpch.h; naming them here makes every linker (and every target that links the core) get them.
 if(WIN32)
-    target_link_libraries(DXEngineCore PUBLIC d3d11 dxgi d3dcompiler dxguid ole32)
+    target_link_libraries(DXEngineCore PUBLIC d3d11 dxgi d3dcompiler dxguid ole32 dwmapi)
 endif()
 
 # Every component there is in one file: unoptimised, it has more sections than an ordinary .obj may (C1128).

@@ -46,7 +46,7 @@ namespace DXEngine {
 				Log::Warning("Engine", "the log file could not be written: messages go to the debugger only");
 		}
 
-		m_Window =std::make_unique<Window>(hInstance, nCmdShow, window.title.c_str(), L"DirectX", window.width, window.height, window.fullScreen);
+		m_Window =std::make_unique<Window>(hInstance, nCmdShow, window.title.c_str(), L"DirectX", window.width, window.height, window.fullScreen, window.ownTitleBar);
 		m_Window->SetEventCallback([this](Event& e) { OnEvent(e); });
 		ShowLoading();
 		LoadProgress::HoldUntilDrawn("starting");       // until the first frame is there (the project and its scene are opened before it)

@@ -90,6 +90,7 @@ target_link_libraries(game_code_tests PRIVATE test_project_code)
 dx_add_test(game/starter_code_tests)            # the code that a project begins with (Tools > Code > Add code to this project): it builds and does what it says
 target_sources(starter_code_tests PRIVATE "${CMAKE_SOURCE_DIR}/cmake/templates/GameCode.cpp")
 dx_add_test(game/window_tests)                  # the program's window: its size in real pixels, over the whole screen and back, Alt + Enter
+dx_add_test(app/title_bar_frame_tests)        # a window without Windows' title bar: what is where, the picture up to the top, the buttons, the whole screen and back
 dx_add_test(game/water_ripples_tests)           # who makes rings in water: characters, Rigid Bodies, disturbers, rain; any frame rate, banks, saved; --cost
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)
 dx_add_test(scene/view_range_tests)             # places the game draws only from near: what is left out, by whom, saved and loaded
@@ -239,6 +240,7 @@ dx_add_test(editor/material_graph_panel_tests EDITOR) # the Material graph windo
 dx_add_test(editor/content_browser_tests EDITOR) # the Content Browser: favourites, recent files, how it was left, several chosen with the mouse, moved, deleted, added; --look
 # the editor's panels through real ImGui frames (ImGui's assertions are the oracle). EditorUiBench.h stubs the renderer, so it is never linked.
 dx_add_test(editor/editor_ui_tests EDITOR)      # the hierarchy, the toolbar, the renderer windows, the look
+dx_add_test(editor/title_bar_tests EDITOR)      # the title bar the editor draws: its buttons, menus and what moves the window, at every scale; --look writes pictures
 dx_add_test(editor/assets_ui_tests EDITOR)      # the Content Browser, importing, asset fields, scene files, prefabs
 dx_add_test(editor/viewport_ui_tests EDITOR)    # picking, boxes, the gizmo, icons, measuring, courses and paths, modes, sounds
 dx_add_test(editor/inspector_ui_tests EDITOR)   # the Inspector's sections, the tools of the Landscape mode

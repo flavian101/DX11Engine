@@ -152,7 +152,8 @@ Each folder of `DXEngine/src` includes only the ones below it in a fixed order (
 
 1. Read [docs/ROADMAP.md](docs/ROADMAP.md): the rules the code follows and the list of known problems. If your change makes that file untrue, update it in the same commit.
 2. Run `git config core.hooksPath tools/hooks` once after cloning. The hook refuses files above 10 MiB, which would stay in the history for good.
-3. Fork, branch, keep commits small, and say what you tested.
+3. Work happens on the `development` branch; `master` has what is finished and tested. Branch from `development` and send pull requests there.
+4. Keep commits small, and say what you tested.
 
 ## License
 

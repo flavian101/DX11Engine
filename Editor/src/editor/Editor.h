@@ -32,6 +32,7 @@
 #include "modes/EditorModes.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "SecondViewPanel.h"
+#include "TitleBar.h"
 #include "ViewportPanel.h"
 #include "events/Event.h"
 
@@ -231,7 +232,8 @@ namespace DXEngine
         void KeepViewPrefs();                            // what the other panels change: saved
         void ConnectAssets();                            // once there is a device: how panels read and load the project's files
         void TakeShortcuts();                            // Ctrl + a key
-        void DrawMainMenu();
+        void DrawMainMenu();                              // in the title bar
+        void DrawPlayTitleBar();                          // while playing: only with the mouse at the top of the window
         void DrawDockspace();
         void ConnectBuildGame();
         void ConnectCodeTools();
@@ -241,6 +243,7 @@ namespace DXEngine
 
         EditorContext m_Ctx;
         ImGuiLayer*   m_Ui = nullptr;                       // the host's
+        TitleBar      m_TitleBar;
         HierarchyPanel m_Hierarchy;
         InspectorPanel m_Inspector;
         ViewportPanel  m_Viewport;
@@ -306,6 +309,7 @@ namespace DXEngine
         bool  m_ShowTimeline = false;       // View > Timeline, or "Open the Timeline" in the Inspector
         bool  m_ShowShortcuts = false;
         bool  m_ResetLayout   = false;
+        bool  m_PlayBar = false;                    // the title bar is there while playing
         float m_PlayHint = 0.0f;                    // seconds left of the "F1 to stop" hint after entering play mode
         std::string m_Notice;                       // a message for the status bar (a refused Play, a restore with warnings) ...
         double m_FrameStart = 0.0;                  // for the slower pace while code is built

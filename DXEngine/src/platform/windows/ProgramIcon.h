@@ -19,6 +19,9 @@ namespace DXEngine::ProgramIcon
     // The icon's sizes out of a picture file. Empty, with 'error', when it cannot be used.
     std::vector<Size> Read(const std::filesystem::path& picture, std::string& error);
 
+    // The icon of the program that runs, as a picture: side * side pixels, red green blue alpha, the upper row first. Empty when it has none.
+    std::vector<uint8_t> OfThisProgram(uint32_t side);
+
     // Every icon the program has goes, and this one is in its place (under the same number, so what shows it finds it). "" = done, else why not.
     std::string Set(const std::filesystem::path& program, const std::vector<Size>& icon);
 }

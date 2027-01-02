@@ -28,6 +28,7 @@ namespace DXEngine {
 			int width = 1270, height = 720;       // of the picture; never larger than the screen has room for
 			bool fullScreen = false;              // Window::SetFullScreen
 			bool shown = true;                    // false: no window to be seen (tests)
+			bool ownTitleBar = false;             // the program draws the title bar (Window::GetTitleBar)
 		};
 		explicit Application(const WindowSettings& window = WindowSettings());
 

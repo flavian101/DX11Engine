@@ -96,6 +96,33 @@ namespace DXEngine::ProgramIcon
         return sizes;
     }
 
+    std::vector<uint8_t> OfThisProgram(uint32_t side)
+    {
+        const int s = static_cast<int>(side);
+        const HICON icon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_ICON2), IMAGE_ICON, s, s, 0));
+        if (!icon) return {};
+        ICONINFO parts{};
+        std::vector<uint8_t> pixels;
+        if (GetIconInfo(icon, &parts))
+        {
+            BITMAPINFO info{};
+            info.bmiHeader.biSize = sizeof(info.bmiHeader);
+            info.bmiHeader.biWidth = s;
+            info.bmiHeader.biHeight = -s;                                      // the upper row first
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            pixels.resize(static_cast<size_t>(side) * side * 4);
+            const HDC screen = GetDC(nullptr);
+            if (!parts.hbmColor || GetDIBits(screen, parts.hbmColor, 0, side, pixels.data(), &info, DIB_RGB_COLORS) != s) pixels.clear();
+            ReleaseDC(nullptr, screen);
+            if (parts.hbmColor) DeleteObject(parts.hbmColor);
+            if (parts.hbmMask) DeleteObject(parts.hbmMask);
+        }
+        DestroyIcon(icon);
+        for (size_t i = 0; i + 3 < pixels.size(); i += 4) std::swap(pixels[i], pixels[i + 2]);       // (Windows has blue first)
+        return pixels;
+    }
+
     std::string Set(const std::filesystem::path& program, const std::vector<Size>& icon)
     {
         if (icon.empty()) return "there is no picture";

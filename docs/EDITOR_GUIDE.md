@@ -1,5 +1,7 @@
 # Using the Somnium Engine editor
 
+* The **menu is in the title bar**. Drag the window by any free place of the bar, double click there to maximise it, right click for Windows' own menu; holding the mouse over the maximise
+  button offers Windows' layouts. While playing the game has the whole window: move the mouse to its very top and the bar comes (**Esc** first, when the game holds the mouse).
 * Hold the **middle mouse button** over the viewport to look around, **W A S D** to fly, the mouse wheel changes the speed.
 * Left click picks, **Ctrl / Shift + click** adds to the selection (Ctrl also takes out; in the hierarchy Shift selects a range), a **left drag**
   in the viewport selects everything inside the box, **Ctrl+A** selects all. **F** frames the selection, **Q W E R** select / move / rotate / scale

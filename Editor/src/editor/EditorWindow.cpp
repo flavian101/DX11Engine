@@ -16,6 +16,7 @@
 #include "editor/CollisionView.h"
 #include "project/EngineAssetBridge.h"
 #include "renderer/Renderer.h"
+#include "platform/windows/Window.h"
 #include "imgui.h"
 #include "imgui_internal.h"      // DockBuilder: the default layout
 #include <algorithm>
@@ -54,6 +55,14 @@ namespace DXEngine
             EditorTheme::Apply(m_Prefs.uiScale);
         }
 
+        m_TitleBar.Hide();
+        m_TitleBar.UseLogo(*m_Ctx.renderer->GetDevice());
+        struct TellWindow                                           // however this frame ends
+        {
+            Editor& editor;
+            ~TellWindow() { TitleBar::Tell(editor.m_Ctx.window, editor.m_TitleBar.Drawn()); }
+        } tell{ *this };
+
         { DX_CPU_SCOPE("Shader watch"); WatchShaders(); }
         m_BuildGame.Update();
         m_CodeTools.Update();
@@ -78,6 +87,7 @@ namespace DXEngine
         KeepRendererPrefs();
         if (!m_Enabled)
         {
+            DrawPlayTitleBar();
             DrawPlayHint();
             return;
         }
@@ -283,6 +293,19 @@ namespace DXEngine
         else if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_P, false) && !IsPlaying()) ViewAlignment::TogglePilot(m_Ctx);
     }
 
+    void Editor::DrawPlayTitleBar()
+    {
+        // The game has the whole window. Its title bar comes when the mouse, not taken by the game, goes to the very top, and stays while it is on it.
+        const TitleBar::State state = TitleBar::StateOf(m_Ctx.window);
+        if (!state.buttons || m_Ctx.window->IsCursorCaptured()) { m_PlayBar = false; return; }
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const bool inside = ImGui::IsMousePosValid(&mouse) && mouse.x >= 0.0f && mouse.x < ImGui::GetIO().DisplaySize.x && mouse.y >= 0.0f;
+        m_PlayBar = inside && mouse.y < (m_PlayBar ? TitleBar::Height() : 6.0f * EditorTheme::Scale());
+        if (!m_PlayBar || !m_TitleBar.Begin(state)) return;
+        ImGui::TextDisabled("Playing   -   F1 stops");
+        m_TitleBar.End();
+    }
+
     void Editor::DrawPlayHint()
     {
         if (m_PlayHint <= 0.0f) return;
@@ -296,7 +319,7 @@ namespace DXEngine
         const ImVec2 size = ImGui::CalcTextSize(text.c_str());
         const float pad = 10.0f * EditorTheme::Scale();
         const ImVec2 display = ImGui::GetIO().DisplaySize;
-        const ImVec2 min((display.x - size.x) * 0.5f - pad, 16.0f);
+        const ImVec2 min((display.x - size.x) * 0.5f - pad, 16.0f + static_cast<float>(m_TitleBar.Drawn().height));
         const ImVec2 max(min.x + size.x + pad * 2.0f, min.y + size.y + pad);
         const float fade = std::min(1.0f, m_PlayHint);                    // fades out over the last second
         ImDrawList* dl = ImGui::GetForegroundDrawList();
@@ -306,7 +329,7 @@ namespace DXEngine
 
     void Editor::DrawMainMenu()
     {
-        if (!ImGui::BeginMainMenuBar()) return;
+        if (!m_TitleBar.Begin(TitleBar::StateOf(m_Ctx.window))) return;
         const bool hasSelection = m_Ctx.selection.Has();
         Scene* scene = m_Ctx.scene;
 
@@ -495,13 +518,14 @@ namespace DXEngine
             ImGui::MenuItem("Keyboard shortcuts", nullptr, &m_ShowShortcuts);
             ImGui::EndMenu();
         }
+        m_TitleBar.KeepSoFar();
         // the project and the scene's file, at the right end of the bar
         {
             const std::string sceneName = m_SceneFile->Path().empty() ? std::string("unsaved scene") : std::filesystem::path(m_SceneFile->Path()).filename().string();
             const std::string label = ProjectStartup::Current().empty() ? sceneName : ProjectStartup::Current().filename().string() + "  /  " + sceneName;
             const float menus = ImGui::GetCursorPosX(), gap = 16.0f * EditorTheme::Scale();
             const float width = ImGui::CalcTextSize(label.c_str()).x;
-            const float x = ImGui::GetWindowWidth() - width - gap;
+            const float x = m_TitleBar.Right() - width - gap;
             const float sign = m_Code.sign.empty() ? 0.0f : ImGui::CalcTextSize(m_Code.sign.c_str()).x + gap;
             if (sign > 0.0f && x - sign > menus)
             {
@@ -521,7 +545,7 @@ namespace DXEngine
                 ImGui::TextDisabled("%s", label.c_str());
             }
         }
-        ImGui::EndMainMenuBar();
+        m_TitleBar.End();
     }
 
     void Editor::DrawDockspace()

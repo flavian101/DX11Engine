@@ -389,6 +389,9 @@ belongs in `ResourceCache` or a pass. `FrameContext` has typed fields only (no s
 * The camera reads nothing itself (`EditorCamera`): the viewport and the Editor tell it what the mouse and the keys did, and only when that is meant for it.
 * Code that polls input asks `ImGuiLayer::WantsTextInput()` before reacting to keys.
 * The renderer owns its settings; anything that shows or changes them reads the live value first.
+* The title bar is the editor's own (`editor/TitleBar.h`; a game has Windows'). `TitleBarFrame` in the engine takes Windows' bar away and answers what is at each place, so that moving, Snap and
+  the edges stay Windows' work; the editor says in every frame what it drew where. **Whatever is put into the bar and wants clicks says so** (`TitleBar::Keep` after the item): the
+  rest of the bar moves the window, and Windows keeps the clicks on it. Tests: `title_bar_frame_tests`, `title_bar_tests` (`--look` writes pictures).
 
 **Editor logic is separate from the UI** and tested without ImGui or a GPU. Panels only call it. `Scene::SetParent` keeps
 the local transform, so the editor reparents through `SceneEditing::Reparent`.

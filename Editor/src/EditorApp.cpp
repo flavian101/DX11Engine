@@ -16,7 +16,7 @@ class EditorApp : public DXEngine::Application
 {
 public:
 	EditorApp()
-		: Application()
+		: Application({ .ownTitleBar = true })      // the menu is in it (editor/TitleBar.h)
 	{
 		// An overlay is always above the layers, so it is the first to see events whatever the push order.
 		m_ImGui = new DXEngine::ImGuiLayer(GetRenderer(), GetWindow());

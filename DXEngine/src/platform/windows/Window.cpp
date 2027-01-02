@@ -15,7 +15,7 @@ namespace DXEngine {
 
 #define BIND_EVENT_FN(x) std::bind(&Window::x, this, std::placeholders::_1)
 
-	Window::Window(HINSTANCE hInstance, int nCmdShow, LPCWSTR windowTitle, LPCWSTR windowClass, int width, int height, bool fullScreen)
+	Window::Window(HINSTANCE hInstance, int nCmdShow, LPCWSTR windowTitle, LPCWSTR windowClass, int width, int height, bool fullScreen, bool ownTitleBar)
 		:
 		hInstance(hInstance),
 		nShowWnd(nCmdShow),
@@ -25,6 +25,7 @@ namespace DXEngine {
 		m_Height(height),
 		m_IsCursorCaptured(false)
 	{
+		if (ownTitleBar) m_TitleBar.emplace();
 
 		if (!Initialize())
 		{
@@ -81,6 +82,7 @@ namespace DXEngine {
 		// borders. Treating one as the other stretches the back buffer into a smaller area and every click lands off target.
 		RECT outer = { 0, 0, m_Width, m_Height };
 		AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForSystem());      // (96 for a program that does not know about it)
+		if (m_TitleBar) outer.top = 0;           // nothing above the picture
 		RECT work = {};
 		SystemParametersInfo(SPI_GETWORKAREA, 0, &work, 0);
 		const int outerW = (std::min)(static_cast<int>(outer.right - outer.left), static_cast<int>(work.right - work.left));
@@ -106,6 +108,7 @@ namespace DXEngine {
 			return 1;
 		}
 
+		if (m_TitleBar) TitleBarFrame::MakeEdgeDark(hwnd);
 		ShowWindow(hwnd, nShowWnd);
 		UpdateWindow(hwnd);
 		if (HDC dc = GetDC(hwnd))                // dark from the start: the first frame is seconds away, and nothing else paints it
@@ -158,6 +161,8 @@ namespace DXEngine {
 	{
 		if (m_NativeMessageHook && m_NativeMessageHook(hWnd, msg, wParam, lParam))
 			return TRUE;
+		if (m_TitleBar)
+			if (const std::optional<LRESULT> answer = m_TitleBar->Handle(hWnd, msg, wParam, lParam)) return *answer;
 
 		switch (msg)
 		{

@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include "events/Event.h"
+#include "TitleBarFrame.h"
 #include "WindowsInput.h"
 #include <optional>
 
@@ -18,9 +19,10 @@ namespace DXEngine {
 		// (The ImGui layer needs the raw messages: mouse, keyboard, text, cursor.)
 		using NativeMessageHook = std::function<bool(HWND, UINT, WPARAM, LPARAM)>;
 
+		// ownTitleBar: Windows draws no title bar, the program does (GetTitleBar)
 		Window(HINSTANCE hInstance, int nCmdShow,
 			LPCWSTR windowTitle, LPCWSTR windowClass,
-			int width, int height, bool fullScreen = false);
+			int width, int height, bool fullScreen = false, bool ownTitleBar = false);
 		Window(const Window&) = delete;
 		Window& operator=(const Window&) = delete;
 		~Window();
@@ -35,6 +37,9 @@ namespace DXEngine {
 		// stays: what costs less is drawing the scene smaller (AntiAliasingSettings::renderScale).
 		void SetFullScreen(bool on);
 		bool IsFullScreen() const { return m_FullScreen; }
+		bool IsMaximised() const { return IsZoomed(hwnd) != 0; }
+		// The title bar the program draws itself; null: Windows draws it.
+		TitleBarFrame* GetTitleBar() { return m_TitleBar ? &*m_TitleBar : nullptr; }
 		void AcceptFiles();         // from here on files dragged here from the Explorer arrive as a FilesDroppedEvent
 		void SetTitle(const std::wstring& title) { SetWindowTextW(hwnd, title.c_str()); }
 		void CaptureCursor();
@@ -61,6 +66,7 @@ namespace DXEngine {
 		int m_Height;
 		EventCallbackFn m_EventCallback;
 		bool m_FullScreen = false;
+		std::optional<TitleBarFrame> m_TitleBar;
 		WINDOWPLACEMENT m_Windowed{};        // where it was before it filled the screen
 		POINT m_SavedCursor{ 0, 0 };         // where the cursor was when it was captured (screen coordinates)
 		NativeMessageHook m_NativeMessageHook;
