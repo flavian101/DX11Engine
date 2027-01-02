@@ -34,7 +34,7 @@ namespace DXEngine
         }
     }
 
-    PlayerInput GameInput::Read()
+    PlayerInput GameInput::Read(const Input* held)
     {
         PlayerInput in;
         if (!m_Enabled) return in;
@@ -45,14 +45,14 @@ namespace DXEngine
         m_LookX = m_LookY = m_Zoom = 0.0f;
         m_Pressed.reset();
 
-        if (Input::HasInstance())
+        if (held)
         {
             // (let go outside the window: nobody told)
-            if (!Input::IsMouseButtonPressed(VK_LBUTTON) && !Input::IsMouseButtonPressed(VK_RBUTTON) && !Input::IsMouseButtonPressed(VK_MBUTTON)) m_Mouse.reset();
+            if (!held->IsMouseButtonPressed(VK_LBUTTON) && !held->IsMouseButtonPressed(VK_RBUTTON) && !held->IsMouseButtonPressed(VK_MBUTTON)) m_Mouse.reset();
             int count = 0;
             const InputKeys::Key* keys = InputKeys::All(count);
             for (int i = 0; i < count; ++i)
-                if (!InputKeys::IsMouse(keys[i].code) && Input::IsKeyPressed(keys[i].code)) in.down.set(static_cast<size_t>(keys[i].code));
+                if (!InputKeys::IsMouse(keys[i].code) && held->IsKeyPressed(keys[i].code)) in.down.set(static_cast<size_t>(keys[i].code));
         }
         in.down |= m_Mouse;
         InputActions::Walk(nullptr, in);

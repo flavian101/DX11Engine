@@ -7,8 +7,6 @@ namespace DXEngine
 {
     namespace
     {
-        bool g_Output = false;
-        std::unique_ptr<SoundEngine> g_Engine;
         constexpr float kAgain = 3.0f;                   // seconds between two looks for a loudspeaker
     }
 
@@ -20,7 +18,7 @@ namespace DXEngine
         seconds = std::clamp(seconds, 0.0f, 0.25f);
         if (m_Output.IsOpen()) return;
         m_TryAgain -= seconds;
-        if (g_Output && m_TryAgain <= 0.0f && m_Mixer.PlayingCount() > 0)
+        if (m_MayBeHeard && m_TryAgain <= 0.0f && m_Mixer.PlayingCount() > 0)
         {
             m_TryAgain = kAgain;
             std::string why;
@@ -36,9 +34,4 @@ namespace DXEngine
         m_Unheard.resize(2 * static_cast<size_t>(frames));
         if (frames > 0) m_Mixer.Render(m_Unheard.data(), frames);
     }
-
-    void SoundEngine::EnableOutput(bool enabled) { g_Output = enabled; }
-    SoundEngine& SoundEngine::Get() { if (!g_Engine) g_Engine = std::make_unique<SoundEngine>(); return *g_Engine; }
-    bool SoundEngine::Exists() { return g_Engine != nullptr; }
-    void SoundEngine::Shutdown() { g_Engine.reset(); }
 }

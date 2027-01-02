@@ -194,8 +194,8 @@ namespace DXEngine
         if (m_Chosen && !g.Find(m_Chosen)) m_Chosen = 0;
         if (m_WireTo && !g.LinkInto(m_WireTo, m_WirePin)) m_WireTo = 0;
         m_Problems = m_Graph->Code().problems;
-        if (Renderer::HasInstance())
-            if (const auto shaders = Renderer::Get().GetShaderCache(); shaders && m_Problems.empty()) m_Problems = shaders->GetGraphProblems(m_Graph->Id());
+        if (ctx.renderer)
+            if (const auto shaders = ctx.renderer->GetShaderCache(); shaders && m_Problems.empty()) m_Problems = shaders->GetGraphProblems(m_Graph->Id());
 
         const float scale = EditorTheme::Scale(), gap = 6.0f * scale;
         const ImVec2 room = ImGui::GetContentRegionAvail();
@@ -239,7 +239,7 @@ namespace DXEngine
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("F");
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
-            const bool making = Renderer::HasInstance() && Renderer::Get().GetShaderCache() && Renderer::Get().GetShaderCache()->IsMakingGraph(m_Graph->Id());
+            const bool making = ctx.renderer && ctx.renderer->GetShaderCache() && ctx.renderer->GetShaderCache()->IsMakingGraph(m_Graph->Id());
             if (making) ImGui::TextDisabled("Preparing the shader ...");
             else if (!m_Problems.empty())
             {
@@ -459,11 +459,11 @@ namespace DXEngine
     }
 
     // ------------------------------------------------------------------ the right side
-    void MaterialGraphPanel::Ball(float width)
+    void MaterialGraphPanel::Ball(EditorContext& ctx, float width)
     {
         const float side = ImMin(width, 240.0f * EditorTheme::Scale());
         m_Turn += ImGui::GetIO().DeltaTime * 0.35f;
-        RHI::ITexture* picture = m_Preview.Live(Shown(), 256, m_Turn);        // (one size: dragging the splitter makes no new pictures)
+        RHI::ITexture* picture = m_Preview.Live(ctx.renderer, Shown(), 256, m_Turn);        // (one size: dragging the splitter makes no new pictures)
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - side) * 0.5f);
         if (picture && picture->GetNativeHandle()) ImGui::Image(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(picture->GetNativeHandle())), ImVec2(side, side));
         else ImGui::Dummy(ImVec2(side, side));
@@ -472,7 +472,7 @@ namespace DXEngine
 
     void MaterialGraphPanel::Details(EditorContext& ctx)
     {
-        Ball(ImGui::GetContentRegionAvail().x);
+        Ball(ctx, ImGui::GetContentRegionAvail().x);
         ImGui::Separator();
         const MaterialGraph& g = m_Graph->Graph();
         const GraphNode* node = g.Find(m_Chosen);

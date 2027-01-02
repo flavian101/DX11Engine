@@ -57,13 +57,14 @@ struct FoundGame
 class GameLayer : public Layer
 {
 public:
-    explicit GameLayer(FoundGame found) : Layer("GameLayer"), m_Found(std::move(found)) {}
+    GameLayer(FoundGame found, Window& window, Renderer& renderer, SoundEngine& sound)
+        : Layer("GameLayer"), m_Found(std::move(found)), m_Window(window), m_Renderer(renderer), m_Sounds(&sound) {}
 
     void OnAttach() override
     {
         TextureStreaming::SetSettings({ .enabled = true });         // only as much of each picture on the card as is seen
-        Renderer::Get().SetEnvironment(RenderEnvironment());
-        Renderer::Get().SetClearColor(0.0013f, 0.0025f, 0.0066f);
+        m_Renderer.SetEnvironment(RenderEnvironment());
+        m_Renderer.SetClearColor(0.0013f, 0.0025f, 0.0066f);
 
         m_Fly = std::make_shared<FlyCameraController>();
         m_Fly->SetMoveSpeed(8.0f);
@@ -74,13 +75,13 @@ public:
                                                                  [this](const SceneChanger::Request& to) { m_Loop.GoTo(to); },
                                                                  [this] { return m_Found.game ? m_Found.game->project.layers : PhysicsLayers(); });
 
-        m_Host.window = &Application::Get().GetWindow();
-        m_Host.renderer = &Renderer::Get();
+        m_Host.window = &m_Window;
+        m_Host.renderer = &m_Renderer;
         m_Host.sounds = &m_Sounds;
         m_Host.sky = &m_Environment;
 
         if (!failed.empty()) Complain("The game cannot start, its own code failed: " + failed + ".");
-        if (!failed.empty() || !OpenGame()) Application::Get().GetWindow().RequestClose();       // (it has said why)
+        if (!failed.empty() || !OpenGame()) m_Window.RequestClose();       // (it has said why)
         m_Game.Start(m_Scene);                                      // a game runs from the first frame to the last (anew in each scene)
     }
 
@@ -90,33 +91,32 @@ public:
     {
         m_Loop.BeginFrame(dt);
         const GameLoop::Outcome outcome = m_Loop.Play(m_Scene, m_Game, m_Host);
-        if (outcome == GameLoop::Outcome::Quit) Application::Get().GetWindow().RequestClose();
+        if (outcome == GameLoop::Outcome::Quit) m_Window.RequestClose();
         if (outcome == GameLoop::Outcome::Failed) Log::Error("Game", "a gameplay system failed and the game stopped: " + m_Game.LastError());
         AfterDoors();
         m_Loop.Advance(m_Scene, m_Host);
 
         const std::shared_ptr<Camera> camera = ChooseCamera(dt);
         m_Loop.Show(m_Scene, m_Host, *camera);
-        Renderer::Get().BeginScene(camera);
-        Renderer::Get().Submit(m_Scene);
-        Renderer::Get().EndScene();
+        m_Renderer.BeginScene(camera);
+        m_Renderer.Submit(m_Scene);
+        m_Renderer.EndScene();
     }
 
     void OnEvent(Event& event) override
     {
-        Window& window = Application::Get().GetWindow();
         EventDispatcher dispatcher(event);
-        dispatcher.Dispatch<MouseButtonPressedEvent>([this, &window](MouseButtonPressedEvent& m)
+        dispatcher.Dispatch<MouseButtonPressedEvent>([this](MouseButtonPressedEvent& m)
         {
-            if (m.GetMouseButton() != VK_LBUTTON || window.IsCursorCaptured() || m_Loop.Screen().WantsPointer()) return false;
-            window.CaptureCursor();                                 // the mouse looks around until Escape
+            if (m.GetMouseButton() != VK_LBUTTON || m_Window.IsCursorCaptured() || m_Loop.Screen().WantsPointer()) return false;
+            m_Window.CaptureCursor();                                 // the mouse looks around until Escape
             return true;
         });
-        dispatcher.Dispatch<KeyPressedEvent>([this, &window](KeyPressedEvent& k)
+        dispatcher.Dispatch<KeyPressedEvent>([this](KeyPressedEvent& k)
         {
             if (k.GetKeyCode() != VK_ESCAPE || k.GetRepeatCount() != 0 || GameScreen::UsesKey(m_Scene, VK_ESCAPE)) return false;
-            if (window.IsCursorCaptured()) window.ReleaseCursor();
-            else window.RequestClose();
+            if (m_Window.IsCursorCaptured()) m_Window.ReleaseCursor();
+            else m_Window.RequestClose();
             return true;
         });
         m_Loop.OnEvent(event);
@@ -141,17 +141,17 @@ private:
             return false;
         }
         const GameProject& project = m_Found.game->project;
-        RenderEnvironment environment = Renderer::Get().GetEnvironment();
+        RenderEnvironment environment = m_Renderer.GetEnvironment();
         environment.antiAliasing = project.antiAliasing;
         environment.shading.waterMirrorSteps = project.waterMirrorSteps;
-        Renderer::Get().SetEnvironment(environment);
+        m_Renderer.SetEnvironment(environment);
         const std::string root = m_Found.game->folder.generic_string();
         m_Sounds.mix = project.sound;
         if (!project.loadingPicture.empty())
-            m_LoadingPicture = ImageLoader::LoadTexture2D(*Renderer::Get().GetDevice(), AssetNames::FromStoredPath(project.loadingPicture, root), TextureColorSpace::Linear);
+            m_LoadingPicture = ImageLoader::LoadTexture2D(*m_Renderer.GetDevice(), AssetNames::FromStoredPath(project.loadingPicture, root), TextureColorSpace::Linear);
 
         // the engine's own asset services, rooted where game.json is (the scenes' names are relative to that folder)
-        const auto device = Renderer::Get().GetDevice();
+        const auto device = m_Renderer.GetDevice();
         const auto shared = ModelLoader::MakeShared();
         m_Reader = [device, shared] { return MakeModelLoaderFunction([device] { return device; }, shared); };
         m_Importer.SetLoadFunction(m_Reader());
@@ -206,12 +206,12 @@ private:
         if (!m_Loop.Doors().Current().empty() || m_Loop.Doors().Error().empty() || m_Closing) return;
         m_Closing = true;
         Complain("The game cannot start: " + m_Loop.Doors().Error() + ".");
-        Application::Get().GetWindow().RequestClose();
+        m_Window.RequestClose();
     }
 
-    static void Complain(const std::string& text)
+    void Complain(const std::string& text) const
     {
-        MessageBoxA(Application::Get().GetWindow().GetHwnd(), text.c_str(), "Game", MB_OK | MB_ICONWARNING);
+        MessageBoxA(m_Window.GetHwnd(), text.c_str(), "Game", MB_OK | MB_ICONWARNING);
     }
 
     float GroundAt(float x, float z)
@@ -221,9 +221,9 @@ private:
         return h;
     }
 
-    static float WindowAspect()
+    float WindowAspect() const
     {
-        const Window& w = Application::Get().GetWindow();
+        const Window& w = m_Window;
         return (w.GetWidth() > 0 && w.GetHeight() > 0) ? static_cast<float>(w.GetWidth()) / static_cast<float>(w.GetHeight()) : 16.0f / 9.0f;
     }
 
@@ -239,6 +239,8 @@ private:
     }
 
     FoundGame m_Found;
+    Window& m_Window;                                               // the application's, like the renderer and the sound
+    Renderer& m_Renderer;
     Scene m_Scene;
     GameRuntime m_Game;
     GameLoop m_Loop;                                                // a frame of it: input, menus, scene doors, and what follows from the gameplay
@@ -270,7 +272,7 @@ static std::wstring Widen(const std::string& s)
 class GameApp : public Application
 {
 public:
-    explicit GameApp(FoundGame found) : Application(WindowFor(found)) { PushLayer(new GameLayer(std::move(found))); }
+    explicit GameApp(FoundGame found) : Application(WindowFor(found)) { PushLayer(new GameLayer(std::move(found), GetWindow(), GetRenderer(), GetSound())); }
 
 private:
     static WindowSettings WindowFor(const FoundGame& found)

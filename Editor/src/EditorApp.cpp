@@ -19,9 +19,9 @@ public:
 		: Application()
 	{
 		// An overlay is always above the layers, so it is the first to see events whatever the push order.
-		m_ImGui = new DXEngine::ImGuiLayer();
+		m_ImGui = new DXEngine::ImGuiLayer(GetRenderer(), GetWindow());
 		PushOverlay(m_ImGui);
-		m_Layer = new EditorLayer();
+		m_Layer = new EditorLayer({ &GetRenderer(), &GetWindow(), &GetSound(), m_ImGui });
 		PushLayer(m_Layer);
 		GetWindow().AcceptFiles();                   // files dragged here from the Explorer are imported (Editor::OnEvent)
 	}
@@ -76,7 +76,7 @@ protected:
 			// a camera drag (right: fly, Alt+right: dolly, middle: pan, Alt+left: orbit), over the scene, not over a panel
 			const int button = m.GetMouseButton();
 			if (m_DragButton != 0 || m_GameMouse || m_ImGui->WantsMouse()) return false;
-			const bool alt = DXEngine::Input::HasInstance() && DXEngine::Input::IsKeyPressed(VK_MENU);
+			const bool alt = GetWindow().GetInput().IsKeyPressed(VK_MENU);
 			if (!m_Layer->BeginCameraDrag(button, alt)) return false;
 			m_DragButton = button;
 			GetWindow().CaptureCursor();

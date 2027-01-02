@@ -146,6 +146,10 @@ namespace DXEngine
         static float PixelsPerMetre(const ExtractionCamera& camera, float distance);
 
     private:
+        // Two parts of Extract, in files of their own: the ground with its cliffs, and what the Scatters placed.
+        void AddTerrain(Scene& scene, const ExtractionCamera& camera, const ViewVolume& frustum, BatchQueue& out, RenderStatistics& stats) const;
+        void AddScattered(Scene& scene, const ExtractionCamera& camera, const ViewVolume& frustum, BatchQueue& out, RenderStatistics& stats) const;
+
         // One object x submesh that passed culling, before it becomes (part of) a DrawItem. Raw pointers into the
         // components, valid during Extract only: sorting these moves ~100 bytes and touches no reference count.
         struct Candidate

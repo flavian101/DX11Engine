@@ -5,10 +5,13 @@
 
 namespace DXEngine
 {
+    class Renderer;
+    class Window;
+
     // ==================================================================
     // ImGuiLayer: Dear ImGui (DOCKING branch) wired into the engine. It belongs to the EDITOR: the engine library does not
     // know ImGui. The editor application pushes one as the top overlay and calls Begin / End from the Application hooks
-    // OnUIFrameBegin / OnUIFrameEnd; there is one, reached through ImGuiLayer::Get().
+    // OnUIFrameBegin / OnUIFrameEnd; the Editor is handed it (Editor::SetHost).
     //
     // Frame, driven by Application::Render:
     //     layers OnUpdate   (the scene is drawn: BeginScene ... EndScene)
@@ -27,11 +30,8 @@ namespace DXEngine
     class ImGuiLayer : public Layer
     {
     public:
-        ImGuiLayer();
+        ImGuiLayer(Renderer& renderer, Window& window);      // (both outlive it)
         ~ImGuiLayer() override;
-
-        static bool HasInstance() { return s_Instance != nullptr; }
-        static ImGuiLayer& Get() { return *s_Instance; }
 
         void OnAttach() override;      // creates the context and the backends
         void OnDetach() override;      // idempotent. Application calls it BEFORE the renderer shuts down.
@@ -63,7 +63,8 @@ namespace DXEngine
         void StartBackends();
         void StopBackends();
 
-        static ImGuiLayer* s_Instance;
+        Renderer& m_Renderer;
+        Window&   m_Window;
 
         bool m_Active = false;
         void* m_Device = nullptr;                                    // the D3D11 device the backend draws with

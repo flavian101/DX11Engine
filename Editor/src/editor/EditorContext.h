@@ -33,6 +33,8 @@ namespace DXEngine
     namespace RHI { class IGraphicsDevice; }
     class IAssetBridge;
     class EditorModes;
+    class Renderer;
+    class Window;
 
     // ==================================================================
     // EditorContext: what the panels share. One instance, owned by Editor; panels get it by reference every frame.
@@ -40,6 +42,10 @@ namespace DXEngine
     // ==================================================================
     struct EditorContext
     {
+        // The program around the editor (Editor::SetHost). Null in a test that has none: what needs one is then not done.
+        Renderer* renderer = nullptr;
+        Window*   window = nullptr;
+
         Scene* scene = nullptr;
         std::shared_ptr<EditorCamera> camera;    // the editor's view (fly, orbit, pan, frame, axis views)
         ViewportNavigation navigation;           // the camera drag going on (the host captures the cursor for it)

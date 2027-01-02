@@ -1,7 +1,7 @@
 # Scatter system: the plan
 
 Status: all five phases are built (`scene/scatter/`, `ScatterInspector.cpp`, `ScatterHand.cpp`, `ScatterPresets.cpp`, `modes/ScatterMode.cpp`,
-`modes/ScatterSelectTool.cpp`; tests in `scatter_*_tests`, `older_foliage_tests`, `editor_ui_tests` and `selection_outline_tests`).
+`modes/ScatterSelectTool.cpp`; tests in `scatter_*_tests`, `older_foliage_tests`, `scatter_ui_tests` and `selection_outline_tests`).
 
 ## What it is for
 

@@ -1,5 +1,6 @@
 #include "AssetBrowserWidgets.h"
 #include "EditorTheme.h"
+#include "resources/texture/TextureNaming.h"
 #include <algorithm>
 #include <cmath>
 
@@ -283,5 +284,138 @@ namespace DXEngine::BrowserUi
         if (!number.empty())
             list->AddText(ImVec2(min.x + 11.0f * scale + labelW + 6.0f * scale, y), active ? IM_COL32(255, 255, 255, 190) : Tint(c.textDim), number.c_str());
         return clicked;
+    }
+
+    // ---------------------------------------------------------------- the window around the tiles
+    // A button / selectable with a vector icon in front of its label (the icon is drawn over a few leading spaces).
+    std::string IconPad(const char* label)
+    {
+        const float iconW = 18.0f * EditorTheme::Scale();
+        const float spaceW = std::max(1.0f, ImGui::CalcTextSize(" ").x);
+        return std::string(static_cast<size_t>(std::ceil(iconW / spaceW)), ' ') + label;
+    }
+
+    void DrawIconBeside(ImVec2 itemMin, float itemHeight, Icon icon, const ImVec4& color, float xOffset)
+    {
+        const float size = 14.0f * EditorTheme::Scale();
+        EditorIcons::Draw(ImGui::GetWindowDrawList(), icon, ImVec2(itemMin.x + xOffset + size * 0.5f, itemMin.y + itemHeight * 0.5f), size, Tint(color));
+    }
+
+    bool IconTextButton(const char* id, Icon icon, const char* label, bool primary)
+    {
+        const EditorTheme::Palette& c = EditorTheme::Colors();
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        const std::string text = IconPad(label) + "##" + id;
+        if (primary) ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
+        const bool clicked = ImGui::Button(text.c_str());
+        if (primary) ImGui::PopStyleColor();
+        DrawIconBeside(start, ImGui::GetItemRectSize().y, icon, primary ? ImVec4(1, 1, 1, 1) : c.text, ImGui::GetStyle().FramePadding.x);
+        return clicked;
+    }
+
+    bool SelectableWithIcon(const char* label, Icon icon, const ImVec4& color, bool selected)
+    {
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        const std::string text = IconPad(label);
+        const bool clicked = ImGui::Selectable(text.c_str(), selected);
+        DrawIconBeside(start, ImGui::GetItemRectSize().y, icon, color, 2.0f * EditorTheme::Scale());
+        return clicked;
+    }
+
+    // A thin draggable bar between two panes. 'size' is in logical pixels; 'sign' +1: dragging right makes it larger (a pane on its left).
+    void Splitter(const char* id, float* size, float minSize, float maxSize, float height, float sign)
+    {
+        const float scale = EditorTheme::Scale();
+        const ImVec2 min = ImGui::GetCursorScreenPos();
+        const float thick = 6.0f * scale;
+        ImGui::InvisibleButton(id, ImVec2(thick, height));
+        const bool active = ImGui::IsItemActive();
+        const bool hovered = ImGui::IsItemHovered();
+        if (hovered || active) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        if (active) *size = std::clamp(*size + sign * ImGui::GetIO().MouseDelta.x / scale, minSize, maxSize);
+
+        const ImU32 color = active ? Tint(EditorTheme::Colors().accent) : IM_COL32(255, 255, 255, hovered ? 90 : 20);
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(min.x + thick * 0.5f - 1.0f, min.y + 4.0f * scale),
+                                                  ImVec2(min.x + thick * 0.5f + 1.0f, min.y + height - 4.0f * scale), color, 1.0f);
+    }
+
+    bool BeginPane(const char* id, ImVec2 size, float alpha)
+    {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, alpha));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f * EditorTheme::Scale());
+        const bool visible = ImGui::BeginChild(id, size, ImGuiChildFlags_AlwaysUseWindowPadding);
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        return visible;
+    }
+
+    void Field(const char* label, const std::string& value)
+    {
+        ImGui::TextColored(EditorTheme::Colors().textDim, "%s", label);
+        ImGui::TextWrapped("%s", value.c_str());
+        ImGui::Spacing();
+    }
+
+    void CenteredText(const char* text, const ImVec4& color)
+    {
+        const ImVec2 size = ImGui::CalcTextSize(text, nullptr, false, ImGui::GetContentRegionAvail().x - 20.0f);
+        ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetContentRegionAvail().x - size.x) * 0.5f + ImGui::GetCursorPosX()));
+        ImGui::PushStyleColor(ImGuiCol_Text, color);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + size.x + 2.0f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+    }
+
+    // ---------------------------------------------------------------- names
+    static const char* TextureTypeName(TextureType type)
+    {
+        switch (type)
+        {
+        case TextureType::Diffuse:          return "Albedo";
+        case TextureType::Normal:           return "Normal";
+        case TextureType::Specular:         return "Specular";
+        case TextureType::Roughness:        return "Roughness";
+        case TextureType::Metallic:         return "Metallic";
+        case TextureType::AmbientOcclusion: return "Ambient occlusion";
+        case TextureType::Height:           return "Height";
+        case TextureType::Emissive:         return "Emissive";
+        case TextureType::Opacity:          return "Opacity";
+        default:                            return nullptr;
+        }
+    }
+
+    // "Texture - Normal", "Skybox - cube map", "Model", "TXT file": the second line of a tile
+    std::string Caption(const Assets::AssetEntry& e)
+    {
+        switch (e.kind)
+        {
+        case AssetKind::Model:   return "Model";
+        case AssetKind::Scene:   return "Scene";
+        case AssetKind::Prefab:  return "Prefab";
+        case AssetKind::Material: return "Material";
+        case AssetKind::MaterialGraph: return "Material graph";
+        case AssetKind::Font:    return "Font";
+        case AssetKind::Sound:   return "Sound";
+        case AssetKind::Shader:  return "Shader";
+        case AssetKind::Skybox:  return e.isCubeMap ? "Skybox - cube map" : "Skybox - HDRI";
+        case AssetKind::Texture:
+        {
+            const char* type = TextureTypeName(TextureUtils::DetectTextureType(e.name));
+            return type ? std::string("Texture - ") + type : std::string("Texture");
+        }
+        case AssetKind::Other:
+        {
+            std::string ext = e.extension.empty() ? std::string() : e.extension.substr(1);
+            for (char& c : ext) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            return ext.empty() ? "File" : ext + " file";
+        }
+        }
+        return "File";
+    }
+
+    std::string Title(const Assets::AssetEntry& e)
+    {
+        return (e.kind == AssetKind::Shader || e.kind == AssetKind::Other) ? e.name : e.Stem();
     }
 }

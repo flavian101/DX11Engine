@@ -8,7 +8,7 @@ namespace DXEngine
     //
     // Conventions: ImGuizmo reads a matrix as 16 floats laid out like DirectXMath's row-vector matrices (right, up, forward,
     // position in the four rows), and works with Direct3D's 0..1 clip depth, so the engine's matrices go in as they are.
-    // Handedness is not an option of ImGuizmo; editor_ui_tests drives it with the engine's left-handed camera and checks
+    // Handedness is not an option of ImGuizmo; viewport_ui_tests drives it with the engine's left-handed camera and checks
     // that dragging a handle moves the entity along the axis that was dragged, in the direction it was dragged.
     // ==================================================================
     class ImGuizmoGizmo final : public IGizmo

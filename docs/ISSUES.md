@@ -318,7 +318,7 @@ When an item is fixed: set **Status** to Fixed, note the commit, and update [ROA
 **Goal:** Core stays free of hidden globals; types live in the right place.
 
 ### I-35 — `Renderer::Get` / `PrimaryDevice` still used (ROADMAP D8)
-- **Status:** Open
+- **Status:** Fixed. They are gone, and so are those of `Application`, `SoundEngine`, `Input` and `ImGuiLayer` (ROADMAP, "What is global").
 - **Area:** Loaders, some panels, SceneFactory
 - **Problem:** Device/renderer not always passed explicitly.
 - **Related:** I-36

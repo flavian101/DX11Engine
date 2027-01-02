@@ -16,6 +16,8 @@
 
 namespace DXEngine {
 
+	class SoundEngine;
+
 	class Application
 	{
 	public:
@@ -36,10 +38,9 @@ namespace DXEngine {
 		void PushLayer(Layer* layer);
 		void PushOverlay(Layer* overlay);
 
-		inline static  Application& Get() { return *s_Instance; }
-		inline static bool HasInstance() { return s_Instance != nullptr; }
-		// The renderer this application owns (also reachable as Renderer::Get()).
+		// What the program has one of. Whoever needs one is handed it (a layer as it is made): there is no other way to reach them.
 		inline Renderer& GetRenderer() { return *m_Renderer; }
+		inline SoundEngine& GetSound() { return *m_Sound; }
 		inline Window& GetWindow() { return *m_Window; }
 
 	protected:
@@ -66,13 +67,11 @@ namespace DXEngine {
 		void ShowLoading();          // the loading bar over the window, from its first moment to its last
 		FrameTime m_Deltatime;
 		std::unique_ptr<Window> m_Window;
+		std::unique_ptr<SoundEngine> m_Sound;
 		std::unique_ptr<Renderer> m_Renderer;       // after the window (it draws into it), before the layers (they use it)
 		bool m_Minimized = false;
 		std::optional<std::pair<uint32_t, uint32_t>> m_NewSize;      // the window's, until the next frame begins (TakeWindowSize)
 		LayerStack m_LayerStack;
-
-		static Application* s_Instance;
-
 	};
 
 	Application* CreateApplication();

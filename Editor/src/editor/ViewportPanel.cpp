@@ -115,10 +115,11 @@ namespace DXEngine
     void ViewportPanel::OnImGui(EditorContext& ctx, bool* open)
     {
         ctx.viewportHovered = ctx.viewportFocused = false;
+        if (!ctx.renderer) return;                                   // (nothing to show)
         if (open && !*open)
         {
             // hidden panel: the scene is still drawn (into a texture nobody shows) at the last size, never into the window
-            Renderer::Get().SetSceneTargetSize(std::max(m_Size.width, 1), std::max(m_Size.height, 1));
+            ctx.renderer->SetSceneTargetSize(std::max(m_Size.width, 1), std::max(m_Size.height, 1));
             return;
         }
 
@@ -136,7 +137,7 @@ namespace DXEngine
             if (ctx.camera)       // the camera follows the PANEL, not the window
                 ctx.camera->GetCamera()->SetAspectRatio(ViewportMath::AspectRatio(m_Size.width, m_Size.height));
         }
-        Renderer::Get().SetSceneTargetSize(m_Size.width, m_Size.height);
+        ctx.renderer->SetSceneTargetSize(m_Size.width, m_Size.height);
 
         if (!visible)
         {
@@ -145,7 +146,7 @@ namespace DXEngine
         }
 
         // ---- the image ----
-        RHI::ITexture* texture = Renderer::Get().GetSceneTexture();
+        RHI::ITexture* texture = ctx.renderer->GetSceneTexture();
         ImGui::SetNextItemAllowOverlap();             // the toolbar sits on top of it
         if (texture)
             ImGui::Image(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(texture->GetNativeHandle())), avail);
@@ -384,7 +385,7 @@ namespace DXEngine
         }
 
         // ---- the outline (drawn by the renderer into the next picture): the selection's subtrees and the hovered one
-        RenderView& mainView = Renderer::Get().GetMainView();
+        RenderView& mainView = ctx.renderer->GetMainView();
         mainView.SetOutline(ctx.outline);
         mainView.SetHighlights(ctx.scene ? SelectionHighlights::Build(*ctx.scene, ctx.selection, m_Hovered.entity) : std::vector<Highlight>{});
         mainView.SetHighlightedThings(ctx.scene ? ctx.hand.Highlights(ctx, m_Hovered) : std::vector<HighlightedThing>{});
@@ -477,7 +478,7 @@ namespace DXEngine
     {
         Entity selected = ctx.selection.Get();
         const bool show = ctx.cameraPreview && !ctx.flying && ctx.scene && selected.IsValid() && selected.Has<CameraComponent>()
-                          && selected.Has<TransformComponent>() && Renderer::HasInstance() && imageW > 200.0f && imageH > 150.0f
+                          && selected.Has<TransformComponent>() && ctx.renderer && imageW > 200.0f && imageH > 150.0f
                           && !(ctx.pilot.Active() && ctx.pilot.Target() == selected);       // piloted: the viewport already looks through it
         if (!show)
         {
@@ -485,7 +486,7 @@ namespace DXEngine
             return;
         }
 
-        Renderer& renderer = Renderer::Get();
+        Renderer& renderer = *ctx.renderer;
         if (!m_Preview) m_Preview = renderer.CreateView("Camera preview");
         if (!m_PreviewCamera) m_PreviewCamera = std::make_shared<Camera>();
         if (!m_Preview) return;

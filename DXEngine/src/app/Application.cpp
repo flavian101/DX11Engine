@@ -3,7 +3,6 @@
 #include "audio/SoundEngine.h"
 #include "core/CpuProfiler.h"
 #include "events/Event.h"
-#include "input/Input.h"
 #include "core/LoadProgress.h"
 #include "app/LoadingOverlay.h"
 #include "game/BuiltinComponents.h"
@@ -26,17 +25,15 @@ namespace DXEngine {
 
 #define BIND_EVENT_FN(fn) std::bind(&Application::fn, this, std::placeholders::_1)
 
-	Application* Application::s_Instance = nullptr;
-
 	Application::Application(const WindowSettings& window)
 	{
 		// These could be arguments from main(), like window flags or config
 		HINSTANCE hInstance = GetModuleHandle(nullptr);
 		int nCmdShow = window.shown ? SW_SHOW : SW_HIDE;
 
-		s_Instance = this;
 		UseBuiltinComponents();
-		SoundEngine::EnableOutput(std::wstring_view(GetCommandLineW()).find(L"--no-sound") == std::wstring_view::npos);
+		m_Sound = std::make_unique<SoundEngine>();
+		m_Sound->EnableOutput(std::wstring_view(GetCommandLineW()).find(L"--no-sound") == std::wstring_view::npos);
 
 		// Everything the engine says (Trace included) goes to .cache/logs/<program>.log in the working folder, the project root: there is
 		// no console window, and the debugger is not always attached.
@@ -99,7 +96,7 @@ namespace DXEngine {
 		// Layers own scenes (meshes, materials, textures) and the UI backend, which all hold device objects: they go
 		// before the renderer does. (They used to be deleted by the member destructors AFTER Renderer::Shutdown.)
 		m_LayerStack.Clear();
-		SoundEngine::Shutdown();
+		m_Sound.reset();
 		m_Renderer.reset();
 		ModelCache::WaitForWrites();
 		TextureCache::ReleaseEncoder();

@@ -10,6 +10,7 @@ namespace DXEngine
     class Material;
     class Mesh;
     class ModelAsset;
+    class Renderer;
     namespace RHI { class ITexture; }
 
     // ==================================================================
@@ -32,24 +33,25 @@ namespace DXEngine
         ModelThumbnailRenderer(const ModelThumbnailRenderer&) = delete;
         ModelThumbnailRenderer& operator=(const ModelThumbnailRenderer&) = delete;
 
-        // 'size' x 'size' RGBA8, alpha 255. False (nothing written) when there is no renderer, the asset is empty or the read-back fails.
-        bool Render(const std::shared_ptr<ModelAsset>& asset, int size, Assets::Pixels8& out);
+        // 'size' x 'size' RGBA8, alpha 255. False (nothing written) when 'renderer' is null, the asset is empty or the read-back fails.
+        // (Always the same renderer: the view is one of its.)
+        bool Render(Renderer* renderer, const std::shared_ptr<ModelAsset>& asset, int size, Assets::Pixels8& out);
 
         // The same of a material, on a ball.
-        bool Render(const std::shared_ptr<Material>& material, int size, Assets::Pixels8& out);
+        bool Render(Renderer* renderer, const std::shared_ptr<Material>& material, int size, Assets::Pixels8& out);
 
         // The ball as it is now, turned by so many radians, for a picture that is shown every frame: nothing is read back. Null: no renderer.
         // The texture is this object's, and is another one after the next call with another size.
-        RHI::ITexture* Live(const std::shared_ptr<Material>& material, int size, float turn);
+        RHI::ITexture* Live(Renderer* renderer, const std::shared_ptr<Material>& material, int size, float turn);
 
         // Gives the view's textures back (the browser is closed or the renderer is going away).
         void Release();
 
     private:
         void BuildScene();
-        Entity Ball(const std::shared_ptr<Material>& material);
-        bool Draw(Entity root, int size);                    // into the view; 'root' and what is below it are gone afterwards
-        bool Take(Entity root, int size, Assets::Pixels8& out);
+        Entity Ball(Renderer& renderer, const std::shared_ptr<Material>& material);
+        bool Draw(Renderer& renderer, Entity root, int size);                    // into the view; 'root' and what is below it are gone afterwards
+        bool Take(Renderer& renderer, Entity root, int size, Assets::Pixels8& out);
 
         Scene                       m_Scene;
         std::unique_ptr<RenderView> m_View;

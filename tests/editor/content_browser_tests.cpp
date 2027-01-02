@@ -172,7 +172,7 @@ struct Browser : Files
         ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = true;             // (as the editor has it)
         ImGui::GetIO().MouseDoubleClickTime = 0.0f;
         OpenAndSave();
-        panel.Importer().SetLoadFunction([this](const std::string& path, bool, std::string& error) -> std::shared_ptr<ModelAsset>
+        panel.Imports().Importer().SetLoadFunction([this](const std::string& path, bool, std::string& error) -> std::shared_ptr<ModelAsset>
         {
             ++loads;
             const std::string name = AssetNames::ToStoredPath(path, root);
@@ -562,8 +562,8 @@ static void SideBySide()
     const std::string m = "assets/m/";
     const size_t before = b.Entities();
     b.ctx.selection.Set(Entity());
-    b.panel.AddAllToScene(b.ctx, { m + "one.fbx", m + "bad.fbx", m + "two.fbx", m + "three.fbx", "assets/wall.png" });
-    CHECK(b.panel.WaitingForScene() == 4);
+    b.panel.Imports().AddAllToScene(b.ctx, { m + "one.fbx", m + "bad.fbx", m + "two.fbx", m + "three.fbx", "assets/wall.png" });
+    CHECK(b.panel.Imports().WaitingForScene() == 4);
     size_t seen = before;
     bool atOnce = true;
     for (int i = 0; i < 12; ++i)
@@ -572,7 +572,7 @@ static void SideBySide()
         if (b.Entities() != seen && seen != before) atOnce = false;          // (one frame, so one step of Undo)
         seen = b.Entities();
     }
-    CHECK(atOnce && b.panel.WaitingForScene() == 0 && b.loads == 4 && b.ctx.selection.Count() == 3);
+    CHECK(atOnce && b.panel.Imports().WaitingForScene() == 0 && b.loads == 4 && b.ctx.selection.Count() == 3);
     const auto one = b.Along("one"), two = b.Along("two"), three = b.Along("three");
     CHECK(two.first > one.second && three.first > two.second && two.first - one.second < 2.0f);
     CHECK(b.Named("one").Get<TransformComponent>().position.z == b.Named("three").Get<TransformComponent>().position.z);
@@ -581,17 +581,17 @@ static void SideBySide()
     b.ctx.models.Clear();
     b.loads = 0;
     const size_t then = b.Entities();
-    b.panel.AddAllToScene(b.ctx, { m + "one.fbx", m + "two.fbx" });
+    b.panel.Imports().AddAllToScene(b.ctx, { m + "one.fbx", m + "two.fbx" });
     b.Step(2);
     b.ctx.editsPending = false;
-    CHECK(b.panel.CancelNewest(b.ctx) == "two and 1 more" && b.panel.WaitingForScene() == 0);
+    CHECK(b.panel.Imports().CancelNewest(b.ctx) == "two and 1 more" && b.panel.Imports().WaitingForScene() == 0);
     b.Step(4);
     CHECK(b.Entities() == then);
 
     // asked for twice while they load: once
-    b.panel.AddAllToScene(b.ctx, { m + "one.fbx", m + "two.fbx" });
-    b.panel.AddAllToScene(b.ctx, { m + "one.fbx", m + "two.fbx" });
-    CHECK(b.panel.WaitingForScene() == 2);
+    b.panel.Imports().AddAllToScene(b.ctx, { m + "one.fbx", m + "two.fbx" });
+    b.panel.Imports().AddAllToScene(b.ctx, { m + "one.fbx", m + "two.fbx" });
+    CHECK(b.panel.Imports().WaitingForScene() == 2);
     b.Step(6);
 
     // with a prefab: it stands beside the models; dropped on the viewport it is the same
@@ -618,14 +618,14 @@ static void SideBySide()
     for (size_t i = 1; i < row.size(); ++i) CHECK(row[i].first > row[i - 1].second);
 
     // none of the models can be read: the prefab comes all the same; several prefabs stand side by side, too
-    b.panel.AddAllToScene(b.ctx, { m + "bad.fbx", lamp });
+    b.panel.Imports().AddAllToScene(b.ctx, { m + "bad.fbx", lamp });
     b.Step(4);
     CHECK(b.ctx.prefabs.IsPending() && b.ctx.prefabs.Apply(b.ctx, {}).ok && Prefabs::Copies(b.scene, lamp).size() == copies + 2);
     // nothing takes the selection from somebody who has gone on to something else while the models were read
     const Entity other = b.Named("Wall");
     b.ctx.models.Clear();
     b.ctx.selection.Set(Entity());
-    b.panel.AddAllToScene(b.ctx, { m + "one.fbx", lamp });
+    b.panel.Imports().AddAllToScene(b.ctx, { m + "one.fbx", lamp });
     b.Step(1);
     b.ctx.selection.Set(other);
     b.Step(5);
@@ -634,9 +634,9 @@ static void SideBySide()
     // asked for once more, now with a prefab: that one comes with them
     b.ctx.models.Clear();
     size_t lamps = Prefabs::Copies(b.scene, lamp).size();
-    b.panel.AddAllToScene(b.ctx, { m + "one.fbx", m + "two.fbx" });
-    b.panel.AddAllToScene(b.ctx, { m + "one.fbx", lamp });
-    CHECK(b.panel.WaitingForScene() == 2);
+    b.panel.Imports().AddAllToScene(b.ctx, { m + "one.fbx", m + "two.fbx" });
+    b.panel.Imports().AddAllToScene(b.ctx, { m + "one.fbx", lamp });
+    CHECK(b.panel.Imports().WaitingForScene() == 2);
     b.Step(6);
     CHECK(b.ctx.prefabs.IsPending() && b.ctx.prefabs.Apply(b.ctx, {}).ok && Prefabs::Copies(b.scene, lamp).size() == ++lamps);
 
@@ -645,17 +645,17 @@ static void SideBySide()
     {
         const Names two = { m + (readable ? "three.fbx" : "bad.fbx"), lamp };
         b.ctx.models.Clear();
-        b.panel.AddAllToScene(b.ctx, two);
+        b.panel.Imports().AddAllToScene(b.ctx, two);
         b.Step(1);
-        b.panel.HoldPlacements();
+        b.panel.Imports().HoldPlacements();
         b.ctx.canRedo = true;
         const size_t there = b.Entities();
         b.Step(6);
-        CHECK(!b.ctx.prefabs.IsPending() && b.Entities() == there && b.panel.WaitingForScene() == 1);
-        b.panel.AddAllToScene(b.ctx, two);
-        CHECK(b.panel.WaitingForScene() == 1);
+        CHECK(!b.ctx.prefabs.IsPending() && b.Entities() == there && b.panel.Imports().WaitingForScene() == 1);
+        b.panel.Imports().AddAllToScene(b.ctx, two);
+        CHECK(b.panel.Imports().WaitingForScene() == 1);
         b.Step(4);
-        CHECK(b.ctx.prefabs.IsPending() && b.ctx.prefabs.Apply(b.ctx, {}).ok && Prefabs::Copies(b.scene, lamp).size() == ++lamps && b.panel.WaitingForScene() == 0);
+        CHECK(b.ctx.prefabs.IsPending() && b.ctx.prefabs.Apply(b.ctx, {}).ok && Prefabs::Copies(b.scene, lamp).size() == ++lamps && b.panel.Imports().WaitingForScene() == 0);
         b.ctx.canRedo = false;
     }
     // the file could not be read, and can be by the time it is asked for again; asked for alone, it is not 'still loading'
@@ -663,15 +663,15 @@ static void SideBySide()
     {
         b.ctx.models.Clear();
         b.bad.insert(m + "one.fbx");
-        b.panel.AddAllToScene(b.ctx, { m + "one.fbx", lamp });
+        b.panel.Imports().AddAllToScene(b.ctx, { m + "one.fbx", lamp });
         b.Step(1);
-        b.panel.HoldPlacements();
+        b.panel.Imports().HoldPlacements();
         b.ctx.canRedo = true;
         b.Step(4);
         b.bad.erase(m + "one.fbx");
         b.loads = 0;
         const size_t there = b.Entities();
-        if (alone) b.panel.RequestImport(m + "one.fbx", true); else b.panel.AddAllToScene(b.ctx, { m + "one.fbx", lamp });
+        if (alone) b.panel.Imports().RequestImport(m + "one.fbx", true); else b.panel.Imports().AddAllToScene(b.ctx, { m + "one.fbx", lamp });
         b.Step(6);
         CHECK(b.loads == 1 && b.Entities() > there && b.ctx.prefabs.IsPending() == !alone);
         b.ctx.canRedo = false;
@@ -681,13 +681,13 @@ static void SideBySide()
 
     // asked for again after something else was done: Ctrl + Z means them
     b.ctx.models.Clear();
-    b.panel.AddAllToScene(b.ctx, { m + "one.fbx", m + "two.fbx" });
+    b.panel.Imports().AddAllToScene(b.ctx, { m + "one.fbx", m + "two.fbx" });
     b.Step(1);
     b.ctx.sceneState += 1000;
-    b.panel.AddAllToScene(b.ctx, { m + "one.fbx", lamp });
+    b.panel.Imports().AddAllToScene(b.ctx, { m + "one.fbx", lamp });
     b.panel.Update(b.ctx);
     b.ctx.editsPending = false;
-    CHECK(!b.panel.CancelNewest(b.ctx).empty() && b.panel.WaitingForScene() == 0);
+    CHECK(!b.panel.Imports().CancelNewest(b.ctx).empty() && b.panel.Imports().WaitingForScene() == 0);
 
     b.ctx.selection.Set(Entity());
     b.ctx.prefabs.Place(lamp);
@@ -737,10 +737,10 @@ static void Many(int count)
     b.Step(2);
     CHECK(b.panel.Memory().IsFavourite("props/file 0.fbx") && b.panel.SelectedPaths().empty());       // (they are not among the tiles any more)
 
-    b.panel.Importer().LoadInBackground({ [&](const std::string&, bool, std::string& error) -> std::shared_ptr<ModelAsset> { std::this_thread::sleep_for(std::chrono::seconds(5)); error = "slow"; return nullptr; } });
+    b.panel.Imports().Importer().LoadInBackground({ [&](const std::string&, bool, std::string& error) -> std::shared_ptr<ModelAsset> { std::this_thread::sleep_for(std::chrono::seconds(5)); error = "slow"; return nullptr; } });
     Names models;
     for (int i = 0; i < count; i += 3) models.push_back("assets/props/file " + std::to_string(i) + ".fbx");
-    time("adding the models to the scene", 1, [&] { b.panel.AddAllToScene(b.ctx, models); });
+    time("adding the models to the scene", 1, [&] { b.panel.Imports().AddAllToScene(b.ctx, models); });
     b.Step(3);
     time("a frame while they are read", 10, [&] { b.Step(); });
 }
@@ -769,16 +769,16 @@ static void PartsOfOneThing()
     };
     const std::vector<std::string> house{ part("hall", 0.0f), part("tower", 30.0f) };
     b.panel.Rescan();
-    b.panel.AddAllToScene(b.ctx, house);
+    b.panel.Imports().AddAllToScene(b.ctx, house);
     b.Step(6);
     CHECK(b.Along("hall") == std::make_pair(-1.0f, 1.0f) && b.Along("tower") == std::make_pair(29.0f, 31.0f) && b.ctx.selection.Count() == 2);
     const auto last = [&] { return b.ctx.selection.All(); };
-    b.panel.AddAllToScene(b.ctx, house, AssetsPanel::Placing::SideBySide);
+    b.panel.Imports().AddAllToScene(b.ctx, house, AssetImports::Placing::SideBySide);
     b.Step(6);
     TransformSystem::Update(b.scene);
     DirectX::XMFLOAT3 lo, hi, lo2, hi2;
     CHECK(last().size() == 2 && ComputeSubtreeBox(last()[0], lo, hi) && ComputeSubtreeBox(last()[1], lo2, hi2) && lo2.x > hi.x && lo2.x < hi.x + 2.0f);
-    b.panel.AddAllToScene(b.ctx, { house[1] }, AssetsPanel::Placing::OwnPlaces);
+    b.panel.Imports().AddAllToScene(b.ctx, { house[1] }, AssetImports::Placing::OwnPlaces);
     b.Step(6);
     TransformSystem::Update(b.scene);
     CHECK(last().size() == 1 && ComputeSubtreeBox(last()[0], lo, hi) && lo.x == 29.0f);
@@ -800,7 +800,7 @@ static void PartsOfOneThing()
     const std::string castle = part("castle_v5_LOD0", 40.0f), glow = lights("castle_v5_fx"), chair = part("chair", 0.0f), alone = lights("street_lamps");
     b.panel.Rescan();
     const auto at = [&](const char* name) { Entity e = b.Named(name); CHECK(e.IsValid()); return e.Get<TransformComponent>().position; };
-    const auto put = [&](const std::string& file) { b.panel.RequestImport(file, true); b.Step(6); };
+    const auto put = [&](const std::string& file) { b.panel.Imports().RequestImport(file, true); b.Step(6); };
     const auto camera = std::make_shared<EditorCamera>();                    // (without one everything goes to 0, 0, 0)
     b.ctx.camera = camera;
     camera->SetPose({ 200.0f, 30.0f, 100.0f }, {});
@@ -814,14 +814,14 @@ static void PartsOfOneThing()
     CHECK(at("castle_v5_fx").x == 7.0f && at("castle_v5_fx").y == 8.0f && at("castle_v5_fx").z == 9.0f && b.ctx.notice.find("castle_v5_LOD0") != std::string::npos);
     put(alone);
     CHECK(at("street_lamps").x == 0.0f && at("street_lamps").z == 0.0f);
-    b.panel.AddAllToScene(b.ctx, { castle }, AssetsPanel::Placing::Ahead);
+    b.panel.Imports().AddAllToScene(b.ctx, { castle }, AssetImports::Placing::Ahead);
     b.Step(6);
     CHECK(b.ctx.selection.Count() == 1 && b.ctx.selection.Get().Get<TransformComponent>().position.x < -100.0f);
     b.scene.DestroyEntity(b.ctx.selection.Get());
     b.scene.DestroyEntity(b.Named("castle_v5_LOD0"));
     b.scene.DestroyEntity(b.Named("castle_v5_fx"));
     b.ctx.selection.Set(Entity());
-    b.panel.AddAllToScene(b.ctx, { glow, castle });                          // both at once
+    b.panel.Imports().AddAllToScene(b.ctx, { glow, castle });                          // both at once
     b.Step(6);
     CHECK(at("castle_v5_fx").x == 0.0f && at("castle_v5_LOD0").x == 0.0f && b.ctx.selection.Count() == 2);
     b.ctx.camera = nullptr;
@@ -829,9 +829,9 @@ static void PartsOfOneThing()
     // from outside: chosen together in the dialog, copied, and in the scene side by side
     const size_t before = b.Entities();
     b.panel.OpenFolder("props");
-    b.panel.SetFilePicker([&] { return Names{ b.away + "/trees/oak/oak.glb", b.away + "/trees/pine/pine.glb" }; });
-    b.panel.PickAndImport();
-    CHECK(b.panel.WaitingForScene() == 2);
+    b.panel.Imports().SetFilePicker([&] { return Names{ b.away + "/trees/oak/oak.glb", b.away + "/trees/pine/pine.glb" }; });
+    b.panel.Imports().PickAndImport();
+    CHECK(b.panel.Imports().WaitingForScene() == 2);
     b.Step(8);
     CHECK(fs::exists(P(b.root + "/assets/props/oak.glb")) && fs::exists(P(b.root + "/assets/props/pine.glb")) && b.Entities() > before && last().size() == 2);
     const auto oak = b.Along("oak"), pine = b.Along("pine");
@@ -841,9 +841,9 @@ static void PartsOfOneThing()
     const size_t then = b.Entities();
     b.File(b.away + "/bark.png");
     b.panel.OpenFolder("");
-    b.panel.ImportFiles({ b.away + "/trees", b.away + "/bark.png" }, false);
+    b.panel.Imports().ImportFiles({ b.away + "/trees", b.away + "/bark.png" }, false);
     b.Step(8);
-    CHECK(!b.panel.IsBusy() && b.Entities() == then && fs::exists(P(b.root + "/assets/models/oak.glb")) && fs::exists(P(b.root + "/assets/models/pine.glb")) && fs::exists(P(b.root + "/assets/textures/bark.png")));
+    CHECK(!b.panel.Imports().IsBusy() && b.Entities() == then && fs::exists(P(b.root + "/assets/models/oak.glb")) && fs::exists(P(b.root + "/assets/models/pine.glb")) && fs::exists(P(b.root + "/assets/textures/bark.png")));
 }
 
 int main(int argc, char** argv)

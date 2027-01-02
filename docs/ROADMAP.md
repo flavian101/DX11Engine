@@ -41,8 +41,9 @@ there). What follows from it:
 * A component is data, so it is as far down as whoever needs it: `ColliderComponent` is the scene's, what makes a shape of it is `physics/`.
 * The list of all components (`game/BuiltinComponents.cpp`) names those of physics, sound and the screen, so it is up in `game/`. The registry is the
   scene's and is given the list as the program starts: `Application` does it, a test that saves, loads or copies entities calls `UseBuiltinComponents()`.
-  Without it `ComponentRegistry::Get()` throws: a scene saved without its components would lose them silently.
-* Whoever needs something from further up is handed it (the importer its device), it does not reach for `Renderer::Get()`.
+  Without it `ComponentRegistry::Get()` throws: a scene saved without its components would lose them silently. What belongs to one subject registers itself
+  there, in the same order: `DescribeTerrain`, `DescribeWater`, `DescribePaths`, `DescribeSounds`, `DescribeScreen`, `physics/PhysicsDescriptions.h`.
+* Whoever needs something from further up is handed it (the importer its device). See "What is global" below.
 
 ### One frame
 
@@ -148,7 +149,9 @@ declared twice (`renderer/ConstantBufferTypes.h`, `common.hlsli`); the C++ side 
 
 | Thing | Owner | Lifetime |
 |---|---|---|
-| Renderer (device, ResourceCache, ShaderCache, MaterialSystem, systems, graph) | `Application` (`GetRenderer()`; `Renderer::Get()` is the primary instance) | whole run |
+| Renderer (device, ResourceCache, ShaderCache, MaterialSystem, systems, graph) | `Application` (`GetRenderer()`) | whole run |
+| Window, with what is held down on the keyboard and the mouse (`Window::GetInput`) | `Application` (`GetWindow()`) | whole run |
+| Sound: files, mixer, loudspeakers (`SoundEngine`) | `Application` (`GetSound()`) | whole run; silent without one |
 | Pipelines, shared constant + structured buffers, default sampler | `ResourceCache` | whole run (a structured buffer may be replaced by a bigger one) |
 | Back buffer, depth buffer | the device | recreated on resize, which waits for the next frame to begin (`Application::TakeWindowSize`): re-fetch every frame, never cache. There is none while the graphics card is lost |
 | A view's HDR scene target, and its depth where the output's does not fit | the `RenderView` | replaced when the output's size (or the window's) changes; released by `Renderer::Shutdown` |
@@ -157,6 +160,17 @@ declared twice (`renderer/ConstantBufferTypes.h`, `common.hlsli`); the C++ side 
 | What a view keeps from picture to picture (smoothed pictures, exposure) | the `RenderView` (`TemporalState`, `ExposureState`) | as long as the view |
 | Camera, batches, stats, pointers to the buffers above | `FrameContext` | one frame |
 | Meshes, materials, textures | whoever holds the `shared_ptr` | until the last holder lets go |
+
+**What is global.** Nothing that a program owns: there is no `Renderer::Get()`, no `Application::Get()`. `EditorApp` and `GameApp` hand the window, the
+renderer and the sound to their layer as they make it; in the editor they go on from there (`Editor::SetHost`) in the `EditorContext` that every panel is
+given. Each of them may be null there, and what needs it is then not done: that is how the panels are tested without any of them. Global is only
+
+* what the whole process shares and nobody could have two of: the worker threads (`JobSystem`), the `Log`, the measured times (`CpuProfiler`), what is being
+  loaded (`LoadProgress`, `BusyWork`), where the engine's own files are (`EngineRoot`), and the list of the components (`ComponentRegistry::Get`);
+* stores whose entries are named by what is in them, so that whoever asks gets the same: `ShapeCache`, `TerrainDataStore`, the cooked textures
+  (`TextureCache`, `TextureStreaming`).
+
+Something new that is neither is a member of its owner, and is handed down.
 
 ### RHI ownership (this replaces the old, self-contradicting note)
 
@@ -325,6 +339,8 @@ assets.
    (The application runs `TransformSystem::Update` before `Renderer::Submit`; debug builds assert it.)
 5. Handles, not raw pointers: a destroyed entity is detected, never dereferenced.
 6. Anything that is pure logic is testable without a GPU, and has a test.
+7. A file has one subject. From about 1,000 lines on it usually has two: give the second a file of its own. What only the pieces of one thing share goes into
+   a header named `...Parts.h` that nobody else includes (`TerrainEditingParts.h`, `SceneExtractionParts.h`).
 
 **A component is settings; what runs stands beside it** (`core/Runtime.h`). A component holds what somebody chose: it is saved, copied, undone, keyed and shown in the
 Inspector. What a system works out or remembers (a velocity, who stands in a Trigger, a mesh made from the settings, images on the GPU) is a struct of its own that the component
@@ -483,7 +499,7 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 | D5 | Play mode only hides the panels: there is no scene snapshot and restore, and no game layer separate from the editor. | Fixed in code and tests (P3c): `SceneSnapshot` (Play writes the scene into memory, Stop loads it back), `GameRuntime` / `IGameSystem` (gameplay that runs only while playing, on the live scene), `PlayMode`, `Editor::Play / Stop / Update`. The `Game` app runs the same `GameRuntime` from its first frame. **Still to check on a GPU** (see section 5) |
 | D6 | The editor scene is built in C++ (`EditorLayer`) with asset paths relative to the working directory. | Fixed (P3): the starting scene is the file last opened or saved (`last_scene` in `editor_prefs.ini`, stored relative to the root; `Editor::OpenLastScene`, `SceneFileController::OpenFile`). The C++ scene is only what there is before a first file exists, or when the file is gone or unreadable (the Assets log says which), and what File > New gives: `SceneEditing::CreateDefaultScene`, the procedural sky with a sun and moon and a grass terrain |
 | D7 | `ShadingModel::Emissive` is Lit plus emission under another name (the "one fact, two places" pattern the design rules out). | Open (P4) |
-| D8 | `SceneFactory` takes the device as a parameter while loaders and a few panels reach for `Renderer::PrimaryDevice()` / `Renderer::Get()`. `utils/` holds core types (Mesh, Material, Transform). | Open (P2: pass the device or the renderer explicitly; core types leave `utils/`) |
+| D8 | `SceneFactory` takes the device as a parameter while loaders and a few panels reach for `Renderer::PrimaryDevice()` / `Renderer::Get()`. `utils/` holds core types (Mesh, Material, Transform). | Fixed: neither exists any more, nor do those of `Application`, `SoundEngine`, `Input` and `ImGuiLayer` ("What is global"); `utils/` is gone |
 | D9 | The scene had no environment lighting. IBL existed only as two *material* texture slots (`Environment`, `Irradiance`), the only material that got one was the sky dome, so every other object fell back to a flat ambient colour (metals went dark and flat). Nothing produced the maps the shader expected (a GGX mip chain of exactly 8 levels, an irradiance cube), and the sky was an 8-bit LDR cube. | Fixed in code (P4b steps 2-4; GPU check pending): one `EnvironmentMap` per scene (`Renderer::SetEnvironmentMap`), baked on the CPU from a procedural sky or an HDR image: diffuse as SH9 (b8), GGX-prefiltered reflections in the mips of a cube (t37, the mip count is passed to the shader), the sky itself as an RGBA16F cube (t39), and one BRDF table (t38). The `Irradiance` and `BRDF_LUT` material slots are gone. No environment = the flat ambient colour. Open: the bake blocks for about a second (CPU), no asset-pipeline caching of baked environments |
 
 ### E. Docs and tooling
@@ -561,12 +577,11 @@ Each phase ends with something a person can check. Do not start a phase with a f
 * *Exit:* a scene with 100k entities and one moving parent updates in a few milliseconds (a test with a time budget);
   `tests/CMakeLists.txt` has no engine `.cpp` listed more than once (now: none at all).
 
-**P2: Separate the editor, make the renderer an instance** (C8, D1, D8): *C8 and D1 done, D8 open*
+**P2: Separate the editor, make the renderer an instance** (C8, D1, D8): *done*
 * ~~`DXEngineEditor` library holds `editor/`; `DXEngine.h` stops including it.~~ Done (D1).
 * ~~`Renderer` becomes an object owned by `Application`; a `RenderView` lets the editor render more than one view.~~ Done (C8).
-  Still transitional: `Renderer::Get()` and `PrimaryDevice()` for code with no way to be handed a renderer.
-* `SceneFactory` and friends take what they need explicitly (device or renderer; no `PrimaryDevice()` in loaders). Core types
-  leave `utils/`. (D8, open.)
+* ~~`SceneFactory` and friends take what they need explicitly (device or renderer; no `PrimaryDevice()` in loaders). Core types
+  leave `utils/`.~~ Done (D8): what is still global, and why, is under "Who owns what".
 * *Exit:* a minimal "Game" executable links the engine without ImGui (**met**, D1); the editor shows two views of one scene
   (**met in code and tests**: View > View 2 draws the scene through a second camera into its own texture; **still to check on a
   GPU**: open it, pin it, fly the main camera, compare, check that shadows and the main view are unaffected).
@@ -945,14 +960,14 @@ needs the one before it):
     Cutting a hole takes away what stood there, and filling it brings it back.
   * *Measured* (`frame_benchmark`, Release): 379 000 plants on a 1025 x 1025 terrain at 62 fps; the foliage before drew 200 000, its most, at 65.
   * Tests: `scatter_tests`, `scatter_model_tests`, `scatter_planted_tests`, `scatter_selection_tests`, `scatter_surfaces_tests`, `older_foliage_tests`,
-    `editor_ui_tests` (its section, one thing in the viewport and in the Inspector, the brush, many at once, items from files),
+    `scatter_ui_tests` (its section, one thing in the viewport and in the Inspector, the brush, many at once, items from files),
     `selection_outline_tests` and `terrain_paint_render_tests` (GPU).
 * Editor modes (`Editor/src/editor/modes/`): Select, Landscape, Scatter, Water, Rock and Path are `IEditorMode`s held by `EditorModes`
   (`EditorContext::Modes()`). The active mode takes the viewport's left button and keys first (`OnViewport`, `HandleKeys`), says whether the
   gizmo shows, and draws its tools in the **Tools** window (which replaces the Terrain window). A mode bar sits in the top right of the
   picture; Shift+1 .. 6, T and Esc switch, and Q W E R go back to Select. Landscape mode holds the brush, the stroke and what the old
   Terrain window kept in globals; Water mode holds the river-course and lake tools (once `WaterViewportTool`). A brush stroke reshaping the
-  ground is reported to `WorldSystems` through the modes. Test: `editor_ui_tests` (modes: switching, and a stroke in Landscape).
+  ground is reported to `WorldSystems` through the modes. Test: `viewport_ui_tests` (modes: switching, and a stroke in Landscape).
 * Mode tools (Phase 5). One brush part, `modes/TerrainBrushTool` (the ray onto the ground, the ring, the stroke, Ctrl + wheel for the
   size, and the settings with a picture of the falloff), is held by Landscape mode; the brush itself is shared and kept in
   `editor_prefs.ini`. **Landscape** has three tabs: *Manage* (the ground, new terrains, neighbours; the gizmo moves the terrain), *Sculpt*
@@ -968,7 +983,7 @@ needs the one before it):
   what this entity may still have by category (Rendering, Lighting, Effects, World). The Terrain section shows the ground's source
   (draft and Apply as before), its layers (read only) and its data (version, heightmap export), with buttons into Landscape mode's
   Sculpt and Paint tabs. Water presets are recognised field by field (`WaterComponent::operator==`, no `memcmp`), and the material rows take
-  the device from the editor, not `Renderer::PrimaryDevice()`. Test: `editor_ui_tests` (inspector: world sections, add and remove).
+  the device from the editor. Test: `inspector_ui_tests` (inspector: world sections, add and remove).
   The rows of the described components (`scene/ComponentFields.h`) come from their descriptions: names, limits, units, choices and tooltips are said once
   (`inspector/FieldRows`). Another entity is chosen with `EntityField`, whatever it has to be. Test: `field_rows_tests`.
 * Lake limit: `LakeComponent::reach` (250 m for a new lake; 0 = no limit, which is what a lake saved as `"lake": true` before it
@@ -1229,7 +1244,7 @@ nothing. Other components, each of its own, use one. Rows of pieces along a path
 * *Measured* (Release, a terrain of 1025 x 1025 samples): a road of 1.8 km laid down in about 65 ms, and as long again whenever one of its points moves; painted in about 90 ms; a plateau 300 m wide over it 115 ms.
 * *Limits.* One height for each spot: no tunnel, no bridge. A terrain that is turned or scaled is left alone. A path has at most 1000 points. A Character controller does not follow a path. A path that shapes or
   paints the ground cannot be a linked copy.
-* Tests: `path_tests` (`--cost`), `path_following_tests`, `editor_ui_tests` (a path with the mouse and its keys, its sections).
+* Tests: `path_tests` (`--cost`), `path_following_tests`, `viewport_ui_tests` (a path with the mouse and its keys), `inspector_ui_tests` (its sections).
 
 ### Models, loading, cameras and the game runtime (its own series, phases A to E)
 
@@ -1302,12 +1317,12 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     (`PlatformDialogs.cpp`: folder and name are now passed apart, and a refused name asks again with none).
   * *Mode-bar clicks were lost* when the selection's gizmo lay under the bar: the gizmo took the press. The bar is hit-tested first
     (`EditorModes::OverModeBar`); over it the gizmo is drawn but not interactive and the viewport does not pick, and its buttons act on
-    the press. Test: `editor_ui_tests` "modes: the bar over a gizmo, on the press".
+    the press. Test: `viewport_ui_tests` "modes: the bar over a gizmo, on the press".
   * *A quick F1 tap could be lost*: F1 was read as the key's state once a frame. It is now taken from the key press (`EditorApp`).
   * *Escape closed the editor while a menu was open, and nothing asked about unsaved changes on Escape, the window's X or File > Exit.*
     The window now passes `WM_CLOSE` on as a `WindowCloseEvent` an app may refuse (`Window::RequestClose`); the editor answers it with
     the same "Unsaved changes" question as New and Open (`SceneFileController::Quit`), and Escape leaves an open menu or popup alone.
-    Test: `editor_ui_tests` "scene files: closing asks about unsaved changes".
+    Test: `assets_ui_tests` "scene files: closing asks about unsaved changes".
   * *The editor camera was not kept.* `EditorViews` (`editor_views.ini` next to `editor_prefs.ini`, not in the scene file) keeps the
     position, rotation and fly speed per scene (the last 64), written when switching scenes, on Save As and on exit, and read back when a
     scene is opened. Test: `editor_tests` "editor views: one camera per scene".
@@ -1420,12 +1435,12 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     * *Limit:* a terrain, water and the sky cannot be in a prefab. A prefab is changed through a copy of it in a scene, not in a view of its
       own. Its tile in the Content Browser is an icon, not a picture. A running game has no component that places prefabs yet
       (`Prefabs::Place` works there, from C++).
-  * Tests: `prefab_tests`, `game_build_tests` (prefabs), `editor_ui_tests` "prefabs: made, placed, updated, undone from the panels",
-    `linked_copies_tests`, `editor_ui_tests` "Shift+D linked copy, the Inspector's link row",
-    `placement_tests`, `picking_tests` "a hit's point and normal", `editor_ui_tests` "drop to ground and moving on surfaces",
+  * Tests: `prefab_tests`, `game_build_tests` (prefabs), `assets_ui_tests` "prefabs: made, placed, updated, undone from the panels",
+    `linked_copies_tests`, `viewport_ui_tests` "Shift+D linked copy, the Inspector's link row",
+    `placement_tests`, `picking_tests` "a hit's point and normal", `viewport_ui_tests` "drop to ground and moving on surfaces",
     `model_import_settings_tests` (settings, the file, Z-up, bounds, texture cap), `model_loader_tests` (Z-up and capped textures
     on a real file), `asset_tests` "a reimport reaches the copies", `asset_index_tests` (the `.import` file is not an asset),
-    `editor_ui_tests` "measure: points, snapping, keys, grid, size".
+    `viewport_ui_tests` "measure: points, snapping, keys, grid, size".
   * *Responsive editing, and one loading bar* (measured with `edit_benchmark`, Debug, a 257 x 257 terrain with 74 000 plants,
     a lake, 20 rocks, 500 boxes):
     * **Undo, redo and leaving the game (F1)** put the scene back from text, and every rock, the plants' matrices and the water
@@ -1513,7 +1528,7 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
       the editor in the middle of a big first import can wait for that step.
     - Measured (Release, `model_loader_tests --beside <model> <cache folder>`: a simple frame drawn beside the load): the first import of a
       fountain took 2.3 s, and no frame meanwhile took longer than 5.2 ms.
-    - Tests: `model_load_queue_tests`, `model_loader_tests` (beside the renderer), `editor_ui_tests` "models in the background", "items from
+    - Tests: `model_load_queue_tests`, `model_loader_tests` (beside the renderer), `assets_ui_tests` "models in the background", "items from
       files", `engine_asset_bridge_tests` "its models side by side".
   * *Leaves, glass and what is behind them.* Trees showed their back branches through the front ones. Exporters write glTF's "BLEND" for
     everything that has an alpha channel, blended things write no depth, and the triangles inside one mesh are in no order.
@@ -1688,7 +1703,7 @@ cameras, J hierarchy and Inspector. One commit per phase.
   * The toolbar's Show menu turns each kind of icon and the preview on and off (remembered in `editor_prefs.ini`).
   * Tests: `viewport_icons_tests` (where an icon lands, which kinds, behind the camera and past the distance none, far to near, a click
     picks the nearest, the selected colour; a point light's circles at its range, a spot's rim at range x tan(outer), a sun's arrows
-    along its direction), `editor_ui_tests` (a click on a lamp's or a sun's icon selects it, the spot's shape draws, a selected camera is
+    along its direction), `viewport_ui_tests` (a click on a lamp's or a sun's icon selects it, the spot's shape draws, a selected camera is
     drawn through once a frame and not after, nor with the preview off).
 * **H. Editor camera** (done). Unreal's and Unity's scene-view keys, and an engine camera with no input in it.
   * `EditorCamera` (editor): the editor view's state and moves. Right drag + W A S D (Q / E down and up, Shift x3, the wheel the
@@ -1712,7 +1727,7 @@ cameras, J hierarchy and Inspector. One commit per phase.
     frustum, or the box of an orthographic one (tests: `view_volume_tests`, `view_culling_render_tests`).
   * Tests: `editor_camera_tests` (the orbit keeps the pivot at its place on screen, the pan keeps the point under the mouse, dolly and
     wheel in and out exactly, the glide's ease and landing, axis views and ortho zoom, flying and outside moves, the click rule, the
-    game's fly camera), `editor_ui_tests` (F glides, the wheel zooms straight in, Numpad 7 and 5, the right-click menu opens).
+    game's fly camera), `viewport_ui_tests` (F glides, the wheel zooms straight in, Numpad 7 and 5, the right-click menu opens).
 * **I. Scene and game cameras** (done). Unreal's view targets, spring arm and Pilot; Unity's Cinemachine priorities and blends.
   * `CameraComponent` gains a priority, a projection (perspective / orthographic, with a size in metres) and a blend time. Primary
     counts as +1000, so older scenes choose the same camera; the new fields are written only when not the default.
@@ -1768,7 +1783,7 @@ cameras, J hierarchy and Inspector. One commit per phase.
     Content Browser is the `IAssetSource` (its scan and thumbnails). A single HDRI in the Content Browser can be the sky now.
   * The viewport's right-click menu opens where the click was: the cursor is parked in the window's centre during a camera drag,
     and ImGui was told only after the next mouse move.
-  * Tests: `project_scenes_tests` (listing, folders, names, rename, duplicate), `editor_ui_tests` (the name asked in the editor
+  * Tests: `project_scenes_tests` (listing, folders, names, rename, duplicate), `assets_ui_tests` (the name asked in the editor
     and what waits for it, the Save Scene and Open Scene dialogs in real frames, the asset field).
 * **L. Where a frame's time goes, and the slow parts fixed** (done; **measured on one machine in Release, not yet judged by hand**).
   * `CpuProfiler` (`core/CpuProfiler.h`): `DX_CPU_SCOPE("name")` times the main thread, nested; every render-graph pass is a scope.
@@ -1929,7 +1944,8 @@ cameras, J hierarchy and Inspector. One commit per phase.
   identical to the file it came from, Play and Stop by button and by F1 taps, the two scenes from before the terrain revamp, the camera view
   coming back per scene, Escape over an open menu, and the "unsaved changes" question on Escape and on the window's X (Cancel and Don't
   save). `Game.exe` starts and draws its forest. Still not tried by hand: Save in the question, New, and most of the list above.
-* The editor panels are run through real ImGui frames headlessly (`editor_ui_tests`); that cannot say whether the UI looks right.
+* The editor panels are run through real ImGui frames headlessly (`editor_ui_tests`, `assets_ui_tests`, `viewport_ui_tests`, `inspector_ui_tests`,
+  `scatter_ui_tests`; what they have in common is `EditorUiBench.h`); that cannot say whether the UI looks right.
 
 ## 6. Deliberately not built yet
 

@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include "events/Event.h"
+#include "WindowsInput.h"
 #include <optional>
 
 namespace DXEngine {
@@ -43,6 +44,7 @@ namespace DXEngine {
 		HWND GetHwnd() const;
 		int GetWidth() const { return m_Width; }
 		int GetHeight() const { return m_Height; }
+		const Input& GetInput() const { return m_Input; }        // what is held down right now
 	private:
 
 		static LRESULT CALLBACK HandleMsgSetup(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) noexcept;
@@ -63,6 +65,7 @@ namespace DXEngine {
 		POINT m_SavedCursor{ 0, 0 };         // where the cursor was when it was captured (screen coordinates)
 		NativeMessageHook m_NativeMessageHook;
 		bool m_IsCursorCaptured;
+		WindowsInput m_Input;
 
 	};
 

@@ -52,7 +52,7 @@ namespace DXEngine
                 }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Its sides go to the walls, the floor and the ceiling seen from where it stands");
                 PropertyGrid::SameLineIfFits("Take again");
-                if (ImGui::SmallButton("Take again") && Renderer::HasInstance()) Renderer::Get().RequestReflectionProbes();
+                if (ImGui::SmallButton("Take again") && ctx.renderer) ctx.renderer->RequestReflectionProbes();
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Take its pictures again now. The editor does it by itself when the scene was changed.");
 
                 if (m_FittedTo == e && m_Fitted < 6)
@@ -65,8 +65,8 @@ namespace DXEngine
         private:
             static void DrawState(EditorContext& ctx, Entity e)
             {
-                if (!Renderer::HasInstance()) return;
-                switch (Renderer::Get().GetReflectionProbeState(ctx.scene->GetUuid(e)))
+                if (!ctx.renderer) return;
+                switch (ctx.renderer->GetReflectionProbeState(ctx.scene->GetUuid(e)))
                 {
                 case ReflectionProbeState::Ready:     PropertyGrid::Note("Its pictures are there."); break;
                 case ReflectionProbeState::Capturing: PropertyGrid::Note("Its pictures are being taken ..."); break;

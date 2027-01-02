@@ -2,7 +2,6 @@
 #include "Window.h"
 #include "resource.h"
 #include "events/KeyEvent.h"
-#include "WindowsInput.h"
 #include "events/ApplicationEvent.h"
 #include <windowsx.h>
 #include <shellapi.h>
@@ -123,9 +122,6 @@ namespace DXEngine {
 		GetClientRect(hwnd, &client);
 		m_Width = client.right;
 		m_Height = client.bottom;
-
-		Input::Init(new WindowsInput(hwnd));
-
 
 		return true;
 	}

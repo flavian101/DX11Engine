@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "core/Log.h"
 #include "editor/ImGuiLayer.h"
-#include "app/Application.h"
+#include "platform/windows/Window.h"
 #include "renderer/Renderer.h"
 #include "RHI/D3D11/D3D11Device.h"
 #include "RHI/D3D11/D3D11Texture.h"
@@ -18,30 +18,27 @@ namespace DXEngine
     namespace
     {
         // The two D3D11 objects the backend needs, or null when the device is not D3D11.
-        RHI::D3D11Device* GetD3D11Device()
+        RHI::D3D11Device* DeviceOf(const Renderer& renderer)
         {
-            auto device = Renderer::PrimaryDevice();
+            auto device = renderer.GetDevice();
             if (!device || device->GetAPI() != RHI::GraphicsAPI::DirectX11)
                 return nullptr;
             return static_cast<RHI::D3D11Device*>(device.get());
         }
     }
 
-    ImGuiLayer* ImGuiLayer::s_Instance = nullptr;
-
-    ImGuiLayer::ImGuiLayer() : Layer("ImGuiLayer") { s_Instance = this; }
+    ImGuiLayer::ImGuiLayer(Renderer& renderer, Window& window) : Layer("ImGuiLayer"), m_Renderer(renderer), m_Window(window) {}
 
     ImGuiLayer::~ImGuiLayer()
     {
         OnDetach();      // normally already done by LayerStack::Clear; harmless the second time
-        if (s_Instance == this) s_Instance = nullptr;
     }
 
     void ImGuiLayer::OnAttach()
     {
         if (m_Active) return;
 
-        RHI::D3D11Device* d3d = GetD3D11Device();
+        RHI::D3D11Device* d3d = DeviceOf(m_Renderer);
         if (!d3d)
         {
             Log::Warning("Editor", "ImGuiLayer: only the DirectX 11 backend exists, the UI layer stays inactive");
@@ -60,7 +57,7 @@ namespace DXEngine
 
         StartBackends();
 
-        Application::Get().GetWindow().SetNativeMessageHook(
+        m_Window.SetNativeMessageHook(
             [](HWND h, UINT msg, WPARAM w, LPARAM l) -> bool
             {
                 return ImGui_ImplWin32_WndProcHandler(h, msg, w, l) != 0;
@@ -71,8 +68,8 @@ namespace DXEngine
 
     void ImGuiLayer::StartBackends()
     {
-        RHI::D3D11Device* d3d = GetD3D11Device();
-        ImGui_ImplWin32_Init(Application::Get().GetWindow().GetHwnd());
+        RHI::D3D11Device* d3d = DeviceOf(m_Renderer);
+        ImGui_ImplWin32_Init(m_Window.GetHwnd());
         ImGui_ImplDX11_Init(d3d->GetD3D11Device(), d3d->GetD3D11Context());
         m_Device = d3d->GetD3D11Device();
     }
@@ -90,8 +87,7 @@ namespace DXEngine
         m_Active = false;
 
         // stop feeding a context that is about to disappear
-        if (Application::HasInstance())
-            Application::Get().GetWindow().SetNativeMessageHook(nullptr);
+        m_Window.SetNativeMessageHook(nullptr);
 
         StopBackends();
         ImGui::DestroyContext();
@@ -128,7 +124,7 @@ namespace DXEngine
         if (!m_Active) return;
         // After a reset of the graphics card it is another device (RHI::IGraphicsDevice::Renew). Both backends start again: the one that draws
         // takes what the other knows of the window with it when it stops.
-        if (RHI::D3D11Device* d3d = GetD3D11Device(); d3d && d3d->GetD3D11Device() != m_Device)
+        if (RHI::D3D11Device* d3d = DeviceOf(m_Renderer); d3d && d3d->GetD3D11Device() != m_Device)
         {
             StopBackends();
             StartBackends();
@@ -145,7 +141,7 @@ namespace DXEngine
         ImGui::Render();
 
         // The UI goes on the window itself, over what the renderer left there (the scene, or the editor's cleared background).
-        RHI::D3D11Device* d3d = GetD3D11Device();
+        RHI::D3D11Device* d3d = DeviceOf(m_Renderer);
         if (d3d)
         {
             // The graphics card went in the middle of this frame: nobody will see it. ImGui would keep half of a picture of its letters that it

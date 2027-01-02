@@ -53,42 +53,41 @@ namespace DXEngine
         m_Built = true;
     }
 
-    bool ModelThumbnailRenderer::Render(const std::shared_ptr<ModelAsset>& asset, int size, Assets::Pixels8& out)
+    bool ModelThumbnailRenderer::Render(Renderer* renderer, const std::shared_ptr<ModelAsset>& asset, int size, Assets::Pixels8& out)
     {
-        if (!asset || size <= 0 || !Renderer::HasInstance()) return false;
-        return Take(SceneEditing::InstantiateModel(m_Scene, asset, "Preview", { 0.0f, 0.0f, 0.0f }), size, out);          // at the origin
+        if (!asset || size <= 0 || !renderer) return false;
+        return Take(*renderer, SceneEditing::InstantiateModel(m_Scene, asset, "Preview", { 0.0f, 0.0f, 0.0f }), size, out);          // at the origin
     }
 
-    bool ModelThumbnailRenderer::Render(const std::shared_ptr<Material>& material, int size, Assets::Pixels8& out)
+    bool ModelThumbnailRenderer::Render(Renderer* renderer, const std::shared_ptr<Material>& material, int size, Assets::Pixels8& out)
     {
-        if (!material || size <= 0 || !Renderer::HasInstance() || !Renderer::Get().GetDevice()) return false;
-        return Take(Ball(material), size, out);
+        if (!material || size <= 0 || !renderer || !renderer->GetDevice()) return false;
+        return Take(*renderer, Ball(*renderer, material), size, out);
     }
 
-    RHI::ITexture* ModelThumbnailRenderer::Live(const std::shared_ptr<Material>& material, int size, float turn)
+    RHI::ITexture* ModelThumbnailRenderer::Live(Renderer* renderer, const std::shared_ptr<Material>& material, int size, float turn)
     {
-        if (!material || size <= 0 || !Renderer::HasInstance() || !Renderer::Get().GetDevice()) return nullptr;
-        Entity ball = Ball(material);
+        if (!material || size <= 0 || !renderer || !renderer->GetDevice()) return nullptr;
+        Entity ball = Ball(*renderer, material);
         ball.Get<TransformComponent>().rotation = { 0.0f, std::sin(turn * 0.5f), 0.0f, std::cos(turn * 0.5f) };
-        return Draw(ball, size) ? m_View->GetTexture() : nullptr;
+        return Draw(*renderer, ball, size) ? m_View->GetTexture() : nullptr;
     }
 
-    Entity ModelThumbnailRenderer::Ball(const std::shared_ptr<Material>& material)
+    Entity ModelThumbnailRenderer::Ball(Renderer& renderer, const std::shared_ptr<Material>& material)
     {
-        if (!m_Ball) m_Ball = Mesh::CreateSphere(Renderer::Get().GetDevice(), 0.5f, 48);
+        if (!m_Ball) m_Ball = Mesh::CreateSphere(renderer.GetDevice(), 0.5f, 48);
         Entity ball = m_Scene.CreateEntity("Preview");
-        MeshRendererComponent& renderer = ball.Add<MeshRendererComponent>();
-        renderer.mesh = m_Ball;
-        renderer.materials = { material };
+        MeshRendererComponent& drawn = ball.Add<MeshRendererComponent>();
+        drawn.mesh = m_Ball;
+        drawn.materials = { material };
         return ball;
     }
 
-    bool ModelThumbnailRenderer::Draw(Entity root, int size)
+    bool ModelThumbnailRenderer::Draw(Renderer& renderer, Entity root, int size)
     {
         using namespace DirectX;
         if (!root.IsValid()) return false;
         struct Clear { Scene& scene; Entity root; ~Clear() { scene.DestroyEntity(root); } } clear{ m_Scene, root };       // the preview scene holds no reference to it then
-        Renderer& renderer = Renderer::Get();
         BuildScene();
         if (!m_View) m_View = renderer.CreateView("Asset thumbnails");
         if (!m_View) return false;
@@ -116,10 +115,10 @@ namespace DXEngine
         return true;
     }
 
-    bool ModelThumbnailRenderer::Take(Entity root, int size, Assets::Pixels8& out)
+    bool ModelThumbnailRenderer::Take(Renderer& renderer, Entity root, int size, Assets::Pixels8& out)
     {
-        const std::shared_ptr<RHI::IGraphicsDevice> device = Renderer::Get().GetDevice();
-        if (!device || !Draw(root, size)) return false;
+        const std::shared_ptr<RHI::IGraphicsDevice> device = renderer.GetDevice();
+        if (!device || !Draw(renderer, root, size)) return false;
         std::vector<uint8_t> pixels;
         bool ok = false;
         if (RHI::ITexture* texture = m_View->GetTexture())

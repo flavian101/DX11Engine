@@ -235,9 +235,12 @@ dx_add_test(editor/build_game_window_tests EDITOR)   # File > Build Game: the se
 dx_add_test(editor/collision_costs_tests EDITOR)  # View > Collision costs: what is listed, what is heavy, making it quick again
 dx_add_test(editor/material_graph_panel_tests EDITOR) # the Material graph window with the mouse: nodes, wires, undo; the Graph of a material in the Inspector; --look
 dx_add_test(editor/content_browser_tests EDITOR) # the Content Browser: favourites, recent files, how it was left, several chosen with the mouse, moved, deleted, added; --look
-dx_add_test(editor/editor_ui_tests EDITOR)      # the editor panels through real ImGui frames (ImGui's assertions are the oracle);
-                                                # two renderer-side functions are stubbed in the test, so the renderer is never linked
-set_tests_properties(editor_ui_tests PROPERTIES TIMEOUT 240)      # the largest one: a minute in Debug by itself, two beside others
+# the editor's panels through real ImGui frames (ImGui's assertions are the oracle). EditorUiBench.h stubs the renderer, so it is never linked.
+dx_add_test(editor/editor_ui_tests EDITOR)      # the hierarchy, the toolbar, the renderer windows, the look
+dx_add_test(editor/assets_ui_tests EDITOR)      # the Content Browser, importing, asset fields, scene files, prefabs
+dx_add_test(editor/viewport_ui_tests EDITOR)    # picking, boxes, the gizmo, icons, measuring, courses and paths, modes, sounds
+dx_add_test(editor/inspector_ui_tests EDITOR)   # the Inspector's sections, the tools of the Landscape mode
+dx_add_test(editor/scatter_ui_tests EDITOR)     # a Scatter: its section, one thing of it, painting, items from elsewhere
 
 # ---- need a real D3D11 device (run by hand after touching src/RHI, the profiler or the importer) ------------------------
 dx_add_test(rhi/d3d11_device_tests GPU)         # queries, fences, V-Sync, the GPU profiler end to end

@@ -13,7 +13,7 @@
 class EditorLayer : public DXEngine::Layer
 {
 public:
-	EditorLayer();
+	EditorLayer(const DXEngine::Editor::Host& host);
 	~EditorLayer() override;
 
 	void OnAttach() override;
@@ -38,6 +38,7 @@ public:
 private:
 	void BuildDefaultScene();
 
+	DXEngine::Editor::Host m_Host;              // the application's window, renderer and sound
 	std::shared_ptr<DXEngine::EditorCamera> m_Camera;
 	DXEngine::Scene  m_Scene;
 	DXEngine::GameRuntime m_Game;              // the gameplay: runs only between Play and Stop, on the live scene (GameSystems::RegisterBuiltIn)

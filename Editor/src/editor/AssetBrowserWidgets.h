@@ -58,4 +58,19 @@ namespace DXEngine::BrowserUi
 
     // A filter pill: "Models  12". True when clicked.
     bool DrawChip(const char* id, const char* label, int count, bool active);
+
+    // ---- the window around the tiles
+    std::string IconPad(const char* label);                                                           // ... with room for an icon in front of it
+    void DrawIconBeside(ImVec2 itemMin, float itemHeight, Icon icon, const ImVec4& color, float xOffset);      // ... and the icon
+    bool IconTextButton(const char* id, Icon icon, const char* label, bool primary = false);          // a button with an icon in front of its label
+    bool SelectableWithIcon(const char* label, Icon icon, const ImVec4& color, bool selected);
+    // A thin draggable bar between two panes. 'size' is in logical pixels; 'sign' +1: dragging right makes it larger (a pane on its left).
+    void Splitter(const char* id, float* size, float minSize, float maxSize, float height, float sign);
+    bool BeginPane(const char* id, ImVec2 size, float alpha);                                         // ImGui::EndChild ends it, whatever it says
+    void Field(const char* label, const std::string& value);                                          // a small heading and what there is to say
+    void CenteredText(const char* text, const ImVec4& color);
+
+    // ---- names
+    std::string Title(const Assets::AssetEntry& entry);                                               // "rock_normal"
+    std::string Caption(const Assets::AssetEntry& entry);                                             // "Texture - Normal", "Skybox - cube map", "Model", "TXT file"
 }

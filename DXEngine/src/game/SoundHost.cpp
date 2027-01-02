@@ -72,7 +72,7 @@ namespace DXEngine
             which = std::min(static_cast<size_t>(Random(0.0f, static_cast<float>(choices))), choices - 1);
             if (state.last < s.files.size() && which >= state.last) ++which;
         }
-        p.file = Engine().Library().Get(s.files[which]);
+        p.file = m_Engine->Library().Get(s.files[which]);
         if (p.file->GetState() == SoundFile::State::Loading) return false;
         state.last = which;
         if (p.file->GetState() == SoundFile::State::Failed) return true;
@@ -88,7 +88,7 @@ namespace DXEngine
             if (going < kAtOnce) break;
             if (other.stopping) continue;
             other.stopping = true;
-            Engine().Mixer().Stop(other.voice, 0.05f);
+            m_Engine->Mixer().Stop(other.voice, 0.05f);
             --going;
         }
         state.playing.push_back(std::move(p));
@@ -101,7 +101,7 @@ namespace DXEngine
         {
             if (p.stopping) continue;
             p.stopping = true;
-            if (p.voice) Engine().Mixer().Stop(p.voice, fadeOut);
+            if (p.voice) m_Engine->Mixer().Stop(p.voice, fadeOut);
         }
     }
 
@@ -240,7 +240,7 @@ namespace DXEngine
         }
         const bool held = !GoesOn(s.group) && (frame.held || frame.game <= 0.0f);                  // (nor before a new scene is seen: it begins with the picture)
 
-        SoundMixer& mixer = Engine().Mixer();
+        SoundMixer& mixer = m_Engine->Mixer();
         std::erase_if(state.playing, [&](Playing& p)
         {
             const double length = p.file->Format().Seconds();
@@ -309,8 +309,8 @@ namespace DXEngine
     void SoundHost::Update(Scene& scene, const SoundEar& ear, const SoundFrame& frame)
     {
         auto view = scene.Registry().view<SoundComponent>();
-        if (view.empty() && m_States.empty() && m_Music.empty() && m_Listening.empty() && !m_Engine && !SoundEngine::Exists()) return;
-        SoundEngine& engine = Engine();
+        if (!m_Engine) return;
+        SoundEngine& engine = *m_Engine;
         scene.Registry().ctx().insert_or_assign(ear);
         ++m_Frame;
         HearSpace(scene, ear, frame.real);
@@ -346,7 +346,7 @@ namespace DXEngine
 
     void SoundHost::SceneChanged(Scene& scene)
     {
-        if (!m_Engine && !SoundEngine::Exists()) return;
+        if (!m_Engine) return;
         std::set<std::string> used;
         for (auto& [id, state] : m_States)
         {
@@ -363,20 +363,19 @@ namespace DXEngine
         m_MusicWaits = 0.5f;
         m_EarKnown = false;
         for (auto [id, sound] : scene.Registry().view<SoundComponent>().each()) used.insert(sound.files.begin(), sound.files.end());
-        Engine().Library().RetainOnly(used);
-        for (const std::string& name : used) Engine().Library().Get(name);
+        m_Engine->Library().RetainOnly(used);
+        for (const std::string& name : used) m_Engine->Library().Get(name);
     }
 
     void SoundHost::Reset()
     {
-        const bool there = m_Engine || SoundEngine::Exists();
-        if (there)
+        if (m_Engine)
         {
             for (auto& [id, state] : m_States) End(state, 0.1f);
-            for (const Playing& p : m_Music) Engine().Mixer().Stop(p.voice, 0.1f);
-            if (m_ListenVoice) Engine().Mixer().Stop(m_ListenVoice, 0.05f);
-            Engine().Mixer().SetEcho({});
-            Engine().Library().RetainOnly({});
+            for (const Playing& p : m_Music) m_Engine->Mixer().Stop(p.voice, 0.1f);
+            if (m_ListenVoice) m_Engine->Mixer().Stop(m_ListenVoice, 0.05f);
+            m_Engine->Mixer().SetEcho({});
+            m_Engine->Library().RetainOnly({});
         }
         m_States.clear();
         m_Music.clear();
@@ -390,30 +389,30 @@ namespace DXEngine
 
     void SoundHost::Idle(float seconds)
     {
-        if (!m_Engine && !SoundEngine::Exists()) return;
+        if (!m_Engine) return;
         HearFile();
-        Engine().Mixer().SetEcho({});
-        Engine().Update(seconds);
+        m_Engine->Mixer().SetEcho({});
+        m_Engine->Update(seconds);
     }
 
     // ---------------------------------------------------------------- one file by itself
     void SoundHost::Listen(const std::string& file)
     {
-        if (m_ListenVoice) Engine().Mixer().Stop(m_ListenVoice, 0.05f);
+        if (m_ListenVoice) m_Engine->Mixer().Stop(m_ListenVoice, 0.05f);
         m_ListenVoice = 0;
         m_ListenFile = nullptr;
-        m_Listening = file;
+        m_Listening = m_Engine ? file : std::string();
         m_ListenAs = {};
-        if (file.empty()) return;
-        Engine().Library().Refresh();
-        m_ListenFile = Engine().Library().Get(file);
+        if (m_Listening.empty()) return;
+        m_Engine->Library().Refresh();
+        m_ListenFile = m_Engine->Library().Get(file);
     }
 
     bool SoundHost::IsSilent()
     {
-        if (!m_Engine && !SoundEngine::Exists()) return true;
-        if (Engine().Mixer().PlayingCount() > 0) return false;
-        Engine().Mixer().SetEcho({});                    // (what came to its end is let go of here)
+        if (!m_Engine) return true;
+        if (m_Engine->Mixer().PlayingCount() > 0) return false;
+        m_Engine->Mixer().SetEcho({});                    // (what came to its end is let go of here)
         return true;
     }
 
@@ -421,7 +420,7 @@ namespace DXEngine
     {
         m_ListenAs.toLeft[0] = m_ListenAs.toRight[1] = volume;
         m_ListenAs.pitch = pitch;
-        if (m_ListenVoice) Engine().Mixer().Set(m_ListenVoice, m_ListenAs);
+        if (m_ListenVoice) m_Engine->Mixer().Set(m_ListenVoice, m_ListenAs);
     }
 
     void SoundHost::HearFile()
@@ -429,10 +428,10 @@ namespace DXEngine
         if (m_Listening.empty() || !m_ListenFile || m_ListenFile->GetState() == SoundFile::State::Loading) return;
         if (!m_ListenVoice)
         {
-            m_ListenVoice = Engine().Mixer().Start(m_ListenFile, false, 0.0, m_ListenAs);
+            m_ListenVoice = m_Engine->Mixer().Start(m_ListenFile, false, 0.0, m_ListenAs);
             if (m_ListenVoice) return;
         }
-        else if (Engine().Mixer().IsPlaying(m_ListenVoice)) return;
+        else if (m_Engine->Mixer().IsPlaying(m_ListenVoice)) return;
         m_Listening.clear();                             // its end, or it cannot be read (the log says why)
         m_ListenVoice = 0;
         m_ListenFile = nullptr;

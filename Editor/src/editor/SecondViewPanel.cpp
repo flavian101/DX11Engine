@@ -38,14 +38,14 @@ namespace DXEngine
             return;
         }
 
-        if (!ctx.scene || !Renderer::HasInstance())
+        if (!ctx.scene || !ctx.renderer)
         {
             ImGui::TextDisabled("No scene to show");
             ImGui::End();
             return;
         }
 
-        Renderer& renderer = Renderer::Get();
+        Renderer& renderer = *ctx.renderer;
         if (!m_View)
             m_View = renderer.CreateView("View 2");
         if (!m_Camera)

@@ -43,7 +43,7 @@ namespace DXEngine
         void Open(std::shared_ptr<MaterialGraphAsset> graph, std::shared_ptr<Material> on);
         void Bar(EditorContext& ctx);
         void Sheet(EditorContext& ctx, ImVec2 size);
-        void Ball(float width);
+        void Ball(EditorContext& ctx, float width);
         void Details(EditorContext& ctx);
         void NodeDetails(EditorContext& ctx, const GraphNode& node, const GraphNodeType& type);
         void OutputDetails(EditorContext& ctx);

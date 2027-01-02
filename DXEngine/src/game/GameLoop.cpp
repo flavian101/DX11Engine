@@ -27,7 +27,7 @@ namespace DXEngine
     GameLoop::Outcome GameLoop::Play(Scene& scene, GameRuntime& game, const Host& host)
     {
         DX_CPU_SCOPE("Gameplay");
-        m_Input = m_Keys.Read();
+        m_Input = m_Keys.Read(host.window ? &host.window->GetInput() : nullptr);
         if (host.window)
         {
             const ScreenAsked asked = m_Screen.Update(scene, *host.window, m_Doors.HoldTheGame() ? 0.0f : m_Clock.Step(), m_Clock.Real(), !m_Doors.IsUnderWay());

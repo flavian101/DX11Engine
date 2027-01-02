@@ -33,7 +33,8 @@ namespace
         if (g_Devices.made > 0 && g_Devices.refuse == 0) Sleep(400);                 // (everything that is there again takes its time)
         return MakeRemovableDevice(wanted, chain, device, context);
     }
-    RHI::D3D11Device& Device() { return static_cast<RHI::D3D11Device&>(*Renderer::Get().GetDevice()); }
+    Renderer* g_renderer = nullptr;                  // the application's
+    RHI::D3D11Device& Device() { return static_cast<RHI::D3D11Device&>(*g_renderer->GetDevice()); }
 
     class Steps : public Layer
     {
@@ -49,12 +50,12 @@ namespace
 
         void OnAttach() override
         {
-            view = Renderer::Get().CreateView("panel");
+            view = g_renderer->CreateView("panel");
             view->SetSize(200, 150);
             view->SetAntiAliasing(AntiAliasing::Off);
             auto red = MaterialFactory::CreateUnlitMaterial("red");
             red->SetDiffuseColor({ 0.9f, 0.1f, 0.1f, 1 });
-            SceneFactory::CreateCube(scene, Renderer::Get().GetDevice(), "Cube", 1.0f, red);
+            SceneFactory::CreateCube(scene, g_renderer->GetDevice(), "Cube", 1.0f, red);
             camera->SetProjectionParams(0.8f, 4.0f / 3.0f, 0.1f, 50.0f);
             camera->SetPosition({ 0, 0, 3 });
             ImGui::GetIO().IniFilename = nullptr;
@@ -66,7 +67,7 @@ namespace
             TransformSystem::Update(scene);
             camera->GetViewMatrix4X4();
             camera->GetProjection4X4();
-            Renderer::Get().Render(*view, &scene, camera);
+            g_renderer->Render(*view, &scene, camera);
         }
         void OnUIRender() override
         {
@@ -110,7 +111,8 @@ namespace
     public:
         TestApp() : Application({ .title = L"device lost test", .width = 640, .height = 480, .shown = false })
         {
-            PushOverlay(ui = new ImGuiLayer);        // (the application's from here on)
+            g_renderer = &GetRenderer();
+            PushOverlay(ui = new ImGuiLayer(GetRenderer(), GetWindow()));        // (the application's from here on)
             PushLayer(steps = new Steps);
         }
         void OnUIFrameBegin() override { ui->Begin(); }

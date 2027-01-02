@@ -188,15 +188,15 @@ namespace DXEngine
                 // right aligned when there is room, otherwise after the tools: never on top of them
                 ImGui::SetCursorPosX((std::max)(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - group - ImGui::GetStyle().WindowPadding.x));
 
-                bool wireframe = Renderer::Get().IsWireframeEnabled();
+                bool wireframe = ctx.renderer->IsWireframeEnabled();
                 if (EditorIcons::Button("##wire", Icon::Wireframe, wireframe, "Wireframe"))
-                    Renderer::Get().EnableWireframe(!wireframe);
+                    ctx.renderer->EnableWireframe(!wireframe);
                 ImGui::SameLine();
-                RenderEnvironment env = Renderer::Get().GetEnvironment();
+                RenderEnvironment env = ctx.renderer->GetEnvironment();
                 if (EditorIcons::Button("##shadows", Icon::Shadow, env.shadows.enabled, "Shadows"))
                 {
                     env.shadows.enabled = !env.shadows.enabled;
-                    Renderer::Get().SetEnvironment(env);
+                    ctx.renderer->SetEnvironment(env);
                 }
                 ImGui::SameLine();
                 if (EditorIcons::Button("##sound", ctx.soundMuted ? Icon::SoundOff : Icon::Sound, false, ctx.soundMuted ? "Sound: the editor is muted" : "Sound: how loud the editor is"))
@@ -210,7 +210,7 @@ namespace DXEngine
                     if (ImGui::SliderFloat("Volume", &percent, 0.0f, 100.0f, "%.0f %%")) ctx.soundVolume = percent * 0.01f;
                     ImGui::Separator();
                     if (ImGui::MenuItem("The game's own volumes...")) ctx.showSoundVolumes = true;
-                    if (SoundEngine::Exists() && !SoundEngine::Get().IsHeard() && !SoundEngine::Get().Problem().empty()) ImGui::TextColored(EditorTheme::Colors().warning, "%s", SoundEngine::Get().Problem().c_str());
+                    if (const SoundEngine* sound = ctx.sounds.Engine(); sound && !sound->IsHeard() && !sound->Problem().empty()) ImGui::TextColored(EditorTheme::Colors().warning, "%s", sound->Problem().c_str());
                     ImGui::EndPopup();
                 }
                 Divider();
@@ -269,7 +269,7 @@ namespace DXEngine
 
                 // the numbers, right aligned; then the hint, only if it fits between
                 char stats[160];
-                const RenderStatistics& st = Renderer::Get().GetStats();
+                const RenderStatistics& st = ctx.renderer->GetStats();
                 FormatStats(stats, sizeof(stats), ImGui::GetIO().Framerate, ctx.scene ? ctx.scene->EntityCount() : 0, st.drawCalls, st.trianglesRendered);
                 const float statsX = ImGui::GetWindowWidth() - ImGui::CalcTextSize(stats).x - ImGui::GetStyle().WindowPadding.x;
                 ImGui::SameLine(0.0f, 28.0f * scale);

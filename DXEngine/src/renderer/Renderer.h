@@ -27,8 +27,7 @@ namespace DXEngine
     //   Present()                     show the frame (Application calls it once per frame, after everything that draws on top)
     //
     // It is an INSTANCE, created and owned by the Application (and by anything else that needs a renderer: a tool, a
-    // test with a device). Renderer::Get() is the PRIMARY one, the one most recently initialised, for the code that has no
-    // way to be handed one (loaders that need the device); prefer passing the Renderer or the device.
+    // test with a device). Whoever draws is handed it, and whoever only makes resources the device (GetDevice).
     //
     // Views: the main view draws into the window's back buffer unless it was given a size. CreateView makes more (a second
     // viewport, a material preview); any number of views can draw the same scene, each with its own camera, one after the
@@ -44,13 +43,6 @@ namespace DXEngine
         ~Renderer();                                        // Shutdown()
         Renderer(const Renderer&) = delete;
         Renderer& operator=(const Renderer&) = delete;
-
-        // The primary renderer: the last one whose Init succeeded and whose Shutdown has not run.
-        static bool HasInstance();
-        static Renderer& Get();
-        // The primary renderer's device, or null when there is none: for code that cannot be handed a device or a
-        // renderer (loaders created without one). Safe to call at any time.
-        static std::shared_ptr<RHI::IGraphicsDevice> PrimaryDevice();
 
         // Creates the device and every renderer service. False (with the reason sent to the debugger output) when that
         // failed; the renderer is then not initialised and every other call is a no-op.

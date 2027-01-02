@@ -1,5 +1,5 @@
 #pragma once
-// Paths in a scene file, and what changes the ground along them. (What follows one is described: BuiltinComponents.cpp.)
+// Paths in a scene file, and what changes the ground along them. (What follows one is described: PathDescriptions.cpp.)
 //
 //     "path": { "width": 4, "closed": false, "points": [ x, y, z, width, ... ], "corners": [ 2, 5 ] }
 //     "groundShape": { "height": 0, "side": "soft", ..., "record": { "of": "3f2a...", "course": "...", "terrains": [ ... ] } }

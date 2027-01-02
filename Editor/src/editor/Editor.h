@@ -26,7 +26,9 @@
 #include "SceneFileController.h"
 #include "SceneBrowser.h"
 #include "InspectorPanel.h"
+#include "EnvironmentPanel.h"
 #include "RendererPanel.h"
+#include "StatisticsPanel.h"
 #include "modes/EditorModes.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "SecondViewPanel.h"
@@ -35,6 +37,7 @@
 
 namespace DXEngine
 {
+    class ImGuiLayer;
     class PrefabLibrary;
     class MaterialLibrary;
     // ==================================================================
@@ -42,6 +45,7 @@ namespace DXEngine
     // Renderer), driven by one call.
     //
     //     Editor editor;                                   // a member of the game's layer
+    //     editor.SetHost({ &renderer, &window, &sound, &ui });
     //     editor.SetScene(&scene);                         // the host owns both; the editor edits them
     //     editor.SetCamera(editorCamera);                  // the view it moves (fly, orbit, pan, frame); the host calls UpdateCamera
     //     ...
@@ -65,6 +69,16 @@ namespace DXEngine
         ~Editor();
         Editor(const Editor&) = delete;
         Editor& operator=(const Editor&) = delete;
+
+        // The program the editor runs in, which owns all of these and outlives it. Before anything else: a scene needs the renderer's device.
+        struct Host
+        {
+            Renderer*    renderer = nullptr;
+            Window*      window = nullptr;
+            SoundEngine* sound = nullptr;
+            ImGuiLayer*  ui = nullptr;
+        };
+        void SetHost(const Host& host);
 
         void SetScene(Scene* scene) { m_Ctx.scene = scene; }
         void SetCamera(std::shared_ptr<EditorCamera> camera);
@@ -182,6 +196,8 @@ namespace DXEngine
         void TrackEdits();                                // end of every UI frame: notices edits, commits them once the gesture is over
         void ApplyHistory(bool undo);
         void ApplyHistoryRequests();
+        std::vector<Entity> HeldEntities();
+        void HoldAgain(const std::vector<Entity>& now);
         void ReportHistoryRefusal(const UndoHistory::Outcome& outcome);
         void SetUiEnabled(bool enabled);                // the editor's panels or the full-window scene (Play and Stop use it)
         // The device assets are created on. m_Ctx.device is only set once the first frame is drawn, but a scene file is opened
@@ -211,9 +227,12 @@ namespace DXEngine
         void ApplyCameraMode();                          // the camera's aspect: the viewport's, or the window's while playing full-window
         static double Seconds();
         void SetUiScale(float scale);
+        void KeepRendererPrefs();                        // what the Renderer panel changes directly: the saved choice goes in once, then changes are saved
+        void KeepViewPrefs();                            // what the other panels change: saved
+        void ConnectAssets();                            // once there is a device: how panels read and load the project's files
+        void TakeShortcuts();                            // Ctrl + a key
         void DrawMainMenu();
         void DrawDockspace();
-        void DrawShortcutsWindow();
         void ConnectBuildGame();
         void ConnectCodeTools();
         GameLoop::Host GameHost();                        // what the game runs in: this window, the editor's assets and log
@@ -221,6 +240,7 @@ namespace DXEngine
         void ToggleStressTest();
 
         EditorContext m_Ctx;
+        ImGuiLayer*   m_Ui = nullptr;                       // the host's
         HierarchyPanel m_Hierarchy;
         InspectorPanel m_Inspector;
         ViewportPanel  m_Viewport;

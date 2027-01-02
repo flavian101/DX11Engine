@@ -38,10 +38,14 @@ namespace DXEngine
     class SoundHost
     {
     public:
-        explicit SoundHost(SoundEngine* engine = nullptr) : m_Engine(engine) {}      // null: the program's
+        explicit SoundHost(SoundEngine* engine = nullptr) : m_Engine(engine) {}
         ~SoundHost() { Reset(); }
         SoundHost(const SoundHost&) = delete;
         SoundHost& operator=(const SoundHost&) = delete;
+
+        // Where its sounds are played (Application::GetSound). Without one, a program without sound: nothing is heard, and nothing else is different.
+        void UseEngine(SoundEngine* engine) { if (engine != m_Engine) { Reset(); m_Engine = engine; } }
+        SoundEngine* Engine() const { return m_Engine; }
 
         SoundMix mix;
 
@@ -98,7 +102,6 @@ namespace DXEngine
             uint64_t seen = 0;
         };
 
-        SoundEngine& Engine() { return m_Engine ? *m_Engine : SoundEngine::Get(); }
         bool Begin(State& state, const SoundComponent& sound);
         void When(Scene& scene, Entity entity, SoundComponent& sound, State& state, float seconds);
         void Place(Entity entity, const SoundComponent& sound, State& state, const SoundEar& ear, const SoundFrame& frame, float seconds);

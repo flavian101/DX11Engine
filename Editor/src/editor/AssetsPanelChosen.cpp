@@ -75,7 +75,7 @@ namespace DXEngine
         {
             std::unordered_set<std::string_view> known;
             for (const ImportedModel& m : ctx.models.All()) known.insert(m.key);
-            for (const Request& r : m_Requests) known.insert(r.key);
+            for (const std::string_view key : m_Imports.OnTheirWay()) known.insert(key);
             all.models.clear();
             for (size_t i = 0; i < all.modelKeys.size(); ++i) if (!known.count(all.modelKeys[i])) all.models.push_back(all.addable[i]);
         };
@@ -207,21 +207,21 @@ namespace DXEngine
         if (!chosen.addable.empty())
         {
             ImGui::BeginDisabled(!ctx.scene);
-            if (action(chosen.addable.size() == chosen.files.size() + chosen.folders.size() ? "Add to scene" : "Add " + std::to_string(chosen.addable.size()) + " to scene", true)) AddAllToScene(ctx, chosen.addable);
+            if (action(chosen.addable.size() == chosen.files.size() + chosen.folders.size() ? "Add to scene" : "Add " + std::to_string(chosen.addable.size()) + " to scene", true)) m_Imports.AddAllToScene(ctx, chosen.addable);
             if (chosen.addable.size() > 1)
             {
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("All at once, when the last model is loaded: parts of one thing each at their own place,\nothers side by side ahead of the camera");
-                if (action("Add at their own places")) AddAllToScene(ctx, chosen.addable, Placing::OwnPlaces);
+                if (action("Add at their own places")) m_Imports.AddAllToScene(ctx, chosen.addable, AssetImports::Placing::OwnPlaces);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each where its file has it (0, 0, 0): the parts of a building or a level fit together");
-                if (action("Add side by side")) AddAllToScene(ctx, chosen.addable, Placing::SideBySide);
+                if (action("Add side by side")) m_Imports.AddAllToScene(ctx, chosen.addable, AssetImports::Placing::SideBySide);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("In a row ahead of the camera");
             }
             ImGui::EndDisabled();
         }
         if (!chosen.models.empty())
         {
-            if (action("Import only")) for (const std::string& path : chosen.models) RequestImport(path, false);
-            if (action("Draw previews")) for (const std::string& path : chosen.models) { m_PreviewQueue.push_back(path); ++m_PreviewTotal; }
+            if (action("Import only")) for (const std::string& path : chosen.models) m_Imports.RequestImport(path, false);
+            if (action("Draw previews")) m_Pictures.AskForPreviews(chosen.models);
         }
         std::vector<std::string> pictures;
         for (const AssetEntry& e : chosen.files) if (e.kind == AssetKind::Texture && EntryNamed(e.path)) pictures.push_back(e.path);

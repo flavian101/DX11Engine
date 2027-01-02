@@ -2,7 +2,6 @@
 #include "ScreenHost.h"
 #include "events/KeyEvent.h"
 #include "events/MouseEvent.h"
-#include "input/Input.h"
 #include "platform/windows/Window.h"
 #include "renderer/Core/RenderView.h"
 #include "ui/ScreenDrawList.h"
@@ -48,7 +47,6 @@ namespace DXEngine
 
         const bool wanted = m_Screen.WantsPointer();
         const ScreenAsked asked = m_Screen.Update(scene, input, gameTime, realTime, static_cast<float>(window.GetWidth()), static_cast<float>(window.GetHeight()));
-        const auto held = [] { return Input::HasInstance() && Input::IsKeyPressed(VK_SPACE); };
         if (m_Screen.WantsPointer())
         {
             if (window.IsCursorCaptured()) { window.ReleaseCursor(); m_TakeMouse = true; }
@@ -59,7 +57,7 @@ namespace DXEngine
         {
             if (wanted && m_TakeMouse && !window.IsCursorCaptured() && GetForegroundWindow() == window.GetHwnd()) window.CaptureCursor();
             m_TakeMouse = false;
-            m_LettingGo = (wanted || m_LettingGo) && held();
+            m_LettingGo = (wanted || m_LettingGo) && window.GetInput().IsKeyPressed(VK_SPACE);
         }
         return asked;
     }

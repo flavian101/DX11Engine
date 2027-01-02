@@ -2,23 +2,14 @@
 
 namespace DXEngine
 {
-    class Scene;
-    class EnvironmentSync;
-    class EditorCamera;
+    struct EditorContext;
 
-    // ==================================================================
-    // The three settings windows:
-    //   Environment  what the scene saves: sky, time of day, ambient light, exposure
-    //   Renderer     quality and viewport settings of this editor session: display, shadows, performance, camera
-    //   Statistics   read only: frame counters, GPU time, shader errors
-    // Each shows only the settings that currently have an effect.
+    // The Renderer window: quality and display settings of this editor session (anti-aliasing, shading, shadows, performance, levels of detail) and the
+    // viewport's camera. What the scene itself saves is in EnvironmentPanel, what is only looked at in StatisticsPanel. It shows only the settings that
+    // have an effect as the others are.
     class RendererPanel
     {
     public:
-        // true when the scene changed (the editor records an undo step)
-        static bool DrawEnvironment(Scene* scene, const EnvironmentSync* sync, bool* open = nullptr);
-        // true when a renderer setting changed
-        static bool OnImGui(bool* open = nullptr, EditorCamera* camera = nullptr);
-        static void Statistics(bool* open = nullptr);
+        static bool OnImGui(EditorContext& ctx, bool* open = nullptr);          // true when a renderer setting changed
     };
 }

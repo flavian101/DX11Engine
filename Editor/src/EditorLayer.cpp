@@ -8,8 +8,8 @@
 
 using namespace DXEngine;
 
-EditorLayer::EditorLayer()
-	: Layer("EditorLayer")
+EditorLayer::EditorLayer(const Editor::Host& host)
+	: Layer("EditorLayer"), m_Host(host)
 {
 }
 
@@ -18,11 +18,12 @@ EditorLayer::~EditorLayer() = default;
 void EditorLayer::OnAttach()
 {
 	TextureStreaming::SetSettings({ .enabled = true });        // only as much of each picture on the card as is seen
-	Renderer::Get().SetEnvironment(RenderEnvironment());      // defaults: dim bluish ambient, ACES Filmic tone mapping at EV 0, gamma 2.2, clustered lights
+	m_Host.renderer->SetEnvironment(RenderEnvironment());      // defaults: dim bluish ambient, ACES Filmic tone mapping at EV 0, gamma 2.2, clustered lights
 
 	m_Camera = std::make_shared<EditorCamera>();
 	m_Camera->SetPose({ 0.0f, 14.0f, 45.0f }, { -0.22f, 0.0f, 0.0f });   // looks a little down (negative pitch), toward -Z
 
+	m_Editor.SetHost(m_Host);
 	m_Editor.SetScene(&m_Scene);
 	m_Editor.SetCamera(m_Camera);
 	// the engine's own gameplay (characters, rotators, movers) and the game's own code: the same systems Game.exe runs. Before a scene is read: its components are in it
@@ -42,16 +43,16 @@ void EditorLayer::OnAttach()
 void EditorLayer::BuildDefaultScene()
 {
 	// (gameplay goes into m_Game: one system per concern, in the order they should run)
-	SceneEditing::CreateDefaultScene(m_Scene, Renderer::Get().GetDevice());
+	SceneEditing::CreateDefaultScene(m_Scene, m_Host.renderer->GetDevice());
 }
 
 void EditorLayer::OnUpdate(float dt)
 {
-	Renderer::Get().SetClearColor(0.0066f, 0.0066f, 0.0200f);
+	m_Host.renderer->SetClearColor(0.0066f, 0.0066f, 0.0200f);
 
 	// F1: play <-> stop. Taken from the key's press (EditorApp), not from its state once a frame: a quick tap between two frames of a heavy
 	// scene was lost. Not while a text field is being edited. Here, not in the UI pass: stopping replaces the scene's contents.
-	const bool toggle = m_PlayToggleRequested && !ImGuiLayer::Get().WantsTextInput();
+	const bool toggle = m_PlayToggleRequested && !m_Host.ui->WantsTextInput();
 	m_PlayToggleRequested = false;
 	if (toggle)
 	{
@@ -66,9 +67,9 @@ void EditorLayer::OnUpdate(float dt)
 
 	const std::shared_ptr<Camera> camera = m_Editor.ViewCamera(m_Editor.Clock().Step());
 	m_Editor.Show(camera);                            // what is heard, and what is over the picture
-	Renderer::Get().BeginScene(camera);               // the editor's camera, or while playing the scene's cameras (Tools > Play from)
-	Renderer::Get().Submit(m_Scene);                        // the renderer reads the persistent scene
-	{ DX_CPU_SCOPE("Renderer (main view)"); Renderer::Get().EndScene(); }
+	m_Host.renderer->BeginScene(camera);               // the editor's camera, or while playing the scene's cameras (Tools > Play from)
+	m_Host.renderer->Submit(m_Scene);                        // the renderer reads the persistent scene
+	{ DX_CPU_SCOPE("Renderer (main view)"); m_Host.renderer->EndScene(); }
 }
 
 void EditorLayer::OnUIRender()

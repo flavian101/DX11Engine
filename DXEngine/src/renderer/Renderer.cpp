@@ -65,7 +65,6 @@ namespace DXEngine
 {
     namespace
     {
-        Renderer* s_Primary = nullptr;
 
         // "ERROR: ..." / "WARNING: ..." / anything else is detail
         void Say(const std::string& msg)
@@ -136,13 +135,6 @@ namespace DXEngine
         for (RenderView* view : m_Views)      // views that outlive us must not call back into a dead renderer
             view->m_Owner = nullptr;
         m_Views.clear();
-    }
-
-    bool Renderer::HasInstance() { return s_Primary != nullptr; }
-    Renderer& Renderer::Get() { return *s_Primary; }
-    std::shared_ptr<RHI::IGraphicsDevice> Renderer::PrimaryDevice()
-    {
-        return s_Primary ? s_Primary->GetDevice() : std::shared_ptr<RHI::IGraphicsDevice>();
     }
 
     bool Renderer::IsInitialized() const { return m_Impl != nullptr; }
@@ -220,7 +212,6 @@ namespace DXEngine
             m_Impl.reset();
             return false;
         }
-        s_Primary = this;
         Say("Renderer initialised\n");
         return true;
     }
@@ -250,7 +241,6 @@ namespace DXEngine
         g.services.device->Shutdown();     // device last: everything above may hold GPU objects
         g.services.device.reset();
         m_Impl.reset();
-        if (s_Primary == this) s_Primary = nullptr;
     }
 
     std::shared_ptr<RHI::IGraphicsDevice> Renderer::GetDevice() const

@@ -29,12 +29,14 @@ namespace
         uint32_t width = 0, height = 0;
         bool operator==(const Size&) const = default;
     };
+    Application* g_app = nullptr;                    // (one at a time)
+
     Size Picture()                                   // what the renderer draws into
     {
-        RHI::ITexture* t = Renderer::Get().GetDevice()->GetBackBuffer();
+        RHI::ITexture* t = g_app->GetRenderer().GetDevice()->GetBackBuffer();
         return t ? Size{ t->GetWidth(), t->GetHeight() } : Size{};
     }
-    HWND Handle() { return Application::Get().GetWindow().GetHwnd(); }
+    HWND Handle() { return g_app->GetWindow().GetHwnd(); }
     Size Inside()
     {
         RECT r{};
@@ -67,9 +69,9 @@ namespace
         void OnUpdate(float) override
         {
             began = Picture();
-            Renderer::Get().Render(Renderer::Get().GetMainView(), &scene, camera);
+            g_app->GetRenderer().Render(g_app->GetRenderer().GetMainView(), &scene, camera);
             if (frame < steps.size()) steps[frame]();
-            Renderer::Get().Render(Renderer::Get().GetMainView(), &scene, camera);       // goes on drawing, as a frame does
+            g_app->GetRenderer().Render(g_app->GetRenderer().GetMainView(), &scene, camera);       // goes on drawing, as a frame does
             CHECK(Picture() == began);
         }
         void OnUIRender() override
@@ -83,7 +85,7 @@ namespace
     class TestApp : public Application
     {
     public:
-        TestApp() : Application({ .title = L"window size test", .width = 1000, .height = 620, .shown = false }) {}
+        TestApp() : Application({ .title = L"window size test", .width = 1000, .height = 620, .shown = false }) { g_app = this; }
     };
 }
 

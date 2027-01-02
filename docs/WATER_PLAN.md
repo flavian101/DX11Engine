@@ -90,7 +90,7 @@ Add component > *Water ripples* on a River, Lake or Sea; it shows in Play. *Wate
   graphics card. In the frame in which the window moves on 0.24 ms, in the first frame of the game about 8 ms once. Without the component: nothing.
 - At 25 frames a second the rings are up to 10 % off those at 60: what moves is only known once a frame.
 - Moving the water itself while the game runs reads its mesh again in every frame; for a large one that is slow.
-- Tests: `ripple_field_tests`, `water_ripples_tests`, `water_ripples_render_tests` (all with `--cost`, the last with `--look`), `editor_ui_tests`.
+- Tests: `ripple_field_tests`, `water_ripples_tests`, `water_ripples_render_tests` (all with `--cost`, the last with `--look`), `inspector_ui_tests`.
 
 ### 2. Floating
 
@@ -139,7 +139,7 @@ editor too, as the ripples of the water do.
 - Measured on the laptop (Quadro P520, 1920 x 1080), more than the same water without the component: 0.7 ms for a rough sea or a storm, 0.3 ms from
   45 m up, under 0.2 ms for a lake, a shore and a calm sea (the ripples are cheaper than those of flat water, which pays for much of the grid). On the
   processor 0.02 ms to choose the squares, and under 1 us to ask for a height.
-- Tests: `water_waves_tests` (`--cost`), `water_waves_render_tests` (`--plates`, `--gaps`, `--look`, `--cost`), `editor_ui_tests`.
+- Tests: `water_waves_tests` (`--cost`), `water_waves_render_tests` (`--plates`, `--gaps`, `--look`, `--cost`), `inspector_ui_tests`.
 
 ### 5. In the water
 

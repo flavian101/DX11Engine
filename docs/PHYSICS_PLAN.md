@@ -385,7 +385,7 @@ square wide. `trigger_tests`: entering and leaving, quick characters, and a door
 `physics_layers_window_tests`: the window and the lists in the Inspector. `characters_meet_tests`: characters found by rays and sweeps, stopping each other, in a crowd, put into each
 other; and that one alone walks to a hair as before. `contact_tests`: each blow once, with the right speed
 at any frame rate, tipping over, asleep, removed, lifts, characters, a pile that is the same twice, and all of it in a scene. `contact_events_tests`: from how fast on, how loud, where, how often, by whom, whose blows, each thing it does. `contact_events_inspector_tests`. `falling_tests`: any frame rate, stacks, rolling, lifts, pushing. `rigid_body_tests`: the same in a scene. `drop_to_rest_tests`. `character_physics_tests`: walls, slopes, steps of 0.3 and 0.6 m, ceilings, lifts. `scene_serializer_tests` and `linked_copies_tests`
-for the new components. `editor_ui_tests` for the Inspector and the menus. `sample_project_tests`: the forest's trees are solid.
+for the new components. `inspector_ui_tests` for the Inspector and the menus. `sample_project_tests`: the forest's trees are solid.
 
 ## Left out on purpose
 
