@@ -7,7 +7,7 @@ something the engine does not have, it was written down here instead of being bu
 What is missing for building a large level with cliffs and ruins (terrain, building tools, ladders, falling) is in [LEVEL_GAPS.md](LEVEL_GAPS.md).
 
 *Importance*: 5 = a story game cannot do without it, 1 = nice to have. *Size*: small = days, medium = one or two weeks, large = more (estimates).
-Where a part names files, `sc/` stands for `DXEngine/src/`. "Today" is the way round it: those used in The Hollow are listed first below, the others
+"Today" is the way round it: those used in The Hollow are listed first below, the others
 follow from reading the code and were not tried.
 
 ## What The Hollow has to do instead
@@ -56,7 +56,7 @@ Two were fixed, because they spoiled any scene with lamps, or with a character o
 * **A character gets stuck in narrow gaps between round-edged stones.** Seen between stones that rise by 21 cm, with a step height of 55 cm. Probably a step
   is only found when there is level ground close behind the edge (`CharacterVirtual::ExtendedUpdate` in `PhysicsWorld::MoveCharacter`), and in the gap it meets the rim alone; not looked into.
 * **A Rock whose Mesh renderer has an empty list of materials is not drawn, and nothing says so.** The rock only gets its own material when it has no Mesh
-  renderer at all (`sc/scene/rock/RockComponent.cpp`). It can happen only in a file written by hand or by a tool, as here.
+  renderer at all (`DXEngine/src/scene/rock/RockComponent.cpp`). It can happen only in a file written by hand or by a tool, as here.
 * **A Rock's `preset` in a scene file is only a name.** A file that says `"preset": "Slab"` and no numbers gives an ordinary boulder. A warning on loading, or
   filling in the preset's numbers, would say so.
 * **Rigid bodies can wedge the player.** Barrels of 45 kg beside a rock stopped the horse for good (a character pushes with 500 N). In the scene they are lighter and
@@ -71,11 +71,11 @@ Three facts decide what can be made without code today:
 
 1. **A Character controller is the player's or nobody's** (*Driven by*, `CharacterDriver`). One that is nobody's gets no keys: it stands, falls and is carried by root motion, and nothing steers it.
    Animals need Keyframes, Movers, Rotators or root motion.
-2. **A Trigger can start** a Mover, Keyframes (once in a game, `sc/game/KeyframesSystem.cpp`) and a value of Animation states. Through keys it starts and ends
+2. **A Trigger can start** a Mover, Keyframes (once in a game, `DXEngine/src/game/KeyframesSystem.cpp`) and a value of Animation states. Through keys it starts and ends
    particles, gives the view to another camera and lets a thing fade. It cannot change the fog.
 3. **Animation states and events can serve as a hidden director.** The pale horse at the end uses the simple form: its state changes on a Trigger, and events
    on its clips give off particles. In principle (not tried) an invisible animated model can do more: one Signal for each Trigger, states that remember which have
-   come, and a last state whose clip starts Keyframes, bursts and signals of any entity at chosen moments (`sc/scene/animation/AnimationEvents.h`).
+   come, and a last state whose clip starts Keyframes, bursts and signals of any entity at chosen moments (`DXEngine/src/scene/animation/AnimationEvents.h`).
 
 ## All gaps, most important first
 
@@ -138,7 +138,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Game logic without code: when X (and Y, and Z) then do A, wait, do B (importance 5, medium)
 
-- **What is there:** A Mover, Keyframes or animation value waits for exactly ONE Trigger, 'is somebody in it' (sc/game/Triggers.cpp:139; Components.h MoverComponent::trigger; KeyframesComponent.h trigger). A Trigger starts Keyframes once and never again (sc/game/KeyframesSystem.cpp:27); only an Animation event or code plays them again. No counters, variables, delays or resets in a scene. Nearest: Animation events that do something (3 kinds: particles, a signal, keyframes; AnimationEvents.h:25) and Animation states' conditions.
+- **What is there:** A Mover, Keyframes or animation value waits for exactly ONE Trigger, 'is somebody in it' (DXEngine/src/game/Triggers.cpp; Components.h MoverComponent::trigger; KeyframesComponent.h trigger). A Trigger starts Keyframes once and never again (DXEngine/src/game/KeyframesSystem.cpp); only an Animation event or code plays them again. No counters, variables, delays or resets in a scene. Nearest: Animation events that do something (3 kinds: particles, a signal, keyframes; AnimationEvents.h) and Animation states' conditions.
 - **Today:** (1) Several Movers/Keyframes on one Trigger already run together; a delay is a Hold key at the start of a track. (2) AND in space: three stones in a row, each opened by its own Trigger. Or a Trigger inside Movers that carry it into its place ("and") or away from it ("not"). The Hollow does both. (3) The hidden director made of Animation states and events (above), not tried. (4) A dropped Rigid body that lands in a second Trigger with 'things' on makes a chain with a delay.
 - **Others:** Unreal: Level Blueprint / Blueprints. Unity: UnityEvent and Visual Scripting. Godot: signals connected in the editor.
 - **Proposal:** Two components. FactsComponent on one entity: named yes/no and numbers with start values (the story's memory; save games and quests read it). WhenComponent: a list of conditions (somebody enters/is in/leaves Trigger; key pressed; fact is/above; Keyframes ended; game begins; after N s), all or any, once or every time; then a list of actions, each with a delay: play/stop/restart Keyframes, move a Mover out/back, emit or switch particles, fire a signal, set/add a fact, show text, play a sound, switch camera, switch an entity on/off, load a scene. Actions are EventActions, as those of Animation events and Contact events are, so each new feature adds one entry for all three. Runs after Triggers. Copies follow ids like Triggers::Copied. No node graph at first; NodeCanvas could show it later.
@@ -146,7 +146,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Cut-scenes: a camera for a place, one that looks at somebody, a player who stands still meanwhile (importance 4, small)
 
-- **What is there:** CameraDirector blends whenever the camera with the highest priority is another one (sc/game/CameraDirector.cpp), and 'camera.priority' can have keyframes: 0, 2000 and 0 again on a Trigger, with keys for the place and the rotation, is a whole cut-scene. The view drops roll (CameraDirector::Write). While it lasts the player still walks by the keys, and the way back takes the blend time of the player's own camera.
+- **What is there:** CameraDirector blends whenever the camera with the highest priority is another one (DXEngine/src/game/CameraDirector.cpp), and 'camera.priority' can have keyframes: 0, 2000 and 0 again on a Trigger, with keys for the place and the rotation, is a whole cut-scene. The view drops roll (CameraDirector::Write). While it lasts the player still walks by the keys, and the way back takes the blend time of the player's own camera.
 - **Today:** The direction must be keyed by hand: no camera follows somebody with its eyes. For a place with its own view, one Trigger with Keyframes gives the view, but only once in a game, and not back when somebody leaves.
 - **Others:** Unreal: Set View Target with Blend. Unity: Cinemachine picks and blends virtual cameras. Godot: Camera3D.make_current().
 - **Proposal:** CameraZoneComponent (while somebody is in this Trigger this camera wins), LookAtComponent for cameras, a switch 'the player does not move meanwhile' on the camera, and a blend time for giving the view back.
@@ -154,7 +154,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Values keyframes do not reach (a graph's numbers, the environment, waves, switches) (importance 4, small)
 
-- **What is there:** The full list is in sc/scene/keyframes/KeyframeProperties.cpp and, for plain components, .Keyed in their descriptions: position, rotation, scale, light colour/brightness/range, camera field of view and priority, mesh visible, material colour/glow/glow power/opacity, particle rate and playing, animator speed. KeyframeProperties::Register exists but nobody calls it. A graph's named numbers (Dissolve's Amount), Rotator speed, wave height and the environment are not there.
+- **What is there:** The full list is in DXEngine/src/scene/keyframes/KeyframeProperties.cpp and, for plain components, .Keyed in their descriptions: position, rotation, scale, light colour/brightness/range, camera field of view and priority, mesh visible, material colour/glow/glow power/opacity, particle rate and playing, animator speed. KeyframeProperties::Register exists but nobody calls it. A graph's named numbers (Dissolve's Amount), Rotator speed, wave height and the environment are not there.
 - **Today:** A Mover or a second object for most of it. A material graph that says its own opacity does not fade by 'material.opacity': its graph has the last word.
 - **Others:** Unity Timeline, Godot's AnimationPlayer (any property, method calls, audio tracks) and Unreal's Sequencer can key nearly every property.
 - **Proposal:** rotator.speed and water waves height: a .Keyed each in BuiltinComponents.cpp. A material graph's named numbers (material.graph.<id>) are more work: a property has one fixed id, so the table must first learn properties that depend on the graph (Material::SetGraphValue is there). Restarting Keyframes on every entry: a 'each time' switch beside the Trigger.
@@ -176,7 +176,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Interact key: press E to read, take, open, mount (importance 4, small)
 
-- **What is there:** Input actions (sc/input/InputActions.h): named, with keys, asked with InputActions::Pressed / Held. Animation states can wait for one. Nothing else reacts to a key.
+- **What is there:** Input actions (DXEngine/src/input/InputActions.h): named, with keys, asked with InputActions::Pressed / Held. Animation states can wait for one. Nothing else reacts to a key.
 - **Today:** Everything happens by walking near (Triggers). 'Press' can be faked by a small Trigger in the air that must be jumped into, or (not tried) by Animation states that ask for both a key and 'in a Trigger', whose clip has an event.
 - **Others:** Unreal: Enhanced Input actions. Unity: Input System actions. Godot: named input actions.
 - **Proposal:** InteractComponent beside a Trigger, with an input action ("Use", E): hint text, 'must look at it', once/again; it answers WhenComponent, or Movers/Keyframes may ask 'and the key'. The hint is a Screen text on the same Trigger.
@@ -184,7 +184,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Time of day, fog, exposure, wind and colours that change in a place or on an event (importance 4, medium)
 
-- **What is there:** SceneEnvironment belongs to the scene, one for all (sc/scene/SceneEnvironment.h); while a game runs nothing writes it (Scene::SetEnvironment is called only by the editor and the loader) and it has no keyframe properties. No volumes: search 'post process volume' finds nothing. Reflection probes are the only local lighting. A new procedural sky is baked on a worker (SceneEnvironmentSync.h:92).
+- **What is there:** SceneEnvironment belongs to the scene, one for all (DXEngine/src/scene/SceneEnvironment.h); while a game runs nothing writes it (Scene::SetEnvironment is called only by the editor and the loader) and it has no keyframe properties. No volumes: search 'post process volume' finds nothing. Reflection probes are the only local lighting. A new procedural sky is baked on a worker (SceneEnvironmentSync.h).
 - **Today:** Local mood only: Keyframes on lights (a fill light that turns blue), mist from particles, big emissive things. Sun and moon lights are overwritten by the time of day while dayNight is on; with dayNight off a directional light can be keyed like any light, but sky and fog stay.
 - **Others:** Unreal: Post Process Volumes with priority, blend radius and weight. Unity URP: Volumes. Godot: WorldEnvironment, FogVolume.
 - **Proposal:** AtmosphereZoneComponent on an entity with a Trigger-like shape: only the values that are ticked (fog, exposure, grading, bloom, wind, time of day), weight by distance over 'blend' metres or over seconds after a Trigger; the system mixes them over the scene's own each frame and hands the renderer the result, the saved environment is untouched. Fog, exposure and grading cost nothing to change. Time of day needs the sky baked in steps (for example every quarter hour), so it is a second step.
@@ -192,7 +192,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### The camera goes through leaves and other things without a Collider (importance 4, small)
 
-- **What is there:** The Spring arm sweeps a ball against Colliders (sc/game/GameSystems.cpp:262). Leaves, small plants and a Scatter's items that are not solid have none, so they can fill the whole picture: running from the camp to the square in The Hollow, a palm's leaves do. Nothing fades what stands before the camera.
+- **What is there:** The Spring arm sweeps a ball against Colliders (DXEngine/src/game/GameSystems.cpp). Leaves, small plants and a Scatter's items that are not solid have none, so they can fill the whole picture: running from the camp to the square in The Hollow, a palm's leaves do. Nothing fades what stands before the camera.
 - **Today:** Keep plants with big leaves two or three metres from where people walk.
 - **Others:** Fading out what is close to the camera or between it and the character, with a dither pattern in the material, is the usual way (general knowledge, no page checked).
 - **Proposal:** A distance in the Camera ("things nearer than this fade", 0 = off, so old scenes stay as they are) and a dithered cut-out in the pixel shaders: no sorting, and the shadows stay whole. As a second step, fade what lies between the camera and what its Spring arm follows.
@@ -238,7 +238,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Save games and checkpoints (importance 3, medium)
 
-- **What is there:** No save of a running game: runtime state is never saved by design (MoverRuntime, KeyframesRuntime ... 'never saved'). Nearest: SceneSnapshot::Take (sc/scene/SceneSnapshot.h), the whole scene as text for Play/Undo. Game.exe always begins the start scene anew.
+- **What is there:** No save of a running game: runtime state is never saved by design (MoverRuntime, KeyframesRuntime ... 'never saved'). Nearest: SceneSnapshot::Take (DXEngine/src/scene/SceneSnapshot.h), the whole scene as text for Play/Undo. Game.exe always begins the start scene anew.
 - **Today:** Keep the story short enough for one sitting.
 - **Others:** Unreal: SaveGame objects in slots. Unity: PlayerPrefs for small values, the rest by hand. Godot: nodes in a group write themselves to a file.
 - **Proposal:** CheckpointComponent on a Trigger. Saved: the scene's name, the player's place, FactsComponent, and for each Mover/Keyframes/Trigger/Rigid body by Uuid a small runtime record (a 'saveState/loadState' pair in ComponentType, null = nothing). File in the user's Saved Games folder; Continue at start. Needs facts; menus to choose a slot.
@@ -246,7 +246,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Respawn, kill areas, teleport (importance 3, small)
 
-- **What is there:** No respawn, kill or teleport component. A character that falls where nothing is solid stops at the height it last stood at (sc/scene/Components.h, CharacterControllerComponent comment); a Rigid body falls until it is 10 000 m down and is left there (sc/physics/PhysicsWorld.cpp:369). The engine copes with a jump over 5 m in a frame (sc/game/Triggers.cpp kJump).
+- **What is there:** No respawn, kill or teleport component. A character that falls where nothing is solid stops at the height it last stood at (DXEngine/src/scene/Components.h, CharacterControllerComponent comment); a Rigid body falls until it is 10 000 m down and is left there (DXEngine/src/physics/PhysicsWorld.cpp). The engine copes with a jump over 5 m in a frame (DXEngine/src/game/Triggers.cpp kJump).
 - **Today:** Close edges with invisible Colliders or steep banks; put a Mover lift where one could be stuck.
 - **Others:** Unity and Godot do it in the callback of a trigger / Area3D; Unreal with Trigger Volumes and Blueprint.
 - **Proposal:** TeleportComponent beside a Trigger {to: an entity, whom, turn as it stands, fade}. With 'to: the last checkpoint' it is respawn. Resets the character's runtime (speed, stepLag) and calls Camera Cut.
@@ -265,7 +265,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 ### A settings menu (importance 3, small)
 
 - **What is there:** Menus made in the scene: a key opens them, the game stands still, buttons go on, go to a scene or quit ([ROADMAP.md](ROADMAP.md), "The screen"). Nothing in one changes how the game
-  looks or is steered. game.json knows how the picture is drawn (sc/game/GameProject.h); Alt + Enter is the only setting a player can change.
+  looks or is steered. game.json knows how the picture is drawn (DXEngine/src/game/GameProject.h); Alt + Enter is the only setting a player can change.
 - **Today:** None.
 - **Others:** Unity and Godot leave it to the game. Unreal: UGameUserSettings.
 - **Proposal:** A Screen slider and a Screen switch beside the button, each naming one setting (sound, mouse speed, brightness, anti-aliasing, picture size, full screen), kept in a file of the player's own.
@@ -273,7 +273,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Gamepad and own keys (importance 3, small)
 
-- **What is there:** Own keys, chosen in the editor: Input actions (sc/input/InputActions.h, one table of keys in InputKeys.h). No XInput or GameInput API, and the player cannot change a key while playing.
+- **What is there:** Own keys, chosen in the editor: Input actions (DXEngine/src/input/InputActions.h, one table of keys in InputKeys.h). No XInput or GameInput API, and the player cannot change a key while playing.
 - **Today:** Outside tools that turn a pad into keys.
 - **Others:** Unreal: Enhanced Input. Unity: Input System. Godot: controllers through SDL 3.
 - **Proposal:** XInput in platform/windows, merged into PlayerInput::Read (left stick move with analogue amount, which StepCharacter already accepts; right stick look as speed x dt; A jump, X use), its buttons in the table of keys, so that an action can have them. A screen where the player changes the keys, kept in a file of their own.
@@ -281,7 +281,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Scripts / a game's own code in the editor (importance 3, large)
 
-- **What is there:** No script language. A game's code is C++: one function, RegisterGameCode (sc/game/GameCode.h), which the editor and Game.exe both call as they start, so its components and systems are in both. The programs that come with the engine have an empty one. A project with a folder code/ gets an editor and a game of its own from the build (cmake/ProjectCode.cmake; README, "Code of a game's own").
+- **What is there:** No script language. A game's code is C++: one function, RegisterGameCode (DXEngine/src/game/GameCode.h), which the editor and Game.exe both call as they start, so its components and systems are in both. The programs that come with the engine have an empty one. A project with a folder code/ gets an editor and a game of its own from the build (cmake/ProjectCode.cmake; README, "Code of a game's own").
 Opening such a project starts its own editor; code that is not built, or changed since, is said, and Build Game refuses it (Editor/src/editor/ProjectPrograms.h).
 Tools > Code writes the first file, builds in the background with the errors in the Console, and starts the editor again on the same project (Editor/src/editor/CodeTools.h).
 Play keeps a copy of what is not saved, which the next start offers when the game's code took the editor down (Editor/src/editor/PlayBackup.h).
@@ -293,7 +293,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Switching whole objects on and off, making new ones in the game (importance 3, small)
 
-- **What is there:** No 'active' flag on an entity (search: none); mesh.visible hides one mesh, not its children, light, Collider or particles. No component places a prefab while the game runs; Prefab::Place exists for code (sc/scene/prefab/Prefab.h:52).
+- **What is there:** No 'active' flag on an entity (search: none); mesh.visible hides one mesh, not its children, light, Collider or particles. No component places a prefab while the game runs; Prefab::Place exists for code (DXEngine/src/scene/prefab/Prefab.h).
 - **Today:** A Mover that lifts the whole thing out from below the ground (+34 m in The Hollow), or sinks it, one Trigger for many.
 - **Others:** Unity: GameObject active + Instantiate. Godot: visible/process mode, instancing scenes. Unreal: spawn and destroy actors.
 - **Proposal:** SwitchedOffComponent (tag, applies to what is under it): extraction, lights, physics, particles, triggers and keyframes skip it; actions 'on/off' in When and a keyable 'entity.on'. PlacePrefab as an action later.
@@ -301,7 +301,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Cut-scene as one thing (sequencer) (importance 3, large)
 
-- **What is there:** Keyframes are per entity; ROADMAP.md:638 'not in A3: a sequence that cuts between cameras and characters'. The Timeline shows one entity. No depth of field (ROADMAP.md:1574) or letterbox.
+- **What is there:** Keyframes are per entity; ROADMAP.md 'not in A3: a sequence that cuts between cameras and characters'. The Timeline shows one entity. No depth of field (ROADMAP.md) or letterbox.
 - **Today:** Several Keyframes that wait for one Trigger, all with the same length, each with its own Hold keys; the invisible director clip for characters' signals.
 - **Others:** Unreal: Sequencer. Unity: Timeline. Godot: AnimationPlayer with property, method and audio tracks for many nodes.
 - **Proposal:** SequenceComponent: a list of {at second, action, target} (the table of 'When') plus camera shots, and a Timeline view that shows all taking part, one under the other. Keyframes stay with their entities. Needs camera switching and 'When' first; worth it only for longer scenes.
@@ -309,7 +309,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Floating things (buoyancy) (importance 3, medium)
 
-- **What is there:** Planned, not built: docs/WATER_PLAN.md:94-101 (FloatsComponent); ROADMAP.md:913 'no buoyancy, swimming'. All parts exist: WaterQuery::HeightAt, WaterWaves::LiftAt, Jolt's ApplyBuoyancyImpulse. A Rigid body falls to the lake's bed.
+- **What is there:** Planned, not built: docs/WATER_PLAN.md (FloatsComponent); ROADMAP.md 'no buoyancy, swimming'. All parts exist: WaterQuery::HeightAt, WaterWaves::LiftAt, Jolt's ApplyBuoyancyImpulse. A Rigid body falls to the lake's bed.
 - **Today:** Keyframes or a slow ping-pong Mover (height) with a child that rocks by rotation keys: a boat that bobs; it does not answer to touch. WaterDisturber gives it rings.
 - **Others:** Unreal: Water Buoyancy component (pontoons). Unity/Godot: scripts and add-ons (WATER_PLAN).
 - **Proposal:** As planned: FloatsComponent on a Rigid body. Add a cheap FloatsOnWater mode without physics (height and tilt from three points), for scenery and for path followers.
@@ -317,14 +317,14 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Swimming and being under water (importance 3, medium)
 
-- **What is there:** The character walks on the bed of a lake (docs/WATER_PLAN.md:20); no underwater look; planned as phase 5 (:143-146).
+- **What is there:** The character walks on the bed of a lake (docs/WATER_PLAN.md); no underwater look; planned as phase 5 (:143-146).
 - **Today:** Make the lake shallow where one can walk (under the horse's chest) and stop deep water with invisible Colliders. Or, as in The Hollow: an invisible floor (a box Collider) so far below the surface that the back stays dry, a Trigger above it, and a state with a swimming clip in the Animation states that lasts while somebody is in the Trigger. It swims as fast as it walks and runs, and cannot dive.
 - **Others:** Usually a movement mode of the character controller plus a fog/post volume (WATER_PLAN phase 5; no page checked).
 - **Proposal:** CharacterControllerComponent swims: off by default; past a depth it floats at WaterQuery + LiftAt, slower, Space up; an animation source 'InWater'. The look: a fog override when the camera is below the surface, the first user of AtmosphereZone.
 
 ### Animation layers, masks, additive clips (importance 3, medium)
 
-- **What is there:** ROADMAP.md:622 'not in A2: layers and masks'. AnimationStatePlayer blends whole poses; no bone mask in the sources.
+- **What is there:** ROADMAP.md 'not in A2: layers and masks'. AnimationStatePlayer blends whole poses; no bone mask in the sources.
 - **Today:** Clips that already hold the combination; a separate model for the moving part.
 - **Others:** Unity: Animation Layers with masks and additive blending. Unreal: layered blend per bone. Godot: AnimationTree filters.
 - **Proposal:** A second list of states in AnimationStates (layer: name, first bone + how far the mask fades down, weight by a value, on top/additive). AnimationPose::Blend gets a weight per bone. Lets a horse turn its ears or neck while it walks.
@@ -332,7 +332,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Clips from other files (importance 3, medium)
 
-- **What is there:** ROADMAP.md:621 'not in A2: clips from another file than the model's (as Mixamo gives them)'. An Animator's clips come from its one model; tracks are matched to bones by name.
+- **What is there:** ROADMAP.md 'not in A2: clips from another file than the model's (as Mixamo gives them)'. An Animator's clips come from its one model; tracks are matched to bones by name.
 - **Today:** Join model and clips in Blender (one glTF/FBX with several actions) before importing.
 - **Others:** Unity, Unreal and Godot import animation-only files and retarget between skeletons (Godot: RetargetModifier3D; others from general knowledge).
 - **Proposal:** AnimatorComponent::clipFiles: more models whose clips are added under 'file: clip' when the bone names fit (a warning lists what does not). Same skeleton first, retargeting later. Model cache already keeps clips.
@@ -348,7 +348,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Light shafts / volumetric fog (importance 3, medium)
 
-- **What is there:** Fog is analytic height fog per pixel (common.hlsli ApplyFog:874); ROADMAP.md:846 'No volumetric light shafts'. No light scatters in the air.
+- **What is there:** Fog is analytic height fog per pixel (common.hlsli ApplyFog:874); ROADMAP.md 'No volumetric light shafts'. No light scatters in the air.
 - **Today:** Fake shafts: a few crossed cones/quads with an additive or blended unlit gradient from a material graph (Fresnel, Noise, Move UV), dust particles inside.
 - **Others:** Unreal: Volumetric Fog. Godot: volumetric fog and FogVolume.
 - **Proposal:** No compute shaders in the RHI (WATER_PLAN.md phase 6), so: a half-size pass that marches the view ray 16-24 steps through the sun's cascades and marked spot/point lights with shadows, blurred by depth, off by default in SceneFog ('shafts' strength). LightComponent::inFog as opt-in. Fits after AO, before transparent things.
@@ -364,7 +364,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Plants and cloth that move in the wind (importance 3, small)
 
-- **What is there:** The scene's wind reaches only particles (sc/scene/SceneEnvironment.h:176); no vertex shader reads it; 'moving vertices' is not in material graphs yet (ROADMAP.md, Material graph: Not yet); SCATTER_PLAN.md:97 left wind out. Trees and grass stand still.
+- **What is there:** The scene's wind reaches only particles (DXEngine/src/scene/SceneEnvironment.h); no vertex shader reads it; 'moving vertices' is not in material graphs yet (ROADMAP.md, Material graph: Not yet); SCATTER_PLAN.md left wind out. Trees and grass stand still.
 - **Today:** Drifting leaves and mist as particles; single hanging things swing by looped rotation Keyframes.
 - **Others:** Unity: Wind Zones for trees. Unreal and Godot: vertex offset in the material/shader.
 - **Proposal:** Material switch 'moves in the wind' {strength, stiffness, height it starts at}: vertex shader variant bends by world position, time and scene wind; the same in ShadowCaster.vs and the motion vectors. Works for Scatters (instanced). WindZone via AtmosphereZone.
@@ -372,7 +372,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Pathfinding (navigation mesh) (importance 2, large)
 
-- **What is there:** No navmesh, A* or steering in the sources; the vendored Jolt has none. Nearest: TerrainQuery::HeightAt, ScenePhysics::Raycast (sc/physics/ScenePhysics.h:50), Colliders as the source of geometry.
+- **What is there:** No navmesh, A* or steering in the sources; the vendored Jolt has none. Nearest: TerrainQuery::HeightAt, ScenePhysics::Raycast (DXEngine/src/physics/ScenePhysics.h), Colliders as the source of geometry.
 - **Today:** Hand-laid ways (Keyframes) that avoid obstacles; keep companions on open ground.
 - **Others:** All three bake a navigation mesh from the collision geometry and let agents walk it. Recast/Detour is the usual open library (zlib licence).
 - **Proposal:** NavigationComponent on a box: bakes walkable ground from terrain + Colliders with Recast (agent radius, height, slope from a Character controller), saved beside the scene. FollowComponent asks it for a way when there is one, else goes straight. Needs 'drivenBy'. For The Hollow a straight follow with step/slope handling is enough.
@@ -387,15 +387,15 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Head look-at and feet on slopes (IK) (importance 2, medium)
 
-- **What is there:** No IK or look-at: search for IK, LookAt, bone constraint finds nothing. Pose math is there (sc/scene/animation/AnimationPose.h).
+- **What is there:** No IK or look-at: search for IK, LookAt, bone constraint finds nothing. Pose math is there (DXEngine/src/scene/animation/AnimationPose.h).
 - **Today:** Turn the whole model by rotation keys. A steep ramp shows floating hooves: keep slopes gentle.
 - **Others:** Godot: LookAtModifier3D and IK modifiers on the skeleton. Unity: Animation Rigging (aim and IK constraints). Unreal: control rigs.
-- **Proposal:** HeadLookComponent beside the Animator {bone, share for its parents, target entity or nearest character/Trigger, farthest angle, speed}: small and gives animals life at once. FootPlacementComponent (two-bone IK, rays through ScenePhysics) after that. Both change the pose inside AnimationSystem::Update, before it makes the skin matrices (sc/scene/AnimationSystem.cpp), so that step has to be opened first.
+- **Proposal:** HeadLookComponent beside the Animator {bone, share for its parents, target entity or nearest character/Trigger, farthest angle, speed}: small and gives animals life at once. FootPlacementComponent (two-bone IK, rays through ScenePhysics) after that. Both change the pose inside AnimationSystem::Update, before it makes the skin matrices (DXEngine/src/scene/AnimationSystem.cpp), so that step has to be opened first.
 - **Read:** https://docs.godotengine.org/en/stable/classes/class_lookatmodifier3d.html, https://docs.godotengine.org/en/stable/classes/class_skeletonmodifier3d.html, https://docs.unity3d.com/Packages/com.unity.animation.rigging@1.3/manual/index.html
 
 ### Triggers: whom exactly, leaving, how long, how many (importance 2, small)
 
-- **What is there:** TriggerComponent has 'characters', 'things' and 'only', some of the project's physics layers (sc/physics/TriggerComponent.h); Movers and Keyframes see just 'somebody is in it'; a Signal of Animation states also fires when somebody comes in (sc/game/AnimationSources.cpp:106). The runtime list of who left is for C++ only.
+- **What is there:** TriggerComponent has 'characters', 'things' and 'only', some of the project's physics layers (DXEngine/src/physics/TriggerComponent.h); Movers and Keyframes see just 'somebody is in it'; a Signal of Animation states also fires when somebody comes in (DXEngine/src/game/AnimationSources.cpp). The runtime list of who left is for C++ only.
 - **Today:** A layer for whom it is about; separate places; Mover pingPong + stay for leaving.
 - **Others:** Unity: OnTriggerEnter/Exit/Stay with tags and layers. Godot: Area3D signals. Unreal: Trigger Volumes begin/end overlap.
 - **Proposal:** TriggerComponent: afterSeconds, atLeast (number of them). Entered/left/emptied become conditions of 'When'.
@@ -403,7 +403,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Rigid bodies on an event: wait, wake, get a push; and Keyframes on them (importance 2, small)
 
-- **What is there:** Bodies are awake from the first frame (sc/physics/PhysicsWorld.cpp:248); RigidBodyRuntime::push is for C++ (RigidBodyComponent.h). RigidBodies::Falls excludes Movers and Rotators but not Keyframes (RigidBodies.cpp:38), so keys and physics would both write such an entity.
+- **What is there:** Bodies are awake from the first frame (DXEngine/src/physics/PhysicsWorld.cpp); RigidBodyRuntime::push is for C++ (RigidBodyComponent.h). RigidBodies::Falls excludes Movers and Rotators but not Keyframes (RigidBodies.cpp), so keys and physics would both write such an entity.
 - **Today:** A rock rests on a plate that a Mover pulls away on the Trigger; what lies on it is woken by the moving plate. A Mover that shoves it.
 - **Others:** Unity/Godot: sleeping, impulses from scripts. Unreal: simulate physics switched by Blueprint.
 - **Proposal:** RigidBodyComponent: waitsFor (Trigger) and push at that moment. Until then it is fixed. Let Falls() exclude Keyframes with position/rotation tracks.
@@ -411,7 +411,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Ropes, hinges, hanging things, cloth (importance 2, medium)
 
-- **What is there:** docs/PHYSICS_PLAN.md:303-304: joints 'the next addition after phase 5', cloth left out. No Constraint in sc/physics; Jolt (vendored) has hinge, distance, path, soft bodies.
+- **What is there:** docs/PHYSICS_PLAN.md: joints 'the next addition after phase 5', cloth left out. No Constraint in DXEngine/src/physics; Jolt (vendored) has hinge, distance, path, soft bodies.
 - **Today:** Looped rotation Keyframes about the hanging point (lanterns, signs); static rope models.
 - **Others:** Unity: joints, Cloth. Godot: Joint3D, SoftBody3D. Unreal: physics constraints.
 - **Proposal:** JointComponent {to: entity or the world, kind: hinge/ball/rope, limits, motor} on a Rigid body; a rope = a row of capsules made by a tool. Cloth last (soft bodies need a mesh that changes each frame).
@@ -427,7 +427,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Shadow limits and picture settings are not part of a scene or game (importance 2, small)
 
-- **What is there:** Shadows for 1 directional and 8 local lights, sun shadows to 100 m (sc/renderer/Core/RenderTypes.h:216-219); changed only in the editor's Renderer panel (Editor/src/editor/RendererPanel.cpp:509). Game.exe starts from RenderEnvironment() and takes only anti-aliasing from game.json (Game/src/GameApp.cpp:37,127), so the built game may differ from the editor.
+- **What is there:** Shadows for 1 directional and 8 local lights, sun shadows to 100 m (DXEngine/src/renderer/Core/RenderTypes.h); changed only in the editor's Renderer panel (Editor/src/editor/RendererPanel.cpp). Game.exe starts from RenderEnvironment() and takes only anti-aliasing from game.json (Game/src/GameApp.cpp,127), so the built game may differ from the editor.
 - **Today:** Give castsShadows to at most 8 local lights that can be near at once; the rest are lit without.
 - **Others:** Unreal/Unity/Godot keep such limits in project or quality settings (general knowledge).
 - **Proposal:** A 'picture' object in game.json written by Build Game: shadow distance, atlas, shadowed lights, shading quality. Later chosen in the settings menu.
@@ -459,7 +459,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Pictures thrown by lights (cookies) (importance 1, small)
 
-- **What is there:** LightComponent has no texture (sc/scene/Components.h LightComponent; LightGPU).
+- **What is there:** LightComponent has no texture (DXEngine/src/scene/Components.h LightComponent; LightGPU).
 - **Today:** Real shadows: a spot light with shadows behind a leaf card or window grid (up to 8 such lights).
 - **Others:** Unity: cookies. Godot: light_projector. Unreal: light functions.
 - **Proposal:** LightComponent::picture for spot (and sun, tiled): one texture array, index in LightGPU, read in the light loop. Animated by scrolling = moving leaves' shade or water glitter.
@@ -475,7 +475,7 @@ Play keeps a copy of what is not saved, which the next start offers when the gam
 
 ### Things that break (importance 1, medium)
 
-- **What is there:** No destructibles; Rigid bodies and up to 16 convex pieces exist (sc/physics/ConvexPieces.h), nothing swaps or breaks at run time.
+- **What is there:** No destructibles; Rigid bodies and up to 16 convex pieces exist (DXEngine/src/physics/ConvexPieces.h), nothing swaps or breaks at run time.
 - **Today:** Already broken pieces as Rigid bodies held by a plate that a Mover removes; the whole model hidden (mesh.visible) by the same Trigger under a dust burst. The whole model may have no Collider of its own (hiding does not switch it off), and the dust comes from an Animation event or an emitter a Mover brings in.
 - **Others:** Unreal: Chaos Destruction. Unity/Godot: swap for pre-broken pieces (general knowledge).
 - **Proposal:** BreaksComponent {prefab of pieces, by a push harder than, or on Trigger}: hides itself, places the prefab with its speed. Needs switching off/placing prefabs.

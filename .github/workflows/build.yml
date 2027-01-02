@@ -1,0 +1,41 @@
+# Every push and every pull request is built from nothing and tested. What is done is in tools/build_and_test.ps1, which runs on any computer.
+#
+# The tests that need a graphics card are not run: these machines have none. Run them after a change to the renderer (README, "Tests").
+name: Build and test
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# a newer push to the same branch makes the older run pointless
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.configuration }}
+    # a pull request from a branch of this repository was built as that branch was pushed
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Development, Release]
+    steps:
+      # as Git for Windows is set up on most computers (the files are kept with LF in the repository)
+      - name: Line endings
+        run: git config --global core.autocrlf true
+
+      - uses: actions/checkout@v6
+        with:
+          submodules: true          # not theirs: nothing of those is built
+
+      - name: Build and test
+        run: ./tools/build_and_test.ps1 -Configuration ${{ matrix.configuration }}

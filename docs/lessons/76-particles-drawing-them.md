@@ -34,7 +34,7 @@ The engine side is the same shape as every other system here:
 - `ParticleExtraction` (`renderer/Systems/`): scene to `FrameContext::particles`, tested against the camera's frustum and ordered far effect to near effect. Written only here, read only by the pass.
 - `ParticlePass` (`renderer/Passes/`), `ShaderCache::GetParticleShader`, `ResourceCache::GetParticlePipeline`, `Particle.vs.hlsl` / `Particle.ps.hlsl` / `particle.hlsli` (`DXEngine/assets/shaders/`).
 - `ParticleSerialization` (`scene/`): the scene file's form. Undo and Play both go through the scene file, so without it an emitter would vanish on every undo step.
-- Editor: the Add menu (Effects), the Inspector section (`InspectorParticles.cpp`: Play / Pause, Restart, speed, live count, presets, emission, motion, shape, the size / alpha curves and colour gradient with plots, appearance, sprite and flipbook), a hierarchy icon, the shape axis drawn on the selected emitter in the viewport.
+- Editor: the Add menu (Effects), the Inspector section (`inspector/ParticlesInspector.cpp`: Play / Pause, Restart, speed, live count, presets, emission, motion, shape, the size / alpha curves and colour gradient with plots, appearance, sprite and flipbook), a hierarchy icon, the shape axis drawn on the selected emitter in the viewport.
 
 ## How it was checked
 

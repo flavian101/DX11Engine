@@ -14,11 +14,21 @@ if(DXENGINE_MULTI_CONFIG)
     set(CMAKE_CONFIGURATION_TYPES Debug Development Release)      # (CMake's other two, MinSizeRel and RelWithDebInfo, are not used)
 endif()
 
+# Off where nobody debugs what was built (tools/build_and_test.ps1, which GitHub runs): Development then has its asserts and no debug information. Every
+# test is a program of its own, and its debug information is most of what it takes on the disk.
+option(DXENGINE_DEBUG_INFO "Development has debug information (and C++ Dynamic Debugging)" ON)
+set(DXENGINE_DEVELOPMENT_ZI "")
+set(DXENGINE_DEVELOPMENT_LINK "")
+if(DXENGINE_DEBUG_INFO)
+    set(DXENGINE_DEVELOPMENT_ZI " /Zi")
+    set(DXENGINE_DEVELOPMENT_LINK "/debug ")
+endif()
+
 # CMake knows no flags for a configuration of our own. The asserts are on (no NDEBUG) for what we compile; ThirdParty.cmake turns them
 # off for the libraries.
 foreach(language C CXX)
     if(MSVC)
-        set(CMAKE_${language}_FLAGS_DEVELOPMENT "/O2 /Ob2 /Zi")
+        set(CMAKE_${language}_FLAGS_DEVELOPMENT "/O2 /Ob2${DXENGINE_DEVELOPMENT_ZI}")
     else()
         set(CMAKE_${language}_FLAGS_DEVELOPMENT "-O2 -g")
     endif()
@@ -28,7 +38,7 @@ set(CMAKE_STATIC_LINKER_FLAGS_DEVELOPMENT "")
 foreach(kind EXE SHARED MODULE)
     if(MSVC)
         # (functions that are the same stay apart, NOICF: a breakpoint in one must not stop in another)
-        set(CMAKE_${kind}_LINKER_FLAGS_DEVELOPMENT "/debug /INCREMENTAL:NO /OPT:REF /OPT:NOICF")
+        set(CMAKE_${kind}_LINKER_FLAGS_DEVELOPMENT "${DXENGINE_DEVELOPMENT_LINK}/INCREMENTAL:NO /OPT:REF /OPT:NOICF")
     else()
         set(CMAKE_${kind}_LINKER_FLAGS_DEVELOPMENT "")
     endif()
@@ -36,7 +46,7 @@ endforeach()
 
 # A 64-bit cl.exe 19.44 (Visual Studio 2022 17.14) or newer. clang-cl says MSVC too, but does not have it.
 set(DXENGINE_DYNAMIC_DEBUGGING OFF)
-if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 19.44 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+if(DXENGINE_DEBUG_INFO AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 19.44 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(DXENGINE_DYNAMIC_DEBUGGING ON)
 endif()
 

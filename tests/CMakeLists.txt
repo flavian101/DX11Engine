@@ -201,6 +201,7 @@ dx_add_test(resources/texture_cache_tests)      # cooked textures: decoded once,
 dx_add_test(rhi/shader_bytecode_cache_tests)   # compiled shaders kept on disk: what names them, a damaged file (the software device)
 dx_add_test(assets/model_load_queue_tests)      # reading models beside the program: order, reloads, failures, stopping, and the importer that uses it
 dx_add_test(core/module_order_tests)            # which folder of the engine may include which: no two need each other
+dx_add_test(core/docs_tests)                    # README.md and docs/ name only files, links and tests that are there
 dx_add_test(core/job_system_tests)              # the worker pool: every index once, pools of any size, nested ParallelFor, Submit
 
 dx_add_test(editor/multi_select_tests EDITOR)   # multi-selection: the selection set, delete / duplicate / reparent / move the roots, box select

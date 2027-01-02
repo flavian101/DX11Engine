@@ -186,7 +186,7 @@ Cascades in one atlas (`ShadowPlanner`), filtered with (2r + 1)^2 comparisons. O
 
 * **Specular anti-aliasing** (Tokuyoshi-Kaplanyan / Filament): the screen-space change of the shading normal widens roughness, so normal-mapped
   ground stops sparkling in the distance. `SpecularAntiAliasing` in `common.hlsli`, applied in `ShadeSurface` (meshes, terrain). Not on water: its waves already fade with
-  distance (`WindWaves`), and roughening them again washed it out.
+  distance (`Water.ps.hlsl`), and roughening them again washed it out.
 * **Diffuse model**: Lambert, or Burley (Disney) for the direct lights. The environment's diffuse stays Lambert (SH).
 
 ## Anti-aliasing (Renderer panel > Anti-aliasing; `AntiAliasingSettings`)

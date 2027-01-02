@@ -2,13 +2,16 @@
 
 A Direct3D 11 engine in C++ with an ImGui scene editor. Windows only.
 
-What is in it today: an EnTT scene with a transform hierarchy, clustered forward lighting (thousands of point and spot
-lights), cascaded / spot / point shadows in one atlas, a material system with PBR-style shading and a linear colour
-workflow, model import through Assimp (including skeletal animation), and an editor with hierarchy, inspector, viewport,
-transform gizmo and renderer panels.
+What is in it today:
 
-What it is not yet: a finished game runtime. Scenes can be saved and loaded, but the starting scene is still built in C++; Play
-runs gameplay systems (`GameRuntime`) and Stop puts the scene back; scenes are drawn as linear HDR light and tone mapped (ACES Filmic by default), and lit from an environment (a procedural sky or an HDR image, baked on the CPU). [docs/ROADMAP.md](docs/ROADMAP.md) lists what is wrong and what comes next, [docs/ENGINE_GAPS.md](docs/ENGINE_GAPS.md) what a story game still needs.
+* **Worlds:** sculpted and painted terrain with biomes, cliffs, rivers, lakes and seas, things scattered by rules, rocks, paths, prefabs.
+* **Pictures:** clustered lights, shadows, a procedural sky with clouds, fog, reflection probes, glass and water, particles, automatic exposure, materials and node graphs.
+* **Games:** characters, physics (Jolt), Triggers, doors between scenes, keyframes and cut-scenes, animation states, sound, menus and text, and a game's own C++ code. **Play** tries it in the
+  editor, **File > Build Game** makes a folder that runs without it.
+* **Models** through Assimp, with skeletons and animations; files can be moved and renamed without breaking a scene.
+
+What it does not have yet is listed in [docs/ENGINE_GAPS.md](docs/ENGINE_GAPS.md): no gamepad, no saved games, no navigation for enemies, for example. How it is built, the rules the code follows and what is
+next: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Build
 
@@ -189,6 +192,14 @@ ctest --preset vs2022-unit                         # the tests that need no GPU;
 One test is one file in `tests/` and one executable named after it (`scene_tests`); build just that one with `--target scene_tests`.
 Tests are labelled `unit` or `gpu` (`ctest -L unit`). Adding a test is one `dx_add_test(...)` line in `tests/CMakeLists.txt`.
 
+GitHub builds every push and every pull request from nothing, and runs the `unit` tests (the *Actions* tab; `.github/workflows/build.yml`). The same here, in a folder of its own (`build/ci`):
+
+```bash
+powershell -ExecutionPolicy Bypass -File tools/build_and_test.ps1
+```
+
+Its machines have no graphics card: run the `gpu` tests yourself after a change to the renderer, a shader or the importer.
+
 ## Layout
 
 | Path | What |
@@ -209,6 +220,7 @@ Tests are labelled `unit` or `gpu` (`ctest -L unit`). Adding a test is one `dx_a
 | `samples/Forest` | a small project to open in the editor (hills, pines, a sky, a player); `Game.exe` plays it when it is run from the build |
 | `DXEngine/src/game`, `physics`, `audio`, `ui` | what runs in a game, what is solid and falls, sounds, what a game has on its screen |
 | `tests` | tests, in folders that mirror the source tree (`tests/scene`, `tests/renderer`, ...) |
+| `tools` | the build and test run that GitHub does (`build_and_test.ps1`), the git hook |
 | `cmake` | CMake modules: third-party libraries, helper functions, the programs of projects with code (`ProjectCode.cmake`) |
 
 The folders of `DXEngine/src` have an order: each includes only the ones below it (`docs/ROADMAP.md`, "The order of the modules"; `module_order_tests` checks it).
@@ -216,7 +228,7 @@ The folders of `DXEngine/src` have an order: each includes only the ones below i
 ## Contributing
 
 After cloning, run once: `git config core.hooksPath tools/hooks`. The pre-commit hook refuses new or changed files above
-10 MiB (the repository already carries ~450 MB of sample assets and every blob stays in the history; see C6 in the roadmap).
+10 MiB: every version of it would stay in the history (see C6 in the roadmap).
 
 Fork, branch, keep commits small and focused, and say what you tested. Read [docs/ROADMAP.md](docs/ROADMAP.md) first: it
 holds the rules the code follows and the list of known problems. If a change makes that file untrue, update it in the

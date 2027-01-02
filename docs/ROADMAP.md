@@ -7,14 +7,15 @@ What does not belong here: patch numbers, diary-style history (that is `git log`
 criterion, and anything a test or a header comment already states better.
 
 Scope: a Windows, Direct3D 11 engine with a scene editor. One build system is supported: CMake (see the README).
-The two `.vcxproj` files are kept in step by hand for Visual Studio users; there is no `.sln` in the repository.
+There are no Visual Studio files in the repository: CMake makes them.
 
 ---
 
 ## 1. What exists
 
 ```
-Editor (exe)          the application: EditorLayer builds a scene in C++ and shows it through the editor UI
+Editor (exe)          the application: opens a project and shows its scenes through the editor UI
+Game (exe)            plays a project's scenes, no UI of the editor in it
 editor/               panels + GPU-free editor logic (selection, hierarchy model, scene editing, viewport math)
 Scene                 entt registry + Entity handle + components            scene/
 Systems               Transform, Animation, Extraction, Light, Shadow       scene/, renderer/Systems/
@@ -340,7 +341,7 @@ assets.
 5. Handles, not raw pointers: a destroyed entity is detected, never dereferenced.
 6. Anything that is pure logic is testable without a GPU, and has a test.
 7. A file has one subject. From about 1,000 lines on it usually has two: give the second a file of its own. What only the pieces of one thing share goes into
-   a header named `...Parts.h` that nobody else includes (`TerrainEditingParts.h`, `SceneExtractionParts.h`).
+   a header with *Parts* at the end of its name that nobody else includes (`TerrainEditingParts.h`, `SceneExtractionParts.h`).
 
 **A component is settings; what runs stands beside it** (`core/Runtime.h`). A component holds what somebody chose: it is saved, copied, undone, keyed and shown in the
 Inspector. What a system works out or remembers (a velocity, who stands in a Trigger, a mesh made from the settings, images on the GPU) is a struct of its own that the component
@@ -381,7 +382,7 @@ belongs in `ResourceCache` or a pass. `FrameContext` has typed fields only (no s
 * `ImGuiLayer` is the top overlay and marks the events the UI wants as handled; a click on a panel never also picks an entity.
 * While the camera is flown, the camera owns the mouse (`ImGuiLayer::SetMouseEnabled(false)`); ImGui's own `WantCaptureMouse`
   stays true while a button pressed over a panel is held, so it cannot be trusted for this.
-* The camera asks, per event and per frame, whether it may listen (`CameraController::SetInputGate`).
+* The camera reads nothing itself (`EditorCamera`): the viewport and the Editor tell it what the mouse and the keys did, and only when that is meant for it.
 * Code that polls input asks `ImGuiLayer::WantsTextInput()` before reacting to keys.
 * The renderer owns its settings; anything that shows or changes them reads the live value first.
 
@@ -458,7 +459,7 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 | A1 | The custom 2D UI (`UILayer`, `UIManager`, `UIPass`, UI shading model, UI shaders) never rendered: it ran after `EndScene`, where `SubmitUI` ignores calls. It still cost a pass per frame and created example widgets at start-up. | Fixed (removed; `RenderQueue::UI` / `RenderState::Overlay` kept as a state concept) |
 | A2 | `ResourceManager/` (never included, could not compile if instantiated), `PerfomanceProfiller.h` (no users), `FrameContext::Set/TryGet` (no users), `IndexData::GenerateAdjacency` (declared, 140 commented-out lines), `MaterialFactory::CreateFromConfig` (stub returning a default material). | Fixed (removed) |
 | A3 | Instancing path (`DrawItem::instanceTransforms`, two per-instance loops in `MeshDrawer`, `ShaderFeature::Instancing`) that nothing fed; fog hack in `surface.hlsli` that nothing could enable; unused HLSL defaults and paste-comments in `common.hlsli`. | Fixed (removed) |
-| A4 | `ShaderCache::Update` (hot reload) has no callers and `enableHotReload` is false, so shader edits need a restart. | Fixed in code and tests (P4a; GPU check pending): the Renderer calls `Update()` once per frame (its first lines had the "initialized" test inverted, so it could never have worked), the editor turns hot reload on, and the cache watches each variant's files AND everything they `#include`. A changed file rebuilds, at once, only what depends on it; a rebuild that fails keeps the program that was drawing and lists the error (`GetErrors`: the compiler's own message, kept until that shader compiles again, reported once, through `SetErrorHandler` into the Assets log and the status bar). A variant that does not compile is remembered until a file changes, so a broken shader is no longer recompiled for every draw of every frame. A missing shader file is an error too (the fallback shader draws meanwhile) and creating it rebuilds the variant |
+| A4 | `ShaderCache::Update` (hot reload) has no callers and `enableHotReload` is false, so shader edits need a restart. | Fixed (P4a): the Renderer calls `Update()` once per frame (its first lines had the "initialized" test inverted, so it could never have worked), the editor turns hot reload on, and the cache watches each variant's files AND everything they `#include`. A changed file rebuilds, at once, only what depends on it; a rebuild that fails keeps the program that was drawing and lists the error (`GetErrors`: the compiler's own message, kept until that shader compiles again, reported once, through `SetErrorHandler` into the Assets log and the status bar). A variant that does not compile is remembered until a file changes, so a broken shader is no longer recompiled for every draw of every frame. A missing shader file is an error too (the fallback shader draws meanwhile) and creating it rebuilds the variant |
 
 ### B. Bugs
 | ID | Problem | Status |
@@ -468,9 +469,9 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 | B3 | A minimised window spun a CPU core. | Fixed |
 | B4 | `CreateCylinder` allocated 32 vertices it never wrote (zero normal) and shaded its caps with the side normals. | Fixed (own cap rings, tests) |
 | B5 | `Ray.cpp` included `utils/mesh/...` (wrong case: breaks on a case-sensitive file system). | Fixed |
-| B6 | `editor_ui_tests` did not link: the two stubs its comment promises were missing. | Fixed (not run here: needs ImGui and `comdlg32`) |
-| B7 | `Esc` quits the whole application at once (unless a text field has focus), and nothing can be saved yet. | Policy moved out of the engine (`Application` no longer knows Esc or the middle mouse button: `EditorApp` handles them through the `OnApplicationEvent` hook). The behaviour itself is Open (P5: Esc stops play mode, it does not quit) |
-| B8 | Assets and shaders are found through paths relative to the working directory (`assets/shaders/`, `assets/textures/...` hard-coded in `EditorLayer`), so the Editor only works when started from the folder holding its assets. | Fixed (P3, found, not configured): `ProjectRoot::Find` looks for the nearest folder with `assets/shaders`, from the executable's folder upwards, then from the working directory upwards; `Main.h` enters it before anything else, so the Editor and the Game start the same way from anywhere (`project_root_tests`). The root is still the build output's folder after a CMake build (the assets are copied there): a separate project folder with a project file is not decided yet |
+| B6 | `editor_ui_tests` did not link: the two stubs its comment promises were missing. | Fixed |
+| B7 | `Esc` quits the whole application at once (unless a text field has focus), and nothing can be saved yet. | Partly fixed. What Esc does is the editor's business (`EditorApp`), not the engine's: it closes menus, leaves a mode, and gives the mouse back while playing; only then it closes the editor, after asking about unsaved changes. Open: whether it should close it at all |
+| B8 | Assets and shaders are found through paths relative to the working directory (`assets/shaders/`, `assets/textures/...` hard-coded in `EditorLayer`), so the Editor only works when started from the folder holding its assets. | Fixed: `EngineRoot` looks for the nearest folder with `assets/shaders`, from the executable's folder upwards, then from the working directory upwards, so the Editor and the Game start the same way from anywhere (`engine_root_tests`); a game's own files are in its project (`project_startup_tests`) |
 | B9 | A skinned model (the horse) was drawn at the scene origin while its gizmo sat at the entity, and moving the entity moved only the gizmo. Cause: the bone matrices map the mesh into the skeleton's root space and carry no scene transform, but both skinning vertex shaders treated the result as world space and skipped `Model`; culling still used the entity's position, so the model could also vanish where it was not drawn. | Fixed in code and tests (the shaders apply `Model`; a skinned draw uses the Animator entity's world matrix, also for culling and shadows; pose-less skinned meshes get identity bones). **Still to check on a GPU**: load the horse, move / rotate / scale it, look at its shadow |
 | B10 | Selecting with the mouse picked the nearest bounding box: a big object's box (or the world-space box of a rotated gltf node, which grows to cover its neighbours) hid the small object inside or behind it, and a click between the legs of a chair selected the chair. | Fixed in code and tests (GPU-free): `ScenePicking` uses the box only to choose who to test (in the mesh's own space, so it stays tight), then the nearest TRIANGLE wins, per submesh. Faces the renderer would cull cannot be picked (single-sided walls are clicked through, a mirrored room as well); skinned meshes still pick by box (bind pose != the picture); a click that hits nothing looks again within 4 px so thin objects can be selected. `picking_tests` |
 | B11 | Six tests already failed on the commit before L (`8335ed4`), run on Windows in Debug: `asset_names_tests` (POSIX-style paths such as `/proj` in `ToStoredPath`), `image_decode_tests` (one check), `material_tests` (the texture mask after an invalid slot; four shader files reported as orphaned), `scene_serializer_tests` (the 2 s budget for 10 000 entities in Debug; a replaced terrain mesh; terrain layer textures by slot), `terrain_paint_render_tests` (painting outside the brush, layer stripes and bumps up a wall), `scene_tests` (100 000 transforms under 5 ms, which depends on the load). | Open: found while checking L, not caused by it (each failed the same way with L set aside) |
@@ -480,11 +481,11 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 |---|---|---|
 | C1 | `TransformSystem::Update` ran inside `Renderer::Submit`, for every entity every frame: it walked the depth of each entity and sorted, with no dirty flags. | Fixed (only changed subtrees are recomputed; the application calls `Update`, `Submit` only reads) |
 | C2 | `Scene::GetChildren` scanned every entity; `DestroyEntity` was O(entities x descendants). | Fixed (`RelationshipComponent`: parent, first/last child, prev/next sibling; children, detach and subtree destruction cost what they touch; test with a time budget) |
-| C3 | The shader variant key is built from strings on every draw (the model's name, a string built from the vertex layout, and a copy of the whole `VertexLayout`, hashed under a mutex). | Fixed in code and tests (P4a; GPU check pending): `ShaderVariantKey` is four integers (shading model, feature flags, texture mask, `VertexLayout::GetHash()`); the layout's hash and attribute mask are computed once, in `Finalize`, and the layout itself is passed beside the key and read only when a variant is compiled. `shader_cache_tests` (a fake device stands in for the compiler) count heap allocations: 1000 cached lookups allocate nothing. Checked natively on Linux and compile-checked with MinGW like the other P3 / P4 work. The pipeline cache's own layout hash (it includes offsets) is still computed per draw, as a short integer loop |
-| C4 | Every draw uploads a full transform buffer including the per-frame view/projection; skinned submeshes re-upload 128 bone matrices each; `DrawItem` copies two `shared_ptr`s per draw per frame. | Fixed in code and tests (P4a; GPU check pending): b0 holds only per-PASS data (`FrameConstants`, uploaded once per pass, once per shadow view); the per-draw upload is `DrawConstants` (16 bytes, b9). A skinned character's bones are uploaded once per pass instead of once per submesh (the drawer remembers which bone vector b1 holds; every `Begin*` forgets it because the passes share the buffer). Extraction sorts small records of raw pointers and makes a `DrawItem` (two `shared_ptr` copies) once per DRAW, not per object: `render_tests` check that 1000 objects add one reference to the mesh and one to the material. Shadow casters hold non-owning pointers |
-| C5 | No GPU instancing. | Fixed in code and tests (P4a; GPU check pending): every draw is an instanced draw. Extraction merges identical opaque static objects (same mesh, submesh, material, `receivesShadows`) into one `DrawItem` with `firstInstance` / `instanceCount`; their matrices are in `BatchQueue::instances`, uploaded by `InstanceSystem` and read by the vertex shaders at t41 (design: see the register map). Skinned and transparent objects are never merged (own pose / draw order). The shadow pass groups each view's casters by (mesh, submesh, cull mode) in `ShadowPlanner::BuildDraws`. `render_tests` build 10 000 identical cubes and get one draw; `instance_tests` pin the struct layouts, the buffer growth, the clipping and the HLSL registers. Draws that would read past the uploaded range are skipped and counted (`instancesDropped`) |
+| C3 | The shader variant key is built from strings on every draw (the model's name, a string built from the vertex layout, and a copy of the whole `VertexLayout`, hashed under a mutex). | Fixed (P4a): `ShaderVariantKey` is four integers (shading model, feature flags, texture mask, `VertexLayout::GetHash()`); the layout's hash and attribute mask are computed once, in `Finalize`, and the layout itself is passed beside the key and read only when a variant is compiled. `shader_cache_tests` (a fake device stands in for the compiler) count heap allocations: 1000 cached lookups allocate nothing. Checked natively on Linux and compile-checked with MinGW like the other P3 / P4 work. The pipeline cache's own layout hash (it includes offsets) is still computed per draw, as a short integer loop |
+| C4 | Every draw uploads a full transform buffer including the per-frame view/projection; skinned submeshes re-upload 128 bone matrices each; `DrawItem` copies two `shared_ptr`s per draw per frame. | Fixed (P4a): b0 holds only per-PASS data (`FrameConstants`, uploaded once per pass, once per shadow view); the per-draw upload is `DrawConstants` (16 bytes, b9). A skinned character's bones are uploaded once per pass instead of once per submesh (the drawer remembers which bone vector b1 holds; every `Begin*` forgets it because the passes share the buffer). Extraction sorts small records of raw pointers and makes a `DrawItem` (two `shared_ptr` copies) once per DRAW, not per object: `render_tests` check that 1000 objects add one reference to the mesh and one to the material. Shadow casters hold non-owning pointers |
+| C5 | No GPU instancing. | Fixed (P4a): every draw is an instanced draw. Extraction merges identical opaque static objects (same mesh, submesh, material, `receivesShadows`) into one `DrawItem` with `firstInstance` / `instanceCount`; their matrices are in `BatchQueue::instances`, uploaded by `InstanceSystem` and read by the vertex shaders at t41 (design: see the register map). Skinned and transparent objects are never merged (own pose / draw order). The shadow pass groups each view's casters by (mesh, submesh, cull mode) in `ShadowPlanner::BuildDraws`. `render_tests` build 10 000 identical cubes and get one draw; `instance_tests` pin the struct layouts, the buffer growth, the clipping and the HLSL registers. Draws that would read past the uploaded range are skipped and counted (`instancesDropped`) |
 | C6 | About 450 MB of textures and models are tracked in git, and every Editor build copied all of it next to the exe. | Fixed. Copy: only the engine's shaders and content now. Size: **fixed 2026-12-16**: the samples are a project outside the repository and the history was rewritten without them (513 MiB -> 7.7 MiB, see the C6 decision below); the commit guard stays |
-| C7 | The scene target was 8-bit and every pixel shader tone mapped and encoded its own output: no HDR, no exposure, blending and any later bloom or IBL worked on tone-mapped values. | Fixed in code (P4b step 1; GPU check pending): every `RenderView` has an RGBA16F scene target, shaders write linear HDR, `TonemapPass` does exposure (EV) + curve + display encoding in one place. Still open: HDR *images* are decoded to 8 bits (step 3) |
+| C7 | The scene target was 8-bit and every pixel shader tone mapped and encoded its own output: no HDR, no exposure, blending and any later bloom or IBL worked on tone-mapped values. | Fixed (P4b step 1): every `RenderView` has an RGBA16F scene target, shaders write linear HDR, `TonemapPass` does exposure (EV) + curve + display encoding in one place. Still open: HDR *images* are decoded to 8 bits (step 3) |
 | C8 | `Renderer` was a global static: no second view (material preview, second viewport), no headless instance. | Fixed. `Renderer` is an instance owned by `Application`; `RenderView` (target, size, clear colour, stats) + `Renderer::Render(view, scene, camera)` draw any scene through any number of views; `BeginScene/Submit/EndScene` remain as the main view's sequence. The editor's "View 2" panel is the first user. `Renderer::Get()` / `PrimaryDevice()` remain for code that cannot be handed a renderer (loaders) |
 | C9 | The picture, its shadows and every ray of a click walked over every mesh of the scene, and a caster was made and sorted for each, whether it reached a shadow or not. | Fixed (`SceneIndex`, section 2). `extraction_benchmark` with 50 000 objects, 9000 of them in view: view 10.7 -> 5.4 ms, shadows 21.8 -> 1.8 ms, a click 4.2 -> 0.75 ms; what is left of the view is the 9000 objects themselves |
 | C10 | A shader was compiled by the draw that needed it first: the game stood still for up to 4.5 s whenever something new came into view, unless all of it had been seen before. | Fixed (`ShaderCache::Update`, `ShadersAhead`, section 2). The Hollow, once round with no shader kept: the longest frames 4526, 4479, 4052 ms ... -> 190, 87, 64 ms, and no draw without its shader. The very first start is about as long as before (60 s with the loading bar, it was 58 s and then 37 s of hitches) |
@@ -493,20 +494,21 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 | ID | Problem | Status |
 |---|---|---|
 | D1 | The editor (~38 files and the ImGui layer) lived in the engine library and `DXEngine.h` included editor headers, so a game build would have linked ImGui, ImGuizmo and `comdlg32`. | Fixed. `DXEngineEditor` holds `Editor/src/editor/` (the ImGui layer moved there: `editor/ImGuiLayer.h`, reached through `ImGuiLayer::Get()`); `Application` has neutral hooks (`OnUIFrameBegin/End`, `OnApplicationEvent`) and `EditorApp` fills them in. `Game.exe` has 0 ImGui symbols, `Editor.exe` 933 |
-| D2 | `tests/CMakeLists.txt` listed engine sources by hand, repeated per test target, so any file move touched many targets. | Fixed (every test links `DXEngineCore`; no engine source is listed in the tests file). Link-checked with a MinGW cross build, not yet built with MSVC |
+| D2 | `tests/CMakeLists.txt` listed engine sources by hand, repeated per test target, so any file move touched many targets. | Fixed (every test links `DXEngineCore`; no engine source is listed in the tests file). |
 | D3 | Components hold `shared_ptr<Mesh>` / `shared_ptr<Material>` and entities had no stable id: a scene could not be saved or loaded, and a prefab could not refer to an asset. | Fixed for scenes: entities have a `Uuid`; `SceneSerializer` + `EngineAssetBridge` save and load scenes (see "Scene files"). Components still hold `shared_ptr`s: the file format does not need handles, so that part of the plan is dropped until something needs it (a script referring to an asset). Prefabs name their assets as scenes do ("Prefabs" below) |
-| D4 | The camera is not a component; its weighted behaviour-blending stack is more than a fly camera needs. | Open (P5) |
-| D5 | Play mode only hides the panels: there is no scene snapshot and restore, and no game layer separate from the editor. | Fixed in code and tests (P3c): `SceneSnapshot` (Play writes the scene into memory, Stop loads it back), `GameRuntime` / `IGameSystem` (gameplay that runs only while playing, on the live scene), `PlayMode`, `Editor::Play / Stop / Update`. The `Game` app runs the same `GameRuntime` from its first frame. **Still to check on a GPU** (see section 5) |
+| D4 | The camera is not a component; its weighted behaviour-blending stack is more than a fly camera needs. | Fixed: `CameraComponent`; the stack is gone (`EditorCamera` in the editor, `FlyCameraController` and the spring arm in a game) |
+| D5 | Play mode only hides the panels: there is no scene snapshot and restore, and no game layer separate from the editor. | Fixed (P3c): `SceneSnapshot` (Play writes the scene into memory, Stop loads it back), `GameRuntime` / `IGameSystem` (gameplay that runs only while playing, on the live scene), `PlayMode`, `Editor::Play / Stop / Update`. The `Game` app runs the same `GameRuntime` from its first frame. |
 | D6 | The editor scene is built in C++ (`EditorLayer`) with asset paths relative to the working directory. | Fixed (P3): the starting scene is the file last opened or saved (`last_scene` in `editor_prefs.ini`, stored relative to the root; `Editor::OpenLastScene`, `SceneFileController::OpenFile`). The C++ scene is only what there is before a first file exists, or when the file is gone or unreadable (the Assets log says which), and what File > New gives: `SceneEditing::CreateDefaultScene`, the procedural sky with a sun and moon and a grass terrain |
 | D7 | `ShadingModel::Emissive` is Lit plus emission under another name (the "one fact, two places" pattern the design rules out). | Open (P4) |
 | D8 | `SceneFactory` takes the device as a parameter while loaders and a few panels reach for `Renderer::PrimaryDevice()` / `Renderer::Get()`. `utils/` holds core types (Mesh, Material, Transform). | Fixed: neither exists any more, nor do those of `Application`, `SoundEngine`, `Input` and `ImGuiLayer` ("What is global"); `utils/` is gone |
-| D9 | The scene had no environment lighting. IBL existed only as two *material* texture slots (`Environment`, `Irradiance`), the only material that got one was the sky dome, so every other object fell back to a flat ambient colour (metals went dark and flat). Nothing produced the maps the shader expected (a GGX mip chain of exactly 8 levels, an irradiance cube), and the sky was an 8-bit LDR cube. | Fixed in code (P4b steps 2-4; GPU check pending): one `EnvironmentMap` per scene (`Renderer::SetEnvironmentMap`), baked on the CPU from a procedural sky or an HDR image: diffuse as SH9 (b8), GGX-prefiltered reflections in the mips of a cube (t37, the mip count is passed to the shader), the sky itself as an RGBA16F cube (t39), and one BRDF table (t38). The `Irradiance` and `BRDF_LUT` material slots are gone. No environment = the flat ambient colour. Open: the bake blocks for about a second (CPU), no asset-pipeline caching of baked environments |
+| D9 | The scene had no environment lighting. IBL existed only as two *material* texture slots (`Environment`, `Irradiance`), the only material that got one was the sky dome, so every other object fell back to a flat ambient colour (metals went dark and flat). Nothing produced the maps the shader expected (a GGX mip chain of exactly 8 levels, an irradiance cube), and the sky was an 8-bit LDR cube. | Fixed (P4b steps 2-4): one `EnvironmentMap` per scene (`Renderer::SetEnvironmentMap`), baked on the CPU from a procedural sky or an HDR image: diffuse as SH9 (b8), GGX-prefiltered reflections in the mips of a cube (t37, the mip count is passed to the shader), the sky itself as an RGBA16F cube (t39), and one BRDF table (t38). The `Irradiance` and `BRDF_LUT` material slots are gone. No environment = the flat ambient colour. Open: the bake blocks for about a second (CPU), no asset-pipeline caching of baked environments |
 
 ### E. Docs and tooling
 | ID | Problem | Status |
 |---|---|---|
 | E1 | Three overlapping design documents, a README describing a Premake build and a `shaders/` folder that do not exist, and an ownership note that contradicted itself. | Fixed (this file replaces them; README rewritten) |
-| E2 | No way to see a shader edit without restarting. | Open (P4) |
+| E2 | No way to see a shader edit without restarting. | Fixed (A4: a saved file is compiled again, errors are shown) |
+| E4 | Nothing was built or tested but on the author's computer, by hand, and the documents fell behind the code. | Fixed: GitHub builds every push from nothing and runs the tests that need no graphics card (`.github/workflows/build.yml`, `tools/build_and_test.ps1`); `docs_tests` fails when a document names a file or a test that is not there |
 | E3 | `LICENSE.txt` is the BSD-3-Clause text with the copyright line of the Premake project (left over from the Premake build), not this project's author. Choosing the copyright holder is the owner's call; the file is untouched. | Open (owner) |
 
 ---
@@ -550,7 +552,7 @@ that would make this worse, a *new or changed* binary above 10 MiB. Bypass when 
 **Revisit when** (any one): tracked assets pass 1 GB; a large binary has to be edited repeatedly; CI or outside contributors
 start cloning regularly. Then, in this order: move the sample content into a pack that CMake downloads and verifies
 (`file(DOWNLOAD ... EXPECTED_HASH)`), and only then, if the clone is still too big, rewrite history once with `git filter-repo`.
-Known limit: the hook is local, so each clone has to install it, and nothing checks pull requests.
+Known limit: the hook is local, so each clone has to install it.
 
 ## 4. Roadmap
 
@@ -569,9 +571,8 @@ Each phase ends with something a person can check. Do not start a phase with a f
 * Build: *done.* One `DXEngineCore` static library (a glob of everything under `DXEngine/src`; it has no entry point, `Main.h`
   is a header) that the Editor and every test link; `DXEngine` remains as an alias. `tests/CMakeLists.txt` is one
   `dx_add_test(name)` line per test plus its definitions. A linker takes from a static library only the files a test
-  reaches, so each test still pulls in only what it uses (and `editor_ui_tests` still never links the renderer: it stubs
-  two functions). The price: building any test first builds the whole engine, assimp and ImGui. (The editor is still
-  inside the library; P2 moves it out.)
+  reaches, so each test still pulls in only what it uses (and the tests of the editor's panels never link the renderer: `EditorUiBench.h` stubs
+  two functions). The price: building any test first builds the whole engine and assimp.
 * Assets in git (C6): *decided, see below.* Nothing is migrated; `tools/hooks/pre-commit` refuses new or changed files above
   10 MiB (install once per clone: `git config core.hooksPath tools/hooks`).
 * *Exit:* a scene with 100k entities and one moving parent updates in a few milliseconds (a test with a time budget);
@@ -589,14 +590,14 @@ Each phase ends with something a person can check. Do not start a phase with a f
 **P3: Assets, scenes, play mode** (B8, D3, D5, D6): *P3a to P3d, D6 and B8 done; P4 next*
 * P3a (done, tested without a GPU): `Uuid` + `IdComponent` + `Scene::FindByUuid / CreateEntityWithUuid / Clear`; `Json`; `SceneSerializer`
   with the `IAssetBridge` interface.
-* P3b (done in code and tests, GPU check pending): `AssetNames` (names for generated meshes, model parts, cube maps, paths relative to a
+* P3b (done): `AssetNames` (names for generated meshes, model parts, cube maps, paths relative to a
   root), `EngineAssetBridge` (naming and finding assets through `ModelLibrary` / `ModelImporter` / `ImageLoader`), `Mesh::GetSourceName`,
   cube-map textures named `cube:<faces>`; the editor's File menu through `SceneFileController` (New / Open / Save / Save As, an
   "unsaved changes" question decided by comparing the scene with the last save (`SceneParts`; after an edit, what undo has recorded is compared and
   the scene is not looked at), so no edit tracking), `SceneIO` (atomic writes:
   `<file>.tmp` then replace, so a failed save never damages the old file), `PlatformDialogs::OpenSceneFile / SaveSceneFile`, warnings
   in the Assets panel's log, selection cleared and transforms refreshed after a load.
-* P3c (done in code and tests, GPU check pending): play mode.
+* P3c (done): play mode.
   * `SceneSnapshot` (`scene/`): the scene as text in memory. `Take` is **refused** when the serializer had to warn (an attachment with no name a file
     could use would be lost on Stop); `Restore` replaces the scene's contents and brings the world matrices up to date; `Pin` / `Pinned` find entities
     again by id (handles do not survive a restore, and an old handle may even point at another entity). `IAssetBridge::Reuse` lets the bridge take
@@ -611,12 +612,12 @@ Each phase ends with something a person can check. Do not start a phase with a f
     pulses while playing) so that Play then Stop has something visible to restore; replace it with real gameplay.
   * What a restore is not: assets are shared and immutable (principle 3), so code that changes an imported model's own material, a texture or a mesh
     while playing changes it for good; give an entity a material of its own to change it.
-* D6 and B8 (done in code and tests, GPU check pending): `ProjectRoot` (`assets/`) finds the root and `Main.h` enters it; `EditorPrefs::lastScene`
+* D6 and B8 (done): `ProjectRoot` (`assets/`) finds the root and `Main.h` enters it; `EditorPrefs::lastScene`
   remembers the scene file (`SceneFileController` reports every path change through `Hooks::pathChanged`: a save or an open reports the path, New
   reports "", failures and cancels report nothing); `OpenFile` opens it at start-up without a dialog and without the unsaved-changes question (the
   scene built in code has nothing to lose). The editor camera is still not part of the scene (D4).
 * P3d: undo / redo and multi-selection (the two things the editor lacks after saving). Done in this order, each its own step:
-  * Undo / redo (done in code and tests, GPU check pending): `UndoHistory` (`editor/`) keeps the scene's states as text, one per finished edit, in
+  * Undo / redo (done): `UndoHistory` (`editor/`) keeps the scene's states as text, one per finished edit, in
     pieces: one for each entity and each material (`SceneParts`, `scene/`). States share the pieces that are the same in them, so a step takes the
     memory of what changed in it, and Undo / Redo put back only the pieces that differ: an entity that is the same in both states is not touched, and
     keeps its handle and what runs for it. Of an entity where only components that load by themselves differ (`ComponentType::byItself`: every described
@@ -634,7 +635,7 @@ Each phase ends with something a person can check. Do not start a phase with a f
     expanded rows and the stress-test parent are kept by id across an undo. Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z and the Edit menu; a request is carried out at
     the start of the next UI frame, never in the middle of one. New / Open start a new history; Play first records what is pending, so Stop puts back
     the last step. What is not undone (principle 3): a change to an asset: a mesh, a texture or an imported model's own material.
-  * Multi-selection (done in code and tests, GPU check pending): `EditorSelection` is an ordered set whose last entity is the PRIMARY (the Inspector
+  * Multi-selection (done): `EditorSelection` is an ordered set whose last entity is the PRIMARY (the Inspector
     shows it, the gizmo sits on it, a Shift range starts from the last plain click); `Get()` still answers the primary, so one-entity code is unchanged.
     Selecting: Ctrl+click toggles, Shift+click adds (viewport) or selects the range of rows (hierarchy), a drag in the viewport is a box (an entity is
     inside when the CENTER of its bounds is: a ground plane under everything is not picked by every box; the sky never is), Ctrl+A. Acting: Delete,
@@ -651,7 +652,7 @@ Each phase ends with something a person can check. Do not start a phase with a f
 
 *P4a: scale and tooling*
 * Integer-hashed variant key (done, C3); per-frame constants (view, projection, camera, time) in one buffer, per-object data in a
-  structured buffer indexed by instance id; `DrawIndexedInstanced` for identical mesh + material (done in code, C4 / C5; GPU check pending).
+  structured buffer indexed by instance id; `DrawIndexedInstanced` for identical mesh + material (done, C4 / C5).
 * Hot reload in the editor with a visible compile error instead of a crash (done, A4 / I-19 / I-44): `shader_cache_tests` cover the include scan, the
   rebuild of exactly what depends on a file (also an `#include` of an `#include`), a failed rebuild keeping the old program, the error list and its
   handler, the shadow casters and the frame / interval counting, with a fake device standing in for the compiler. `RHI::ShaderDesc::errorOutput`
@@ -662,13 +663,13 @@ Each phase ends with something a person can check. Do not start a phase with a f
 
 *P4b: lighting quality (HDR, PBR, IBL)*. Why the lighting looks "a little off", in order of effect (the direct-light BRDF
 was taken for textbook Cook-Torrance and not the cause; it had three mistakes, found and fixed later: `docs/LIGHTING.md`, rules 7 to 9):
-1. *HDR pipeline first, everything below depends on it* (C7): **done in code, GPU check pending.** RGBA16F scene target;
+1. *HDR pipeline first, everything below depends on it* (C7): **done.** RGBA16F scene target;
    shaders output linear HDR and no longer tone map; one fullscreen pass (`TonemapPass`) does exposure in stops + tone
    mapping (ACES Filmic by default, also ACES Fitted, Reinhard, Uncharted 2, Linear) + the display encoding. The old curve was
    `1 - exp(-c * 0.4)` per pixel shader, which mapped scene-linear 0.18 grey to about 0.29 sRGB: a global darkening and
    flattening. **Expect scenes to look brighter and more contrasty than before** (ACES maps 0.18 to about 0.55 sRGB at EV 0):
    lower the exposure (EV) in Renderer > Tone mapping, or retune light intensities. (Automatic exposure came later: `docs/LIGHTING.md`.)
-2. *Environment as a scene resource* (D9): **done in code, GPU check pending.** `EnvironmentSystem` owns the BRDF table and the
+2. *Environment as a scene resource* (D9): **done.** `EnvironmentSystem` owns the BRDF table and the
    scene's `EnvironmentMap` (diffuse SH9 in b8, a prefiltered specular cube at t37, the BRDF table at t38, the sky at t39),
    bound once per frame by `MeshDrawer::BeginPass` (t0..t31 stay material textures). The `Irradiance` / `BRDF_LUT` material
    slots are gone; `Environment` stays as the cube a sky dome draws when the scene has no environment. No environment = the
@@ -681,18 +682,18 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
    reusable as the reference for a later GPU bake. Cost: about a second at 512 / 256 in a release build, blocking.
 4. *Sky from the same HDR source*: **done.** The sky dome draws the scene's sky cube (above 1.0 where the HDR is), scaled by
    its own `skyIntensity` (not the IBL strength: lowering the lighting must not turn the sky black). The Renderer panel can build a procedural sky (sun direction, radiance, brightness), load an HDR image
-   (.hdr, .exr) or remove the environment. **The environment is saved in the scene file** (done in code and tests, GPU check pending): the
+   (.hdr, .exr) or remove the environment. **The environment is saved in the scene file** (done): the
    scene owns a `SceneEnvironment` (a recipe: the sky is none / procedural with its sun and brightness / an HDR file path, plus the
    ambient colour and strength, IBL strength, exposure and tone mapper), the Renderer panel edits it there, and `EnvironmentSync`
    (owned by the `Editor`, once per frame) makes the renderer show it: the lighting settings at once, the sky baked only when the SKY
    changed, a missing image reported once in the panel instead of every frame. A baked sky is never saved, only its recipe. Open,
    undo and play mode restore it because they go through the serializer. Still open: rotation, and baking on the GPU.
-5. *PBR completeness*: **done in code, GPU check pending.** Multiple-scattering energy compensation (direct lights and
+5. *PBR completeness*: **done.** Multiple-scattering energy compensation (direct lights and
    the environment), `(1 - E)` on ambient diffuse, specular occlusion from ambient occlusion and a horizon fade of reflections
    on bumpy normals. Direct lights and the environment share one BRDF (`EnergyCompensation` / `EnvBrdf` in `common.hlsli`);
    the energy accounting has a tested CPU copy (`EnvBake::ComputeAmbientWeights`). Clear coat, reflectance and light
    through leaves came later (`docs/LIGHTING.md`, "The layers of a surface"); sheen: not built.
-   **Environment controls, the way engines split them** (done in code and tests, GPU check pending): `iblIntensity` is the sky's light on
+   **Environment controls, the way engines split them** (done): `iblIntensity` is the sky's light on
    surfaces, diffuse and reflections, and **1 is neutral** (it used to default to 0.8, which broke the white-furnace identity);
    `reflectionIntensity` is a further multiplier on the reflections only; `skyIntensity` is the dome as the camera sees it.
    The flat ambient colour is no longer ignored while there is a sky: it is a **diffuse-only floor** under the sky's light (`max` per
@@ -720,14 +721,14 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
   surroundings with no light in the scene.
 
 **P5: Gameplay basics** (B7, D4)
-* `CameraComponent`; the editor fly camera is a controller, not part of the engine camera.
+* `CameraComponent` (done, D4); the editor's fly camera is a controller, not part of the engine camera.
 * Input actions (done, tested natively): `InputActionsComponent` (`input/InputActions.h`) on a character says what the player can do, by name, and which keys and mouse buttons do it. The standard ones (Forward ..
   Crouch) are always there; the component gives them other keys and adds more. One table of keys (`input/InputKeys.h`) for the actions and a menu's key; one read of the input a frame (the first of the built-in
   systems), so the controller and the animations see the same. `GameInput` collects presses from events (a tap between two frames counts) and leaves out a click the host took. The editor's fields are shared
   (`inspector/InputFields`). Who gets the keys is `CharacterDriver` (*Driven by*: the player, nobody). `GameSystems::FitCharacter` makes the capsule from the model. Tests: `game_systems_tests`, `editor_ui_tests`.
   *Not there:* a gamepad, keys the player changes, somebody else than the player who walks by themselves ([ENGINE_GAPS.md](ENGINE_GAPS.md)).
-* `Esc` stops play mode, it does not quit.
-* A game layer / runtime loop separate from the editor layer (`GameRuntime` exists since P3c; what is left is an application shell that loads a scene file and runs it).
+* `Esc` stops play mode, it does not quit (open: B7).
+* A game layer / runtime loop separate from the editor layer (done: `GameLoop`, `Game.exe`).
 * Collision on models: how closely a Collider follows its model is a setting, and View > Collision costs shows what each one costs and makes the heavy ones quick
   ([PHYSICS_PLAN.md](PHYSICS_PLAN.md), "How closely and at what cost"; `collider_detail_tests`, `collision_costs_tests`, `collision_benchmark`).
 * Physics: Jolt, in five phases ([PHYSICS_PLAN.md](PHYSICS_PLAN.md)). Phase 1 is done: terrain (holes included) and Colliders are solid, the player and the
@@ -746,16 +747,16 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
   What a small story game still misses, with how other engines do it and an order to build in: [ENGINE_GAPS.md](ENGINE_GAPS.md).
 
 **P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)
-* Done in code and tests (GPU check pending): `Heightfield` (height grid: bilinear height, normal, seeded noise), `ScatterOnTerrain` (tree
+* Done: `Heightfield` (height grid: bilinear height, normal, seeded noise), `ScatterOnTerrain` (tree
   places: spacing, slope limit, edge margin), `TerrainMesh`, `SceneFactory::CreateTerrain`, and `Game/src/ForestScene.cpp` (since then a scene: `samples/Forest`)
   (192 m of hills, 250 placeholder trees standing on them, a low sun with shadows; the camera cannot go under the ground).
   A terrain is saved as its settings (see below), so a scene holding one saves, loads, undoes and plays like any other.
 * Next, in this order, each its own step:
-  1. Alpha-tested materials and shadows (I-01..I-03): leaves and grass as cut-out quads, not blended. In the camera pass this is done in code and tests (GPU check pending): `RenderState::alphaTest`, a cut-out variant with the 0.5 threshold, opaque queue, depth write, left out of the depth pre-pass. Its shadow (I-03) has the holes of its picture too: a pixel shader for cut-out casters, 10 caster programs, one draw per picture.
+  1. Alpha-tested materials and shadows (I-01..I-03): leaves and grass as cut-out quads, not blended. In the camera pass this is done: `RenderState::alphaTest`, a cut-out variant with the 0.5 threshold, opaque queue, depth write, left out of the depth pre-pass. Its shadow (I-03) has the holes of its picture too: a pixel shader for cut-out casters, 10 caster programs, one draw per picture.
   2. GPU instancing (C5): hundreds of trees today are hundreds of draws; thousands of grass blades need a handful.
   3. Terrain material: two or three textures (grass, dirt, rock) blended by a mask painted per sample, instead of one colour.
   4. Distance fog as a real setting (the old hack was removed in A3 because nothing could enable it): the mood of a dark forest.
-  5. *Done in code and tests (GPU check pending):* terrains are saved. `TerrainComponent` holds `TerrainSettings` (noise, or a 16-bit heightmap: a PNG or a raw
+  5. *Done:* terrains are saved. `TerrainComponent` holds `TerrainSettings` (noise, or a 16-bit heightmap: a PNG or a raw
      `.r16` / `.raw`); the scene file stores only those numbers and loading builds the ground and its mesh again (`TerrainBuilder`, through the asset
      bridge, so a heightmap path is read from the project). The mesh renderer of a terrain says `"terrainMesh": true` instead of naming a mesh. Editor:
      Create > Terrain, a Terrain section in the Inspector (edit a draft, Apply rebuilds). Limits: up to 1025 x 1025 samples per terrain (a bigger world is several terrains side by side); the ground is drawn in chunks (see T1 below): the layout is built (`TerrainChunks::Split`: windows on the one Heightfield that share their border samples,
@@ -765,14 +766,14 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
   6. A player: `CameraComponent` (D4), a character that walks on `Heightfield::HeightAt`, collision with trunks.
   7. Hand-made pieces (ruins, bridges, a bonfire) imported as models and placed in the editor: the terrain is the ground, not the level.
 * *Exit:* `Game` opens, you fly over hills; every tree's foot touches the ground, none stands on a steep slope, the camera never goes
-  below the ground (the first two are tested without a GPU: `terrain_scatter_tests`); 250 trees draw at a frame time recorded with the GPU timings.
+  below the ground (the first two are tested without a GPU: `scatter_tests`); 250 trees draw at a frame time recorded with the GPU timings.
 
 ---
 
 ### Particles (their own series, P1 to P5; lessons 74 to 76)
 
 * P1, P2 (done, tested natively): `DXEngine/src/particles/`: the fixed-step emitter, seeded random numbers, bursts, shapes, wind, size / alpha / colour curves.
-* P3 (done in code and tests, **GPU check pending**): drawing. `ParticleEmitterComponent`, `ParticleSystem`, `ParticleExtraction`, `ParticlePass` (one instanced draw per emitter, premultiplied or additive, depth read-only), the shaders, the scene file form (undo and Play need it), and the editor's Add menu and **Inspector section** to look at an effect while editing it. The first P3 commits were written against another source tree: their files were in a top-level `src/` no target compiled, using classes and shader helpers this renderer does not have; they were ported here, and the particle code has since been compiled and tested against THIS tree.
+* P3 (done): drawing. `ParticleEmitterComponent`, `ParticleSystem`, `ParticleExtraction`, `ParticlePass` (one instanced draw per emitter, premultiplied or additive, depth read-only), the shaders, the scene file form (undo and Play need it), and the editor's Add menu and **Inspector section** to look at an effect while editing it. The first P3 commits were written against another source tree: their files were in a top-level `src/` no target compiled, using classes and shader helpers this renderer does not have; they were ported here, and the particle code has since been compiled and tested against THIS tree.
 * P4 (started): **done:** the entity's rotation turns the shape (`Emitter::SetOrientation`: the cone's axis and the box / disc / line; the start velocity, gravity and wind stay in the world, so smoke still rises however the campfire is turned; scale is ignored; the viewport draws the turned axis). **Also done:** the scene has a wind (`SceneEnvironment::windSpeed` m/s and `windHeading`, a compass heading: 0 = toward +Z, 90 degrees = toward +X; saved with the environment only when it blows, edited in Renderer > Wind); `ParticleSystem` hands it to every emitter and an emitter's Wind influence decides how much of it pushes the particles. **Not done:** gusts, picking an emitter in the viewport, more presets.
 * P5 (done): what makes them part of the place they are in. Each is off by default, and an emitter without it is drawn and simulated as before.
   * *Soft edges* (`ParticleRenderSettings::softness`, metres): a puff fades out before something solid instead of ending in a hard line. The pass reads the scene's own
@@ -790,7 +791,7 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
 The Animator plays ONE clip of an imported model. The series makes animation something a game is built from, in this order (each step
 needs the one before it):
 
-* A1 (done, tested natively; **GPU / editor check pending**): **poses and crossfades.** `scene/animation/AnimationPose.h`: a `Pose` is the
+* A1 (done): **poses and crossfades.** `scene/animation/AnimationPose.h`: a `Pose` is the
   local translation / rotation / scale of every bone; a clip is `Sample`d into one, poses are `Blend`ed (rotations the short way round),
   and `ToSkinMatrices` chains them into what the GPU skins with. Clip tracks are matched to bones once (`Bind`), not by name every frame,
   and the keyframe search is a binary search. `AnimationController::CrossFadeTo`: the clip being left keeps playing while its weight falls
@@ -997,7 +998,7 @@ needs the one before it):
 
 The goal is regions like those of a Souls game: a big ground you shape by hand, textured in several materials, in fog. In this order:
 
-* T1 (done; **tests run natively for the data / maths, GPU / editor check pending**): **sculpting.**
+* T1 (done): **sculpting.**
   * *Data.* `Heightfield` keeps its heights in 64 x 64 tiles shared between copies (copy on write): a copy of a ground is a few pointers, a write splits
     one tile. (Read through a `const Heightfield&`: writing through a non-const one detaches the tile it reads.) `TerrainDataStore` (versions by id +
     revision, never reuses a revision after an undo, keeps the newest 300), `TerrainFile` (the `.terrain` format, refuses cut, foreign, newer and
@@ -1087,12 +1088,12 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   32 m tiles (`FoliageMap`), saved in the `.terrain` file (version 3) with the same per-stroke versions as sculpting and paint, so undo, F1 and
   saving work alike. Only x and z are stored: they stay on the ground when it is sculpted. Drawn instanced (one draw per model part), culled by
   tile and by a draw distance per kind; spacing, size, slope, distance and shadows are set per kind and saved with the scene. Tests:
-  `terrain_foliage_tests`, `terrain_paint_render_tests`. *Remove all of this kind* clears one kind. Pines, bushes and grass are not put under a
+  `older_foliage_tests`, `terrain_paint_render_tests`. *Remove all of this kind* clears one kind. Pines, bushes and grass are not put under a
   water plane (rocks are); what already stands there stays when water is added or the ground lowered.
   * *Your own models* (done; **checked in a rendered picture, the buttons not yet tried by hand**). Each kind has a *Model* row: *Use my model...*
     imports any model file and scatters it in the built-in one's place (standing on its foot; a file in far-off units is resized to fit), on the
     selected terrain and those joined to it; *Built in* goes back. The path is saved with the scene. Animated (skinned) meshes are left out.
-    Tests: `terrain_foliage_tests`.
+    Tests: `scatter_model_tests`.
   * *Editing what stands there* (done; **tested without a screen and through the editor's UI test, not yet tried by hand**). Foliage mode has six
     tools: Paint, Erase, *Single* (a click places one of the chosen type, its turn and size from its rule; Shift+click takes away the one under
     the mouse), *Select* (a click picks one of the ticked types, Ctrl adds or takes it out; a drag on empty ground selects under the brush,
@@ -1101,7 +1102,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     again: a new size, a new turn, gone where the rule no longer lets them stand; or over the whole terrain) and *Replace* (the ticked types
     become another type, under the brush or over the whole terrain). An instance has no id: it is found by its value (`FoliageEdit`,
     `FoliageMap::Change`). Every click, drag or stroke is one revision, so one undo step, and an edit that changes nothing makes none
-    (`TerrainEditing::FoliageChange`). Tests: `foliage_edit_tests`, `editor_ui_tests`.
+    (now: `scatter_selection_tests`, `scatter_ui_tests`).
     * *Limits.* The selection is drawn as rings on the ground, not as outlines of the models, and at most 4000 of them. A moved one keeps its
       turn and size; there is no rotate or scale gizmo (the panel's buttons step them). Single places one per click (no drag to place a row).
       The tools work on the selected terrain only, not across a join.
@@ -1899,53 +1900,18 @@ cameras, J hierarchy and Inspector. One commit per phase.
   * Tests: `content_browser_tests` (`--look <folder>` writes pictures). *Not in C4:* a new name for several files at once; moving through the tiles with
     the arrow keys.
 
-## 5. Verification status
+## 5. What is checked, and how
 
-* GPU-free logic has tests (`tests`, build with `-DDXENGINE_BUILD_TESTS=ON`, run with `ctest`): scene, render
-  extraction, lights, clusters, shadows, materials, RHI types, editor logic, mesh optimizer, GPU timings, assets, asset
-  catalog, skeleton, image decode.
-* The P1 build change (`DXEngineCore`, `dx_add_test`) was built end to end with a MinGW-w64 cross build of the real top-level
-  CMake (the library, the Editor and all 17 test executables link) and the GPU-free tests were run on Linux against the same
-  sources. P3c, D6, B8, undo / redo and multi-selection (the 18th to 21st tests, `play_mode_tests`, `project_root_tests`, `undo_history_tests` and `multi_select_tests`) were checked differently: the changed engine, editor and
-  application files were compile-checked with MinGW (`Editor.cpp`, `EditorLayer.cpp`, `EditorApp.cpp`, `GameApp.cpp`, `Main.h` included) and
-  `play_mode_tests`, `project_root_tests`, `undo_history_tests`, `multi_select_tests`, `scene_serializer_tests`, `engine_asset_bridge_tests`, `editor_tests` and `editor_ui_tests` were run natively on Linux with a stand-in precompiled header; that build is not the CMake one, so run `ctest` on Windows. It has **not** been built with MSVC or run on Windows: do that first (`-DDXENGINE_BUILD_TESTS=ON`, `ctest`).
-* P6 (forest): `heightfield_tests` and `terrain_scatter_tests` were run natively on Linux; `Mesh`, `MeshResource`, `SceneFactory`,
-  `ForestScene.cpp` and `GameApp.cpp` were syntax-checked with MinGW (`-fsyntax-only`). Nothing of it has been built with MSVC or run
-  on a GPU: build `Game`, fly around, and look at the trees' feet, the slopes and the shadows first.
-* T1 (terrain sculpting): `terrain_sculpt_tests` (tiles, store, file, brush, raycast, which chunks an edit touches), `heightfield_tests`, `terrain_chunks_tests` and
-  `terrain_scatter_tests` were run natively on Linux. Everything that needs `Mesh` / `Scene` / ImGui (`TerrainEditing`, `SceneExtraction`, `ScenePicking`, the serializer, the
-  bridge, the Terrain window, the viewport brush, the Inspector) was compile-checked with MinGW, and `terrain_edit_tests`, `terrain_tests`, `scene_serializer_tests`,
-  `render_tests`, `picking_tests` were written and type-checked but **not run** (they need the D3D headers): run `ctest` first. **Never run:** sculpt a real terrain (does a stroke
-  feel right at 60 fps with the brush at 40 m? do the chunk borders stay seamless while sculpting?), Ctrl+Z after a stroke, Save, close, reopen (`terrains/<id>.terrain` next to the
-  working directory), Play and Stop on a sculpted scene, the brush ring on steep ground, the old noise terrain of an existing scene (it must look and shadow as before).
-* T2 (terrain texture layers): `terrain_splat_tests` (weights, painting, frame-rate independence, file v1 / v2, GPU image packing) and the four earlier terrain tests
-  were run natively on Linux under AddressSanitizer and UBSan. The changed engine and editor files and the new tests were compile-checked with MinGW.
-  `terrain_edit_tests` (paint), `scene_serializer_tests` (painted round trip), `render_tests` (paint reaches the material) and `material_tests` (slots, terrain material,
-  shader defaults match) were written and type-checked but **not run** (they need the D3D headers): run `ctest` first. **`Terrain.ps.hlsl` and the new `common.hlsli`
-  constants (all shaders share that constant buffer, it must match the 160-byte C++ struct) were never compiled**: build, start the Editor and read the Statistics
-  window for shader errors before anything else. Never run: the GPU upload of the weight images, the Paint tool and the layer list, how a stroke feels, the blend itself.
-* **Never executed on a real GPU or window** (check by running the Editor): File > Save / Open / New on the real starting scene (the sky dome, the terrain,
-  the 8k moon, an imported model with its animator; Save As in a folder that does not exist yet; "unsaved changes"), the Windows file dialogs, multi-selection in the real editor (Ctrl / Shift click in the hierarchy and the viewport, a box drag, Ctrl+A, the gizmo moving a group, Delete / Duplicate / drag on several, the status bar count; whether a box drag over a crowded scene feels right and whether the primary's outline is easy to tell from the others), undo / redo in the real editor (Ctrl+Z / Ctrl+Y and the Edit menu after a drag of a value, a gizmo drag, a create, a delete, a duplicate, a reparent, adding a component; one step per gesture; the selection and the expanded rows after an undo; how long a step takes with the stress test on), the Editor and the Game started from another folder (a shortcut, a terminal: `ProjectRoot` + `Main.h`), the Editor reopening the last scene on the next start (and the demo scene when that file is deleted),
-  the new `Renderer` / `RenderView` path (main view
-  into the window and into the viewport texture, View 2, closing View 2, resizing the window with both open), the depth pre-pass, the shadow bias values
-  (`normalBias`, `constantBias`, `rasterDepthBias`, `rasterSlopeBias` were chosen by reasoning), the editor's look,
-  a middle-button fly, the gizmo handles, play mode (F1 and the Play button: the lamp circles and pulses, F1 puts it back with the selection, the
-  expanded rows and the camera; how long Stop takes with the real textures; a Play refused with a message; the horse animating through Play and Stop), and a skinned model moving with its gizmo (B9: the horse, plus its shadow).
-* The scene environment (saved in the scene file, `EnvironmentSync`): the serializer round trip, the repairs, the pure part of the sync (sun, building a
-  sky from a real tiny `.hdr` file, tone mapper names, which settings are copied) are in `scene_serializer_tests` and `environment_sync_tests`; the
-  panel, `Editor` and `EditorLayer` were compile-checked with MinGW against ImGui. **Never run**: open a scene with a sky, change the sun, Save, New,
-  Open again and look at the sky and the reflections; undo / redo across a sky change; Play and Stop; a scene whose HDR file was moved (the panel
-  shows the error once and the scene has no sky).
-* Instancing (C4 / C5) was merged onto the P4b work and checked like the rest of P4a: `render_tests`, `shadow_tests`, `instance_tests`, `light_tests`, `cluster_tests`, `tonemap_tests`, `shader_cache_tests` and `scene_serializer_tests` were run natively on Linux with a stand-in precompiled header; the changed renderer files were compile-checked with MinGW; the cbuffer layouts were read back from the compiled shaders (DXC reflection). **Never run on a GPU**: look at (a) a scene of thousands of copies of one mesh (the stats line shows draws and objects: 10 000 cubes should be a handful of draws), (b) the horse and its shadow (skinning with the bones uploaded once per pass), (c) objects with different `receivesShadows` next to each other, (d) a second view (View 2) and a resize, (e) instances far outside the frustum disappearing from the batch.
-* Particles (P3): `particle_*_tests` and `particle_scene_tests` were run natively on Linux (the scene tests with a stand-in precompiled header and the real frustum function). The two shaders compile with DXC at SM 6.0 with warnings as errors and their bindings were read back from the compiled code (`b10`, `t42`, the cbuffer's 48 bytes). The Inspector section ran in a native ImGui harness under AddressSanitizer. Compile-checked with MinGW: the engine and editor files that changed, the editor tests. **Not run:** the Windows build, `scene_serializer_tests` / `editor_tests` / `editor_ui_tests` (they need the D3D headers), anything on a GPU (and FXC, the compiler that really runs). Look at: Add > Effects > Campfire and Smoke, edit values in the Inspector and watch the viewport; Pause and Restart; undo an edit; Play and Stop; duplicate an emitter; save and reopen the scene; the `particles` line in the stats and in the Performance panel.
-* Shaders: every permutation (static and skinned vertex shaders, the shadow caster, the Lit / Unlit / Emissive / Skybox pixel
-  shaders) compiles with DXC at shader model 6.0. That checks the HLSL, not the engine's real D3DCompile (shader model 5).
-* Checked by hand in the Windows editor (models series, phase A): File > Save As and Open with the real dialogs, a save of `ship.dxscene`
-  identical to the file it came from, Play and Stop by button and by F1 taps, the two scenes from before the terrain revamp, the camera view
-  coming back per scene, Escape over an open menu, and the "unsaved changes" question on Escape and on the window's X (Cancel and Don't
-  save). `Game.exe` starts and draws its forest. Still not tried by hand: Save in the question, New, and most of the list above.
-* The editor panels are run through real ImGui frames headlessly (`editor_ui_tests`, `assets_ui_tests`, `viewport_ui_tests`, `inspector_ui_tests`,
-  `scatter_ui_tests`; what they have in common is `EditorUiBench.h`); that cannot say whether the UI looks right.
+* **On every push**, by GitHub, from a checkout with nothing in it (`.github/workflows/build.yml`): the editor and the game are built, Development and
+  Release; Development builds every test, too, and runs those that need no graphics card (label `unit`). That is the logic of everything: scenes, files, physics, animation, what is drawn and
+  in which order, the editor's panels through real ImGui frames (`editor_ui_tests`, `assets_ui_tests`, `viewport_ui_tests`, `inspector_ui_tests`,
+  `scatter_ui_tests`; what they share is `EditorUiBench.h`). `tools/build_and_test.ps1` does the same here.
+* **By hand, on a computer with a graphics card**, after a change to the renderer, a shader or the importer: `ctest --preset vs2022-gpu`. These draw real pictures
+  and measure them: shadows, light, glass, water, terrain, particles, the sky, exposure, the outline, the whole frame with each setting, and a graphics card that is
+  taken away. GitHub's machines have no graphics card, so **nobody is told when these fail**: run them before a push that touches what they test.
+* **Only by looking:** whether a panel looks right and a brush feels right, how far shadows are pushed off (`ISSUES.md`, I-25), sound (the tests only look at the
+  numbers), how smooth it is on another graphics card. The tests have `--look <folder>` to write the pictures they judge.
+* Tests are run in Release or Development. In Debug they check more (iterators, the heap) and take about ten times as long.
 
 ## 6. Deliberately not built yet
 

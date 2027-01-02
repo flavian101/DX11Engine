@@ -30,6 +30,12 @@
       "displayName": "Ninja Multi-Config (run it from a Developer PowerShell, or open the folder in Visual Studio)",
       "inherits": "base",
       "generator": "Ninja Multi-Config"
+    },
+    {
+      "name": "ci",
+      "displayName": "What GitHub builds: no debug information (tools/build_and_test.ps1 runs it)",
+      "inherits": "ninja",
+      "cacheVariables": { "DXENGINE_DEBUG_INFO": "OFF" }
     }
   ],
   "buildPresets": [
@@ -41,7 +47,9 @@
     { "name": "vs2026-release",  "configurePreset": "vs2026", "configuration": "Release" },
     { "name": "ninja-debug",     "configurePreset": "ninja",  "configuration": "Debug" },
     { "name": "ninja-development",  "configurePreset": "ninja",  "configuration": "Development" },
-    { "name": "ninja-release",   "configurePreset": "ninja",  "configuration": "Release" }
+    { "name": "ninja-release",   "configurePreset": "ninja",  "configuration": "Release" },
+    { "name": "ci-development",  "configurePreset": "ci",     "configuration": "Development" },
+    { "name": "ci-release",      "configurePreset": "ci",     "configuration": "Release" }
   ],
   "testPresets": [
     {
@@ -61,6 +69,9 @@
     { "name": "ninja-unit",    "inherits": "test-base", "configurePreset": "ninja",  "configuration": "Debug",
       "displayName": "Tests that need no GPU", "filter": { "include": { "label": "unit" } } },
     { "name": "ninja-gpu",     "inherits": "test-base", "configurePreset": "ninja",  "configuration": "Debug",
-      "displayName": "Tests that need a D3D11 device", "filter": { "include": { "label": "gpu" } } }
+      "displayName": "Tests that need a D3D11 device", "filter": { "include": { "label": "gpu" } } },
+    { "name": "ci-unit",       "inherits": "test-base", "configurePreset": "ci",     "configuration": "Development",
+      "displayName": "Tests that need no GPU", "filter": { "include": { "label": "unit" } },
+      "execution": { "noTestsAction": "error", "repeat": { "mode": "after-timeout", "count": 2 } } }
   ]
 }
