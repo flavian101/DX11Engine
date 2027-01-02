@@ -50,6 +50,26 @@ float SolidDepthAt(float2 uv, float2 size)
     return stored > 0.0 ? ViewDepthOf(stored) : 1.0e6;
 }
 
+// The same for what is behind a surface 'surface' away, between the pixels too: an even average of the four round that place. (What the depth buffer
+// holds of a plane changes evenly over the picture, so the average is its depth right there.) Read from the nearest pixel alone, the depth jumps
+// where a bent view crosses from one pixel into the next, and a view that comes out on that line went either way from one frame to the next: the
+// last bit of it is another one in every version a driver makes of a shader. What stands before the surface is not in the average; when that is the
+// nearest, its own depth comes back.
+float SolidDepthBehind(float2 uv, float2 size, float surface)
+{
+    const float2 at = clamp(uv * size - 0.5, 0.0, size - 1.0), first = floor(at), f = at - first;
+    const int2 a = int2(first), b = int2(min(first + 1.0, size - 1.0));
+    const float4 stored = float4(sceneDepth.Load(int3(a, 0)), sceneDepth.Load(int3(b.x, a.y, 0)), sceneDepth.Load(int3(a.x, b.y, 0)), sceneDepth.Load(int3(b, 0)));
+    const float nearest = f.y < 0.5 ? (f.x < 0.5 ? stored.x : stored.y) : (f.x < 0.5 ? stored.z : stored.w);
+    if (nearest <= 0.0)
+        return 1.0e6;                     // nothing bound
+    const float own = abs(Projection[3][3]) > 0.5 ? surface * Projection[2][2] + Projection[3][2] : Projection[2][2] + Projection[3][2] / surface;
+    if (nearest <= own)
+        return ViewDepthOf(nearest);
+    const float4 share = float4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y) * (stored > own);
+    return ViewDepthOf(dot(share, stored) / dot(share, 1.0));
+}
+
 // One level of the picture through a cubic B-spline (four bilinear samples): without it the texels of a small level show as squares.
 float3 SmoothLevel(float2 uv, uint level)
 {

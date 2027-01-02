@@ -231,7 +231,7 @@ float4 main(WaterInput input) : SV_Target
     {
         const float3 bend = refract(-eye, N, 1.0 / 1.33) - refract(-eye, calm, 1.0 / 1.33);
         const float2 bent = BentTo(input.worldPos.xyz - eye * straight + bend * min(straight, 3.0), uv);
-        const float there = (SolidDepthAt(bent, size) - surfaceZ) * metres;
+        const float there = (SolidDepthBehind(bent, size, surfaceZ) - surfaceZ) * metres;
         if (there > 0.0)                          // (else something that stands out of the water, before it)
         {
             uv = bent;
@@ -312,8 +312,11 @@ float4 main(WaterInput input) : SV_Target
     float3 open = clear;                          // (without the light on it, which can be more than 1)
 
     // ---------------- the bed: light has come down to it through the water as well, gathered into a net by the waves ----------------
+    // (not worked out where hardly any of the bed shows; it comes in from there on little by little, or a pixel on that line has it in one frame and not
+    // in the next)
+    const float shows = saturate(max(clear.r, max(clear.g, clear.b)) * 20.0 - 1.0);
     [branch]
-    if (!under && max(clear.r, max(clear.g, clear.b)) > 0.05 && straight < 1000.0)
+    if (!under && shows > 0.0 && straight < 1000.0)
     {
         const float deep = through * down;
         float3 L = float3(0.0, 1.0, 0.0);
@@ -327,7 +330,7 @@ float4 main(WaterInput input) : SV_Target
         float3 onBed = lerp(1.0, exp(-takes * deep * (sunny / goes.y + 1.2 * (1.0 - sunny))), 0.6 * most);
         onBed *= 1.0 + (net - 1.0) * 0.8 * sunny * saturate(deep / 0.35) * saturate(normalScale * 1.5);
         onBed *= lerp(1.0, 0.72, saturate(deep / 0.05));                               // wet ground is darker
-        clear *= onBed;
+        clear *= lerp(1.0, onBed, shows);
     }
 
     // ---------------- the edge, and foam ----------------
